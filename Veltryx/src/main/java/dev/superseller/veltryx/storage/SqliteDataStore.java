@@ -49,6 +49,7 @@ public final class SqliteDataStore implements DataStore {
     private final ConcurrentMap<String, BuyOrder> buyOrders = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, HomeLocation> homes = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, String> homeIcons = new ConcurrentHashMap<>();
+    private final ConcurrentMap<UUID, Integer> homePurchased = new ConcurrentHashMap<>();
     private final ConcurrentMap<UUID, Long> shards = new ConcurrentHashMap<>();
     private final ConcurrentMap<UUID, long[]> stats = new ConcurrentHashMap<>();   // [kills, deaths]
 
@@ -101,7 +102,8 @@ public final class SqliteDataStore implements DataStore {
                             + " expires INTEGER, closed INTEGER, collected INTEGER NOT NULL DEFAULT 0)");
                     statement.execute("CREATE TABLE IF NOT EXISTS vel_homes ("
                             + "owner TEXT, name TEXT, world TEXT, x REAL, y REAL, z REAL,"
-                            + " yaw REAL, pitch REAL, icon TEXT, PRIMARY KEY (owner, name))");
+                            + " yaw REAL, pitch REAL, icon TEXT, slot INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (owner, name))");
+                    statement.execute("CREATE TABLE IF NOT EXISTS vel_home_capacity (owner TEXT PRIMARY KEY, purchased INTEGER NOT NULL)");
                     statement.execute("CREATE TABLE IF NOT EXISTS vel_shards ("
                             + "uuid TEXT PRIMARY KEY, shards INTEGER)");
                     statement.execute("CREATE TABLE IF NOT EXISTS vel_stats ("
@@ -142,6 +144,11 @@ public final class SqliteDataStore implements DataStore {
                             throw ex;
                         } finally { connection.setAutoCommit(true); }
                     }
+                    boolean homeSlotColumn = false;
+                    try (ResultSet columns = statement.executeQuery("PRAGMA table_info(vel_homes)")) {
+                        while (columns.next()) if ("slot".equals(columns.getString("name"))) homeSlotColumn = true;
+                    }
+                    if (!homeSlotColumn) statement.execute("ALTER TABLE vel_homes ADD COLUMN slot INTEGER NOT NULL DEFAULT 0");
                     try {
                         statement.execute("ALTER TABLE vel_homes ADD COLUMN icon TEXT");
                     } catch (SQLException ignored) {
@@ -258,18 +265,29 @@ public final class SqliteDataStore implements DataStore {
                         rs.getString(3), rs.getString(4), rs.getInt(5), rs.getInt(6), total,
                         rs.getLong(8), rs.getLong(9), rs.getInt(10) != 0, rs.getInt(11)));
             }
-            rs = statement.executeQuery("SELECT owner, name, world, x, y, z, yaw, pitch, icon FROM vel_homes");
+            rs = statement.executeQuery("SELECT owner, name, world, x, y, z, yaw, pitch, icon, slot FROM vel_homes");
             while (rs.next()) {
-                UUID owner = parseUuid(rs.getString(1));
-                if (owner != null) {
-                    homes.put(rs.getString(1) + ":" + rs.getString(2), new HomeLocation(owner,
-                            rs.getString(2), rs.getString(3), rs.getDouble(4), rs.getDouble(5),
-                            rs.getDouble(6), (float) rs.getDouble(7), (float) rs.getDouble(8)));
-                    String icon = rs.getString(9);
-                    if (icon != null && !icon.isEmpty()) {
-                        homeIcons.put(rs.getString(1) + ":" + rs.getString(2), icon);
-                    }
-                }
+                String rawOwner = rs.getString(1), name = rs.getString(2), world = rs.getString(3);
+                UUID owner = parseUuid(rawOwner);
+                if (owner == null || name == null || name.isBlank() || world == null || world.isBlank())
+                    throw new SQLException("Invalid home owner, name or world: " + rawOwner + "/" + name);
+                double x = homeNumber(rs.getString(4), "x", false), y = homeNumber(rs.getString(5), "y", false),
+                        z = homeNumber(rs.getString(6), "z", false), yaw = homeNumber(rs.getString(7), "yaw", true),
+                        pitch = homeNumber(rs.getString(8), "pitch", true);
+                if (!Float.isFinite((float) yaw) || !Float.isFinite((float) pitch))
+                    throw new SQLException("Invalid home orientation for " + owner + "/" + name);
+                int slot = homeInteger(rs.getString(10), "slot");
+                homes.put(owner + ":" + name, new HomeLocation(owner, name, world,
+                        x, y, z, (float) yaw, (float) pitch, slot));
+                String icon = rs.getString(9);
+                if (icon != null && !icon.isEmpty()) homeIcons.put(owner + ":" + name, icon);
+            }
+            rs = statement.executeQuery("SELECT owner, purchased FROM vel_home_capacity");
+            while (rs.next()) {
+                String rawOwner = rs.getString(1);
+                UUID owner = parseUuid(rawOwner);
+                if (owner == null) throw new SQLException("Invalid home capacity owner: " + rawOwner);
+                homePurchased.put(owner, homeInteger(rs.getString(2), "purchased"));
             }
             rs = statement.executeQuery("SELECT uuid, shards FROM vel_shards");
             while (rs.next()) {
@@ -286,6 +304,22 @@ public final class SqliteDataStore implements DataStore {
                 }
             }
         }
+    }
+
+    private static double homeNumber(String raw, String field, boolean optional) throws SQLException {
+        if (raw == null && optional) return 0;
+        try {
+            double value = Double.parseDouble(raw);
+            if (!Double.isFinite(value)) throw new NumberFormatException("non-finite");
+            return value;
+        } catch (RuntimeException ex) { throw new SQLException("Invalid home coordinate " + field, ex); }
+    }
+    private static int homeInteger(String raw, String field) throws SQLException {
+        try {
+            int value = Integer.parseInt(raw);
+            if (value < 0 || value > 10_000) throw new NumberFormatException("out of range");
+            return value;
+        } catch (RuntimeException ex) { throw new SQLException("Invalid home " + field, ex); }
     }
 
     @Override
@@ -635,37 +669,64 @@ public final class SqliteDataStore implements DataStore {
 
     @Override
     public void saveHome(HomeLocation home) {
-        homes.put(home.owner().toString() + ":" + home.name(), home);
-        execute("INSERT INTO vel_homes (owner, name, world, x, y, z, yaw, pitch)"
-                        + " VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
-                        + " ON CONFLICT(owner, name) DO UPDATE SET world = excluded.world,"
-                        + " x = excluded.x, y = excluded.y, z = excluded.z, yaw = excluded.yaw,"
-                        + " pitch = excluded.pitch",
-                home.owner().toString(), home.name(), home.world(), home.x(), home.y(), home.z(),
-                (double) home.yaw(), (double) home.pitch());
-    }
-
-    @Override
-    public void removeHome(UUID owner, String name) {
-        homes.remove(owner.toString() + ":" + name);
-        execute("DELETE FROM vel_homes WHERE owner = ? AND name = ?", owner.toString(), name);
-    }
-
-    @Override
-    public String homeIcon(UUID owner, String name) {
-        return homeIcons.get(owner.toString() + ":" + name);
-    }
-
-    @Override
-    public void setHomeIcon(UUID owner, String name, String material) {
-        String key = owner.toString() + ":" + name;
-        if (material == null) {
-            homeIcons.remove(key);
-        } else {
-            homeIcons.put(key, material);
+        synchronized (lock) {
+            executeHome("INSERT INTO vel_homes (owner, name, world, x, y, z, yaw, pitch, slot)"
+                            + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                            + " ON CONFLICT(owner, name) DO UPDATE SET world = excluded.world,"
+                            + " x = excluded.x, y = excluded.y, z = excluded.z, yaw = excluded.yaw,"
+                            + " pitch = excluded.pitch, slot = excluded.slot",
+                    home.owner().toString(), home.name(), home.world(), home.x(), home.y(), home.z(),
+                    (double) home.yaw(), (double) home.pitch(), home.slot());
+            homes.put(home.owner() + ":" + home.name(), home);
         }
-        execute("UPDATE vel_homes SET icon = ? WHERE owner = ? AND name = ?",
-                material == null ? "" : material, owner.toString(), name);
+    }
+
+    @Override public void removeHome(UUID owner, String name) {
+        synchronized (lock) {
+            executeHome("DELETE FROM vel_homes WHERE owner = ? AND name = ?", owner.toString(), name);
+            homes.remove(owner + ":" + name); homeIcons.remove(owner + ":" + name);
+        }
+    }
+
+    @Override public void renameHome(UUID owner, String oldName, String newName) {
+        synchronized (lock) {
+            String oldKey = owner + ":" + oldName, newKey = owner + ":" + newName;
+            HomeLocation old = homes.get(oldKey);
+            if (old == null || homes.containsKey(newKey)) return;
+            executeHome("UPDATE vel_homes SET name = ? WHERE owner = ? AND name = ?", newName, owner.toString(), oldName);
+            homes.remove(oldKey);
+            homes.put(newKey, new HomeLocation(owner, newName, old.world(), old.x(), old.y(), old.z(), old.yaw(), old.pitch(), old.slot()));
+            String icon = homeIcons.remove(oldKey); if (icon != null) homeIcons.put(newKey, icon);
+        }
+    }
+
+    @Override public int purchasedHomeSlots(UUID owner) { return homePurchased.getOrDefault(owner, -1); }
+    @Override public void setPurchasedHomeSlots(UUID owner, int purchased) {
+        synchronized (lock) {
+            int safe = Math.max(0, purchased);
+            executeHome("INSERT INTO vel_home_capacity (owner, purchased) VALUES (?, ?)"
+                    + " ON CONFLICT(owner) DO UPDATE SET purchased = excluded.purchased", owner.toString(), safe);
+            homePurchased.put(owner, safe);
+        }
+    }
+
+    @Override public String homeIcon(UUID owner, String name) { return homeIcons.get(owner + ":" + name); }
+    @Override public void setHomeIcon(UUID owner, String name, String material) {
+        synchronized (lock) {
+            executeHome("UPDATE vel_homes SET icon = ? WHERE owner = ? AND name = ?",
+                    material == null ? "" : material, owner.toString(), name);
+            String key = owner + ":" + name;
+            if (material == null || material.isEmpty()) homeIcons.remove(key); else homeIcons.put(key, material);
+        }
+    }
+
+    /** Home writes must report failure so a paid slot can be refunded. */
+    private void executeHome(String sql, Object... args) {
+        if (connection == null) throw new IllegalStateException("SQLite home storage is unavailable");
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            for (int i = 0; i < args.length; i++) statement.setObject(i + 1, args[i]);
+            statement.executeUpdate();
+        } catch (SQLException ex) { throw new IllegalStateException("Could not persist homes", ex); }
     }
 
     @Override

@@ -26,6 +26,7 @@ public interface Player extends HumanEntity, OfflinePlayer, org.bukkit.command.C
     default void playSound(Location location, String sound, float volume, float pitch) {}
     default void openVirtualSign(io.papermc.paper.math.Position pos, org.bukkit.block.sign.Side side) {}
     default void sendSignChange(Location location, String[] lines) {}
+    default void updateInventory() {}
     void closeInventory();
     org.bukkit.inventory.InventoryView openInventory(Inventory inventory);
     CompletableFuture<Boolean> teleportAsync(Location location);

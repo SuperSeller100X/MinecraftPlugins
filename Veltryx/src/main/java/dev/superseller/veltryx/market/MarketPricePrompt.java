@@ -30,6 +30,10 @@ public final class MarketPricePrompt implements Listener {
 
     /** Schedule the close outside an inventory click; no item or funds move until confirmation. */
     public void ask(Player player, Consumer<String> accepted, Runnable cancelled) {
+        // Calls originate on the player's command/click thread. Invalidate an
+        // already-queued chat response before scheduling the next prompt.
+        cancelOtherPrompt.accept(player);
+        cancelPending(player);
         PlatformScheduler.runForPlayer(player, () -> {
             cancelOtherPrompt.accept(player);
             cancelPending(player);

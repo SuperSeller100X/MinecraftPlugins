@@ -64,6 +64,7 @@ public final class ShopSearch {
             if (!normalized.isEmpty()) for (String term : normalized.split(" ")) terms.add(term);
         }
         List<PriceTable.Entry> found = new ArrayList<>();
+        java.util.Set<String> seen = new java.util.HashSet<>();
         for (PriceTable.Category category : table.categories()) {
             String categoryText = words(category.id() + " " + category.display());
             if (categories.stream().anyMatch(filter -> !categoryText.contains(filter))) continue;
@@ -71,7 +72,7 @@ public final class ShopSearch {
                 String itemText = words(entry.material() + " " + PriceTable.displayName(entry.material()));
                 if (terms.stream().anyMatch(term -> !itemText.contains(term))) continue;
                 if (filters.stream().anyMatch(filter -> !filter.matches(entry))) continue;
-                found.add(entry);
+                if (seen.add(entry.material())) found.add(entry);
             }
         }
         String joined = String.join(" ", terms);

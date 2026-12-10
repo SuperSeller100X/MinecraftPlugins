@@ -152,12 +152,20 @@ public interface DataStore {
         for (HomeLocation home : homesFor(owner)) {
             if (home.name().equals(oldName)) {
                 saveHome(new HomeLocation(owner, newName, home.world(),
-                        home.x(), home.y(), home.z(), home.yaw(), home.pitch()));
+                        home.x(), home.y(), home.z(), home.yaw(), home.pitch(), home.slot()));
+                String icon = homeIcon(owner, oldName);
+                if (icon != null) setHomeIcon(owner, newName, icon);
                 removeHome(owner, oldName);
                 return;
             }
         }
     }
+
+    /** Purchased capacity, or -1 when an older profile has not yet been migrated. */
+    int purchasedHomeSlots(UUID owner);
+
+    /** Persist purchased capacity separately from saved locations. */
+    void setPurchasedHomeSlots(UUID owner, int purchased);
 
     /** Icon material name of a home, or {@code null} for the default icon. */
     String homeIcon(UUID owner, String name);

@@ -45,6 +45,8 @@ public class StubItemMeta implements Damageable {
         result.customModelData=customModelData;
         result.enchants.putAll(enchants); result.pdc.values.putAll(pdc.values);
         if (this instanceof StubEnchantmentStorageMeta a && result instanceof StubEnchantmentStorageMeta b) b.stored.putAll(a.stored);
+        if (this instanceof StubBundleMeta a && result instanceof StubBundleMeta b) b.setItems(a.getItems());
+        if (this instanceof StubBlockStateMeta a && result instanceof StubBlockStateMeta b && a.hasBlockState()) b.setBlockState(a.getBlockState());
         if (this instanceof StubPotionMeta a && result instanceof StubPotionMeta b) {
             b.setBasePotionType(a.getBasePotionType());
             for (var effect : a.getCustomEffects()) b.addCustomEffect(effect, false);

@@ -23,12 +23,17 @@ public final class Bukkit {
     public static boolean isOwnedByCurrentRegion(World world, int chunkX, int chunkZ) {
         return testRegionOwnership == null || testRegionOwnership.test(chunkX, chunkZ);
     }
+    public static java.util.function.Predicate<org.bukkit.entity.Entity> testEntityOwnership;
+    public static boolean isOwnedByCurrentRegion(org.bukkit.entity.Entity entity) {
+        return testEntityOwnership == null || testEntityOwnership.test(entity);
+    }
     public static Server getServer() { return null; }
     public static Collection<? extends Player> getOnlinePlayers() { return testOnlinePlayers; }
     public static java.util.List<World> getWorlds() { return null; }
     public static org.bukkit.scoreboard.ScoreboardManager testScoreboardManager;
     public static org.bukkit.scoreboard.ScoreboardManager getScoreboardManager() { return testScoreboardManager; }
-    public static World getWorld(String name) { return null; }
+    public static java.util.function.Function<String, World> testWorldLookup;
+    public static World getWorld(String name) { return testWorldLookup == null ? null : testWorldLookup.apply(name); }
     public static Player getPlayerExact(String name) { for (Player p : testOnlinePlayers) if (p.getName().equals(name)) return p; return null; }
     public static Player getPlayer(UUID id) { for (Player p : testOnlinePlayers) if (p.getUniqueId().equals(id)) return p; return null; }
     @Deprecated public static OfflinePlayer getOfflinePlayer(String name) { return null; }

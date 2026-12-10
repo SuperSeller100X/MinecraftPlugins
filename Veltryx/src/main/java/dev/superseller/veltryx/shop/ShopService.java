@@ -23,12 +23,14 @@ public final class ShopService {
     public ShopService(EconomyService economy, Path shopFile) {
         this.economy = economy;
         this.shopFile = shopFile;
-        this.prices = load();
+        PriceTable initial = load();
+        this.prices = initial != null ? initial : PriceTable.parse("");
     }
 
-    /** Re-reads shop.yml (/veltryx reload). */
+    /** Re-reads shop.yml; a broken reload leaves the last good catalogue active. */
     public void reload() {
-        this.prices = load();
+        PriceTable updated = load();
+        if (updated != null) this.prices = updated;
     }
 
     private PriceTable load() {
@@ -39,15 +41,25 @@ public final class ShopService {
                 recipes = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
                 if (recipes.isBlank()) throw new IOException("Empty bundled shop-recipes.txt");
             }
-            return PriceTable.parse(Files.readString(shopFile), recipes, name -> {
+            PriceTable table = PriceTable.parse(Files.readString(shopFile), recipes, name -> {
                 Material material = Material.matchMaterial(name);
                 return material != null && material.isItem();
             });
+            java.util.logging.Logger log = java.util.logging.Logger.getLogger(ShopService.class.getName());
+            if (table.size() == 0) {
+                log.severe("shop.yml contains no available priced items. The last valid catalogue, if any, remains active; check the YAML and server version.");
+                return null;
+            }
+            if (!table.diagnostics().isEmpty()) {
+                log.warning("shop.yml has " + table.diagnostics().size() + " invalid or duplicate entries; see the following details.");
+                table.diagnostics().stream().limit(20).forEach(log::warning);
+            }
+            return table;
         } catch (IOException | RuntimeException e) {
             // Fail closed: trading without its recipe safety model could create money.
             java.util.logging.Logger.getLogger(ShopService.class.getName()).log(
-                    java.util.logging.Level.SEVERE, "Could not load shop; trading is disabled until it is repaired", e);
-            return PriceTable.parse("");
+                    java.util.logging.Level.SEVERE, "Could not load shop; the last valid catalogue, if any, remains active", e);
+            return null;
         }
     }
 
@@ -209,6 +221,21 @@ public final class ShopService {
 
     private long sellUnitCents(PriceTable table, ItemStack stack) {
         if (stack == null || stack.getType() == Material.AIR || stack.getAmount() <= 0) return 0;
+        // Never delete items stored inside a bundle or block-item container.
+        // The tray returns these unchanged; players can empty them first.
+        try {
+            var meta = stack.getItemMeta();
+            if (meta instanceof org.bukkit.inventory.meta.BundleMeta bundle && bundle.hasItems()) return 0;
+            if (meta instanceof org.bukkit.inventory.meta.BlockStateMeta block && block.hasBlockState()
+                    && block.getBlockState() instanceof org.bukkit.inventory.InventoryHolder container) {
+                for (ItemStack inside : container.getInventory().getContents())
+                    if (inside != null && inside.getType() != Material.AIR && inside.getAmount() > 0) return 0;
+            }
+        } catch (RuntimeException ex) {
+            java.util.logging.Logger.getLogger(ShopService.class.getName()).log(
+                    java.util.logging.Level.WARNING, "Could not inspect a container; keeping it unsold", ex);
+            return 0;
+        }
         String material = stack.getType().name();
         PriceTable.Entry entry = table.get(material);
         if (entry == null || entry.sellCents() <= 0) return 0;

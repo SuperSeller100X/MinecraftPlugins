@@ -41,10 +41,47 @@ public final class SqliteIntegrationTest {
             st.execute("INSERT INTO vel_orders VALUES ('old','"+a+"','Alice','IRON_INGOT',5,3,100,1,9999999999999,0)");
             st.execute("CREATE TABLE vel_ah (id TEXT PRIMARY KEY,seller TEXT,seller_name TEXT,material TEXT,amount INTEGER,price INTEGER,listed INTEGER,expires INTEGER,closed INTEGER)");
             st.execute("INSERT INTO vel_ah VALUES ('old-ah','"+a+"','Alice','DIAMOND',3,12345,1,9999999999999,0)");
+            // Pre-slot schema: the upgrade must preserve names, coordinates and icons.
+            st.execute("CREATE TABLE vel_homes (owner TEXT, name TEXT, world TEXT, x REAL, y REAL, z REAL, yaw REAL, pitch REAL, icon TEXT, PRIMARY KEY(owner,name))");
+            for(int i=0;i<5;i++) st.execute("INSERT INTO vel_homes VALUES ('"+a+"','old"+i+"','world',"+(10+i)+",64,"+(20+i)+",90,5,'DIAMOND')");
         }
         Logger log=Logger.getLogger("sqlite-integration"); log.setLevel(java.util.logging.Level.OFF);
         SqliteDataStore store=new SqliteDataStore(file.toFile(),log); store.load();
         eq("old integer balance migrated",store.getBalanceExact(a),BigInteger.valueOf(123456789));
+        var homeConfig=new VeltryxConfig(new YamlConfiguration());
+        var homeEconomy=new EconomyService(store,homeConfig);
+        var homeMessages=new Messages(new org.bukkit.plugin.java.JavaPlugin() { });
+        var homeService=new dev.superseller.veltryx.home.HomeService(store,homeEconomy,homeMessages,homeConfig);
+        var homePlayer=testPlayer(a,"Alice",new TestInventory());
+        eq("SQLite legacy homes retained",store.homesFor(a).size(),5);
+        eq("SQLite legacy capacity migrated",homeService.availableSlots(homePlayer),5);
+        eq("SQLite legacy paid capacity inferred",homeService.purchasedSlots(homePlayer),1);
+        eq("SQLite legacy icon preserved",homeService.icon(a,"old0"),"DIAMOND");
+        eq("SQLite next paid price",homeService.nextPrice(homePlayer),125_000L);
+        check("SQLite home purchase succeeds",homeService.purchase(homePlayer,1).ok());
+        eq("SQLite home purchase charged",store.getBalanceExact(a),BigInteger.valueOf(123331789));
+        eq("SQLite home capacity increases",homeService.purchasedSlots(homePlayer),2);
+        java.util.logging.Logger homeLog=java.util.logging.Logger.getLogger(dev.superseller.veltryx.home.HomeService.class.getName());
+        var homeLogLevel=homeLog.getLevel();homeLog.setLevel(java.util.logging.Level.OFF);
+        try {
+            try(Connection db=DriverManager.getConnection(url);Statement st=db.createStatement()) {
+                st.execute("CREATE TRIGGER reject_home_capacity BEFORE UPDATE ON vel_home_capacity BEGIN SELECT RAISE(ABORT, 'blocked'); END");
+            }
+            var failure=homeService.purchase(homePlayer,1);
+            check("SQLite capacity write failure reported",!failure.ok() && failure.templateKey().equals("home.storage-error"));
+            eq("SQLite failed capacity purchase refunds balance",store.getBalanceExact(a),BigInteger.valueOf(123331789));
+            eq("SQLite failed capacity purchase leaves cache unchanged",homeService.purchasedSlots(homePlayer),2);
+            try(Connection db=DriverManager.getConnection(url);Statement st=db.createStatement()) {
+                st.execute("DROP TRIGGER reject_home_capacity");
+                st.execute("CREATE TRIGGER reject_home_rename BEFORE UPDATE ON vel_homes WHEN NEW.name='blocked' BEGIN SELECT RAISE(ABORT, 'blocked'); END");
+            }
+            check("SQLite rename write failure reported",!homeService.rename(homePlayer,"old0","blocked").ok());
+            check("SQLite failed rename leaves original intact",homeService.find(a,"old0")!=null && homeService.find(a,"blocked")==null);
+            try(Connection db=DriverManager.getConnection(url);Statement st=db.createStatement()) {st.execute("DROP TRIGGER reject_home_rename");}
+        } finally {homeLog.setLevel(homeLogLevel);}
+        check("SQLite legacy home rename succeeds",homeService.rename(homePlayer,"old0","harbor").ok());
+        eq("SQLite renamed home keeps icon",homeService.icon(a,"harbor"),"DIAMOND");
+        eq("SQLite renamed home keeps coordinate",homeService.find(a,"harbor").x(),10.0);
         BuyOrder legacy=order(store,"old");
         eq("legacy order total migrated exactly",legacy.totalCents(),BigInteger.valueOf(500));
         eq("legacy auction price migrated exactly",listing(store,"old-ah").priceExactCents(),BigInteger.valueOf(12345));
@@ -113,6 +150,10 @@ public final class SqliteIntegrationTest {
         check("SQLite marketplace clears only held stack",sellerInventory.getItemInMainHand()==null);
         store.close();
         SqliteDataStore restarted=new SqliteDataStore(file.toFile(),log); restarted.load();
+        eq("SQLite home capacity survives restart",restarted.purchasedHomeSlots(a),2);
+        eq("SQLite renamed home icon survives restart",restarted.homeIcon(a,"harbor"),"DIAMOND");
+        var retainedHome=restarted.homesFor(a).stream().filter(h -> h.name().equals("harbor")).findFirst().orElseThrow();
+        check("SQLite home coordinates and assigned slot survive restart",retainedHome.x()==10.0 && retainedHome.slot()>0);
         eq("order collection survives SQLite restart",order(restarted,"old").collected(),2);
         eq("SQLite retains remaining claim",order(restarted,"old").claimable(),1);
         eq("large sqlite source survives restart",restarted.getBalanceExact(a),Money.parseExact("2l"));
@@ -158,8 +199,27 @@ public final class SqliteIntegrationTest {
         var spawnerMarket = new AhService(verifySpawner, new EconomyService(verifySpawner, config), messages, config);
         check("SQLite restart can reclaim identity-bearing spawner", spawnerMarket.reclaim(seller, spawnerId).ok());
         eq("SQLite restart preserves spawner identity", factory.identity(sellerInventory.getItem(0)), identity);
+        eq("SQLite restart preserves spawner item quantity",sellerInventory.getItem(0).getAmount(),3);
         verifySpawner.close();
         try(Connection db=DriverManager.getConnection(url);Statement st=db.createStatement()) {
+            st.execute("UPDATE vel_homes SET x='invalid' WHERE owner='"+a+"' AND name='harbor'");
+        }
+        var badHome=new SqliteDataStore(file.toFile(),log);boolean badHomeRefused=false;
+        try{badHome.load();}catch(IllegalStateException expected){badHomeRefused=true;}finally{badHome.close();}
+        check("invalid SQLite home coordinates fail closed",badHomeRefused);
+        try(Connection db=DriverManager.getConnection(url);Statement st=db.createStatement();
+                var rs=st.executeQuery("SELECT x FROM vel_homes WHERE owner='"+a+"' AND name='harbor'")) {
+            check("invalid SQLite home remains unchanged for repair",rs.next() && "invalid".equals(rs.getString(1)));
+        }
+        try(Connection db=DriverManager.getConnection(url);Statement st=db.createStatement()) {
+            st.execute("UPDATE vel_homes SET x=10 WHERE owner='"+a+"' AND name='harbor'");
+            st.execute("UPDATE vel_home_capacity SET purchased=-1 WHERE owner='"+a+"'");
+        }
+        var badCapacity=new SqliteDataStore(file.toFile(),log);boolean badCapacityRefused=false;
+        try{badCapacity.load();}catch(IllegalStateException expected){badCapacityRefused=true;}finally{badCapacity.close();}
+        check("invalid SQLite home capacity fails closed",badCapacityRefused);
+        try(Connection db=DriverManager.getConnection(url);Statement st=db.createStatement()) {
+            st.execute("UPDATE vel_home_capacity SET purchased=2 WHERE owner='"+a+"'");
             st.execute("UPDATE vel_orders SET collected=99 WHERE id='old'");
         }
         SqliteDataStore badOrder=new SqliteDataStore(file.toFile(),log); boolean badOrderRefused=false;

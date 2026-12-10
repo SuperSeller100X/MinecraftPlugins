@@ -39,6 +39,7 @@ public final class YamlDataStore implements DataStore {
     private final Logger logger;
     private final Object economyLock = new Object();
     private final Object marketLock = new Object();
+    private final Object homeLock = new Object();
     private volatile boolean loaded;
 
     private final ConcurrentMap<UUID, Account> accounts = new ConcurrentHashMap<>();
@@ -53,6 +54,7 @@ public final class YamlDataStore implements DataStore {
     private final ConcurrentMap<String, BuyOrder> buyOrders = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, HomeLocation> homes = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, String> homeIcons = new ConcurrentHashMap<>();
+    private final ConcurrentMap<UUID, Integer> homePurchased = new ConcurrentHashMap<>();
     private final ConcurrentMap<UUID, Long> shards = new ConcurrentHashMap<>();
     private final ConcurrentMap<UUID, long[]> stats = new ConcurrentHashMap<>();   // [kills, deaths]
 
@@ -179,26 +181,31 @@ public final class YamlDataStore implements DataStore {
 
         homes.clear();
         homeIcons.clear();
-        YamlConfiguration homeFile = read("homes.yml");
+        homePurchased.clear();
+        YamlConfiguration homeFile = readHomes();
         for (String ownerKey : homeFile.getKeys(false)) {
             ConfigurationSection ownerSection = homeFile.getConfigurationSection(ownerKey);
             UUID owner = parseUuid(ownerKey);
-            if (ownerSection == null || owner == null) {
-                continue;
-            }
+            if (ownerSection == null || owner == null)
+                throw new IllegalStateException("Invalid home owner section: " + ownerKey);
+            ConfigurationSection meta = ownerSection.getConfigurationSection("$slots");
+            if (ownerSection.getKeys(false).contains("$slots") && meta == null)
+                throw new IllegalStateException("Invalid home slot metadata for " + ownerKey);
+            if (meta != null) homePurchased.put(owner, homeInteger(meta, "purchased", -1, true));
             for (String name : ownerSection.getKeys(false)) {
+                if (name.equals("$slots")) continue;
                 ConfigurationSection s = ownerSection.getConfigurationSection(name);
-                if (s == null) {
-                    continue;
-                }
-                homes.put(ownerKey + ":" + name, new HomeLocation(owner, name,
-                        s.getString("world", "world"), s.getDouble("x", 0.0), s.getDouble("y", 0.0),
-                        s.getDouble("z", 0.0), (float) s.getDouble("yaw", 0.0),
-                        (float) s.getDouble("pitch", 0.0)));
+                if (s == null) throw new IllegalStateException("Invalid home " + ownerKey + "/" + name);
+                String world = s.getString("world", null);
+                if (world == null || world.isBlank()) throw new IllegalStateException("Missing world for home " + ownerKey + "/" + name);
+                double yaw = homeNumber(s, "yaw", 0, false), pitch = homeNumber(s, "pitch", 0, false);
+                if (!Float.isFinite((float) yaw) || !Float.isFinite((float) pitch))
+                    throw new IllegalStateException("Invalid home orientation for " + ownerKey + "/" + name);
+                homes.put(ownerKey + ":" + name, new HomeLocation(owner, name, world,
+                        homeNumber(s, "x", 0, true), homeNumber(s, "y", 0, true), homeNumber(s, "z", 0, true),
+                        (float) yaw, (float) pitch, homeInteger(s, "slot", 0, false)));
                 String icon = s.getString("icon", null);
-                if (icon != null && !icon.isEmpty()) {
-                    homeIcons.put(ownerKey + ":" + name, icon);
-                }
+                if (icon != null && !icon.isEmpty()) homeIcons.put(ownerKey + ":" + name, icon);
             }
         }
 
@@ -423,6 +430,15 @@ public final class YamlDataStore implements DataStore {
         }
         write("stats.yml", statsFile);
 
+        synchronized (homeLock) {
+            try { saveHomes(); }
+            catch (RuntimeException ex) { logger.log(Level.SEVERE, "Could not save home data", ex); }
+        }
+    }
+
+    /** All locations, icons and slot capacity share one atomically replaced file. */
+    private void saveHomes() {
+        if (!loaded) throw new IllegalStateException("Home storage was not loaded safely");
         YamlConfiguration homeFile = new YamlConfiguration();
         for (HomeLocation h : homes.values()) {
             String path = h.owner().toString() + "." + h.name();
@@ -432,12 +448,21 @@ public final class YamlDataStore implements DataStore {
             homeFile.set(path + ".z", h.z());
             homeFile.set(path + ".yaw", h.yaw());
             homeFile.set(path + ".pitch", h.pitch());
+            homeFile.set(path + ".slot", h.slot());
             String icon = homeIcons.get(h.owner().toString() + ":" + h.name());
-            if (icon != null) {
-                homeFile.set(path + ".icon", icon);
-            }
+            if (icon != null) homeFile.set(path + ".icon", icon);
         }
-        write("homes.yml", homeFile);
+        homePurchased.forEach((owner, count) -> homeFile.set(owner + ".$slots.purchased", count));
+        try {
+            Files.createDirectories(folder.toPath());
+            java.nio.file.Path temp = folder.toPath().resolve("homes.yml.tmp");
+            java.nio.file.Path target = folder.toPath().resolve("homes.yml");
+            homeFile.save(temp.toFile());
+            try { Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING); }
+            catch (AtomicMoveNotSupportedException ex) { Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING); }
+        } catch (IOException | RuntimeException ex) {
+            throw new IllegalStateException("Could not persist homes", ex);
+        }
     }
 
     // The market state is written as one file so order claim counts cannot be torn.
@@ -505,11 +530,27 @@ public final class YamlDataStore implements DataStore {
 
     @Override
     public void setHomeIcon(UUID owner, String name, String material) {
-        String key = owner.toString() + ":" + name;
-        if (material == null || material.isEmpty()) {
-            homeIcons.remove(key);
-        } else {
-            homeIcons.put(key, material);
+        synchronized (homeLock) {
+            String key = owner + ":" + name;
+            String old = homeIcons.get(key);
+            if (material == null || material.isEmpty()) homeIcons.remove(key); else homeIcons.put(key, material);
+            try { saveHomes(); }
+            catch (RuntimeException ex) {
+                if (old == null) homeIcons.remove(key); else homeIcons.put(key, old);
+                throw ex;
+            }
+        }
+    }
+
+    @Override public int purchasedHomeSlots(UUID owner) { return homePurchased.getOrDefault(owner, -1); }
+    @Override public void setPurchasedHomeSlots(UUID owner, int purchased) {
+        synchronized (homeLock) {
+            Integer old = homePurchased.put(owner, Math.max(0, purchased));
+            try { saveHomes(); }
+            catch (RuntimeException ex) {
+                if (old == null) homePurchased.remove(owner); else homePurchased.put(owner, old);
+                throw ex;
+            }
         }
     }
 
@@ -841,14 +882,76 @@ public final class YamlDataStore implements DataStore {
 
     @Override
     public void saveHome(HomeLocation home) {
-        homes.put(home.owner().toString() + ":" + home.name(), home);
-        save();
+        synchronized (homeLock) {
+            String key = home.owner() + ":" + home.name();
+            HomeLocation old = homes.put(key, home);
+            try { saveHomes(); }
+            catch (RuntimeException ex) {
+                if (old == null) homes.remove(key); else homes.put(key, old);
+                throw ex;
+            }
+        }
     }
 
     @Override
     public void removeHome(UUID owner, String name) {
-        homes.remove(owner.toString() + ":" + name);
-        save();
+        synchronized (homeLock) {
+            String key = owner + ":" + name;
+            HomeLocation old = homes.remove(key); String icon = homeIcons.remove(key);
+            try { saveHomes(); }
+            catch (RuntimeException ex) {
+                if (old != null) homes.put(key, old);
+                if (icon != null) homeIcons.put(key, icon);
+                throw ex;
+            }
+        }
+    }
+
+    @Override public void renameHome(UUID owner, String oldName, String newName) {
+        synchronized (homeLock) {
+            String oldKey = owner + ":" + oldName, newKey = owner + ":" + newName;
+            HomeLocation old = homes.get(oldKey);
+            if (old == null || homes.containsKey(newKey)) return;
+            String icon = homeIcons.remove(oldKey);
+            homes.remove(oldKey);
+            homes.put(newKey, new HomeLocation(owner, newName, old.world(), old.x(), old.y(), old.z(), old.yaw(), old.pitch(), old.slot()));
+            if (icon != null) homeIcons.put(newKey, icon);
+            try { saveHomes(); }
+            catch (RuntimeException ex) {
+                homes.remove(newKey); homes.put(oldKey, old); homeIcons.remove(newKey);
+                if (icon != null) homeIcons.put(oldKey, icon);
+                throw ex;
+            }
+        }
+    }
+
+    private static double homeNumber(ConfigurationSection section, String key, double fallback, boolean required) {
+        String raw = section.getString(key, null);
+        if (raw == null && !required) return fallback;
+        try {
+            double value = Double.parseDouble(raw);
+            if (!Double.isFinite(value)) throw new NumberFormatException("non-finite");
+            return value;
+        } catch (RuntimeException ex) { throw new IllegalStateException("Invalid home coordinate " + key, ex); }
+    }
+    private static int homeInteger(ConfigurationSection section, String key, int fallback, boolean required) {
+        String raw = section.getString(key, null);
+        if (raw == null && !required) return fallback;
+        try {
+            int value = Integer.parseInt(raw);
+            if (value < 0 || value > 10_000) throw new NumberFormatException("out of range");
+            return value;
+        } catch (RuntimeException ex) { throw new IllegalStateException("Invalid home slot " + key, ex); }
+    }
+
+    private YamlConfiguration readHomes() {
+        File file = new File(folder, "homes.yml");
+        YamlConfiguration yaml = new YamlConfiguration();
+        if (!file.exists()) return yaml;
+        try { yaml.load(file); return yaml; }
+        catch (IOException | org.bukkit.configuration.InvalidConfigurationException ex) {
+            throw new IllegalStateException("Could not read homes.yml safely; restore from backup", ex);
+        }
     }
 
     private YamlConfiguration readEconomy() {

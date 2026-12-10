@@ -37,13 +37,16 @@ market:
   max-listings: 20       # active listings per player
   max-orders: 20         # open buy orders per player
 
-# Homes (/sethome, /home, /homes). The first homes are free, every extra
-# home costs price-step more than the previous one (2500 -> $2,500, then
-# $5,000, $7,500, ... up to home #45).
+# HomesGUI-style permanent slots. Existing named homes are preserved.
+# Existing home.free/home.max values are retained on upgrades; old price-step
+# is no longer used. -1 means no configured cap (absolute safety cap 10000).
 home:
-  max: 45
-  free: 3
-  price-step: "2500"
+  max: -1
+  free: 4
+  first-extra-slot: "1000"
+  multiplier: 1.25
+  max-bulk-purchase: 25
+  permission-slot-prefix: "homesgui.slots."
 
 # Teleport requests (/tpa, /tpahere). The cooldown is per counterpart: you
 # may ask several different players at once, but the same player only every

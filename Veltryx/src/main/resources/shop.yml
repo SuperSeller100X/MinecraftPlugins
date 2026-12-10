@@ -16,6 +16,10 @@
 # configured base sell is below the default; zero disables selling. Old exact
 # buy-only defaults are migrated in memory, including matching zero sells.
 
+# Existing installations: exact unchanged v0.0.7 price pairs receive the
+# rarity preset in memory. Change either price, or set this to false, to opt out.
+rarity-upgrade-defaults: true
+
 ores:
   display: "Resources"
   icon: IRON_INGOT
@@ -36,9 +40,9 @@ ores:
     EMERALD: { buy: 7.00, sell: 3.50 }
     QUARTZ: { buy: 0.55, sell: 0.27 }
     AMETHYST_SHARD: { buy: 0.45, sell: 0.22 }
-    ANCIENT_DEBRIS: { buy: 25.00, sell: 12.50 }
-    NETHERITE_SCRAP: { buy: 30.00, sell: 12.50 }
-    NETHERITE_INGOT: { buy: 120.00, sell: 51.50 }
+    ANCIENT_DEBRIS: { buy: 250.00, sell: 125.00 }
+    NETHERITE_SCRAP: { buy: 275.00, sell: 125.00 }
+    NETHERITE_INGOT: { buy: 1100.00, sell: 500.00 }
     IRON_BLOCK: { buy: 6.20, sell: 2.15 }
     COPPER_BLOCK: { buy: 3.00, sell: 1.05 }
     GOLD_BLOCK: { buy: 11.50, sell: 3.37 }
@@ -47,7 +51,7 @@ ores:
     DIAMOND_BLOCK: { buy: 76.00, sell: 36.00 }
     EMERALD_BLOCK: { buy: 66.00, sell: 31.50 }
     COAL_BLOCK: { buy: 3.50, sell: 1.57 }
-    NETHERITE_BLOCK: { buy: 1150.00, sell: 463.50 }
+    NETHERITE_BLOCK: { buy: 10500.00, sell: 4500.00 }
     RAW_IRON_BLOCK: { buy: 4.30, sell: 2.15 }
     RAW_COPPER_BLOCK: { buy: 2.10, sell: 1.05 }
     RAW_GOLD_BLOCK: { buy: 8.10, sell: 3.82 }
@@ -66,10 +70,10 @@ ores:
     DEEPSLATE_REDSTONE_ORE: { buy: 4.00, sell: 0.42 }
     LAPIS_ORE: { buy: 30.00, sell: 1.55 }
     DEEPSLATE_LAPIS_ORE: { buy: 30.00, sell: 1.55 }
-    DIAMOND_ORE: { buy: 40.00, sell: 4.30 }
-    DEEPSLATE_DIAMOND_ORE: { buy: 40.00, sell: 4.30 }
-    EMERALD_ORE: { buy: 35.00, sell: 4.00 }
-    DEEPSLATE_EMERALD_ORE: { buy: 35.00, sell: 4.00 }
+    DIAMOND_ORE: { buy: 100.00, sell: 25.00 }
+    DEEPSLATE_DIAMOND_ORE: { buy: 120.00, sell: 30.00 }
+    EMERALD_ORE: { buy: 800.00, sell: 400.00 }
+    DEEPSLATE_EMERALD_ORE: { buy: 64000.00, sell: 32000.00 }
     NETHER_QUARTZ_ORE: { buy: 3.00, sell: 0.62 }
     AMETHYST_BLOCK: { buy: 1.00, sell: 0.50 }
     AMETHYST_CLUSTER: { buy: 10.00, sell: 0.50 }
@@ -944,7 +948,7 @@ colored:
     WHITE_BED: { buy: 1.15, sell: 0.57 }
     WHITE_BANNER: { buy: 1.05, sell: 0.52 }
     WHITE_CANDLE: { buy: 0.35, sell: 0.17 }
-    WHITE_SHULKER_BOX: { buy: 5.50, sell: 2.63 }
+    WHITE_SHULKER_BOX: { buy: 521.50, sell: 200.00 }
     WHITE_DYE: { buy: 0.18, sell: 0.03 }
     ORANGE_WOOL: { buy: 0.30, sell: 0.15 }
     ORANGE_CARPET: { buy: 0.14, sell: 0.07 }
@@ -957,7 +961,7 @@ colored:
     ORANGE_BED: { buy: 1.15, sell: 0.57 }
     ORANGE_BANNER: { buy: 1.05, sell: 0.52 }
     ORANGE_CANDLE: { buy: 0.35, sell: 0.17 }
-    ORANGE_SHULKER_BOX: { buy: 5.50, sell: 2.67 }
+    ORANGE_SHULKER_BOX: { buy: 521.50, sell: 200.00 }
     ORANGE_DYE: { buy: 0.15, sell: 0.07 }
     MAGENTA_WOOL: { buy: 0.30, sell: 0.15 }
     MAGENTA_CARPET: { buy: 0.14, sell: 0.07 }
@@ -970,7 +974,7 @@ colored:
     MAGENTA_BED: { buy: 1.15, sell: 0.57 }
     MAGENTA_BANNER: { buy: 1.05, sell: 0.52 }
     MAGENTA_CANDLE: { buy: 0.35, sell: 0.17 }
-    MAGENTA_SHULKER_BOX: { buy: 5.50, sell: 2.67 }
+    MAGENTA_SHULKER_BOX: { buy: 521.50, sell: 200.00 }
     MAGENTA_DYE: { buy: 0.18, sell: 0.07 }
     LIGHT_BLUE_WOOL: { buy: 0.30, sell: 0.15 }
     LIGHT_BLUE_CARPET: { buy: 0.14, sell: 0.07 }
@@ -983,7 +987,7 @@ colored:
     LIGHT_BLUE_BED: { buy: 1.15, sell: 0.57 }
     LIGHT_BLUE_BANNER: { buy: 1.05, sell: 0.52 }
     LIGHT_BLUE_CANDLE: { buy: 0.35, sell: 0.17 }
-    LIGHT_BLUE_SHULKER_BOX: { buy: 5.50, sell: 2.66 }
+    LIGHT_BLUE_SHULKER_BOX: { buy: 521.50, sell: 200.00 }
     LIGHT_BLUE_DYE: { buy: 0.18, sell: 0.06 }
     YELLOW_WOOL: { buy: 0.30, sell: 0.15 }
     YELLOW_CARPET: { buy: 0.14, sell: 0.07 }
@@ -996,7 +1000,7 @@ colored:
     YELLOW_BED: { buy: 1.15, sell: 0.57 }
     YELLOW_BANNER: { buy: 1.05, sell: 0.52 }
     YELLOW_CANDLE: { buy: 0.35, sell: 0.17 }
-    YELLOW_SHULKER_BOX: { buy: 5.50, sell: 2.67 }
+    YELLOW_SHULKER_BOX: { buy: 521.50, sell: 200.00 }
     YELLOW_DYE: { buy: 0.14, sell: 0.07 }
     LIME_WOOL: { buy: 0.30, sell: 0.15 }
     LIME_CARPET: { buy: 0.14, sell: 0.07 }
@@ -1009,7 +1013,7 @@ colored:
     LIME_BED: { buy: 1.15, sell: 0.57 }
     LIME_BANNER: { buy: 1.05, sell: 0.52 }
     LIME_CANDLE: { buy: 0.35, sell: 0.17 }
-    LIME_SHULKER_BOX: { buy: 5.50, sell: 2.64 }
+    LIME_SHULKER_BOX: { buy: 521.50, sell: 200.00 }
     LIME_DYE: { buy: 0.18, sell: 0.04 }
     PINK_WOOL: { buy: 0.30, sell: 0.15 }
     PINK_CARPET: { buy: 0.14, sell: 0.07 }
@@ -1022,7 +1026,7 @@ colored:
     PINK_BED: { buy: 1.15, sell: 0.57 }
     PINK_BANNER: { buy: 1.05, sell: 0.52 }
     PINK_CANDLE: { buy: 0.35, sell: 0.17 }
-    PINK_SHULKER_BOX: { buy: 5.50, sell: 2.66 }
+    PINK_SHULKER_BOX: { buy: 521.50, sell: 200.00 }
     PINK_DYE: { buy: 0.18, sell: 0.06 }
     GRAY_WOOL: { buy: 0.30, sell: 0.15 }
     GRAY_CARPET: { buy: 0.14, sell: 0.07 }
@@ -1035,7 +1039,7 @@ colored:
     GRAY_BED: { buy: 1.15, sell: 0.57 }
     GRAY_BANNER: { buy: 1.05, sell: 0.52 }
     GRAY_CANDLE: { buy: 0.35, sell: 0.17 }
-    GRAY_SHULKER_BOX: { buy: 5.50, sell: 2.66 }
+    GRAY_SHULKER_BOX: { buy: 521.50, sell: 200.00 }
     GRAY_DYE: { buy: 0.15, sell: 0.06 }
     LIGHT_GRAY_WOOL: { buy: 0.30, sell: 0.15 }
     LIGHT_GRAY_CARPET: { buy: 0.14, sell: 0.07 }
@@ -1048,7 +1052,7 @@ colored:
     LIGHT_GRAY_BED: { buy: 1.15, sell: 0.57 }
     LIGHT_GRAY_BANNER: { buy: 1.05, sell: 0.52 }
     LIGHT_GRAY_CANDLE: { buy: 0.35, sell: 0.17 }
-    LIGHT_GRAY_SHULKER_BOX: { buy: 5.50, sell: 2.65 }
+    LIGHT_GRAY_SHULKER_BOX: { buy: 521.50, sell: 200.00 }
     LIGHT_GRAY_DYE: { buy: 0.15, sell: 0.05 }
     CYAN_WOOL: { buy: 0.30, sell: 0.15 }
     CYAN_CARPET: { buy: 0.14, sell: 0.07 }
@@ -1061,7 +1065,7 @@ colored:
     CYAN_BED: { buy: 1.15, sell: 0.57 }
     CYAN_BANNER: { buy: 1.05, sell: 0.52 }
     CYAN_CANDLE: { buy: 0.35, sell: 0.17 }
-    CYAN_SHULKER_BOX: { buy: 5.50, sell: 2.67 }
+    CYAN_SHULKER_BOX: { buy: 521.50, sell: 200.00 }
     CYAN_DYE: { buy: 0.18, sell: 0.07 }
     PURPLE_WOOL: { buy: 0.30, sell: 0.15 }
     PURPLE_CARPET: { buy: 0.14, sell: 0.07 }
@@ -1074,7 +1078,7 @@ colored:
     PURPLE_BED: { buy: 1.15, sell: 0.57 }
     PURPLE_BANNER: { buy: 1.05, sell: 0.52 }
     PURPLE_CANDLE: { buy: 0.35, sell: 0.17 }
-    PURPLE_SHULKER_BOX: { buy: 5.50, sell: 2.68 }
+    PURPLE_SHULKER_BOX: { buy: 521.50, sell: 200.00 }
     PURPLE_DYE: { buy: 0.18, sell: 0.08 }
     BLUE_WOOL: { buy: 0.30, sell: 0.15 }
     BLUE_CARPET: { buy: 0.14, sell: 0.07 }
@@ -1087,7 +1091,7 @@ colored:
     BLUE_BED: { buy: 1.15, sell: 0.57 }
     BLUE_BANNER: { buy: 1.05, sell: 0.52 }
     BLUE_CANDLE: { buy: 0.35, sell: 0.17 }
-    BLUE_SHULKER_BOX: { buy: 5.50, sell: 2.69 }
+    BLUE_SHULKER_BOX: { buy: 521.50, sell: 200.00 }
     BLUE_DYE: { buy: 0.22, sell: 0.09 }
     BROWN_WOOL: { buy: 0.30, sell: 0.15 }
     BROWN_CARPET: { buy: 0.14, sell: 0.07 }
@@ -1100,7 +1104,7 @@ colored:
     BROWN_BED: { buy: 1.15, sell: 0.57 }
     BROWN_BANNER: { buy: 1.05, sell: 0.52 }
     BROWN_CANDLE: { buy: 0.35, sell: 0.17 }
-    BROWN_SHULKER_BOX: { buy: 5.50, sell: 2.67 }
+    BROWN_SHULKER_BOX: { buy: 521.50, sell: 200.00 }
     BROWN_DYE: { buy: 0.15, sell: 0.07 }
     GREEN_WOOL: { buy: 0.30, sell: 0.15 }
     GREEN_CARPET: { buy: 0.14, sell: 0.07 }
@@ -1113,7 +1117,7 @@ colored:
     GREEN_BED: { buy: 1.15, sell: 0.57 }
     GREEN_BANNER: { buy: 1.05, sell: 0.52 }
     GREEN_CANDLE: { buy: 0.35, sell: 0.17 }
-    GREEN_SHULKER_BOX: { buy: 5.50, sell: 2.65 }
+    GREEN_SHULKER_BOX: { buy: 521.50, sell: 200.00 }
     GREEN_DYE: { buy: 0.15, sell: 0.05 }
     RED_WOOL: { buy: 0.30, sell: 0.15 }
     RED_CARPET: { buy: 0.14, sell: 0.07 }
@@ -1126,7 +1130,7 @@ colored:
     RED_BED: { buy: 1.15, sell: 0.57 }
     RED_BANNER: { buy: 1.05, sell: 0.52 }
     RED_CANDLE: { buy: 0.35, sell: 0.17 }
-    RED_SHULKER_BOX: { buy: 5.50, sell: 2.68 }
+    RED_SHULKER_BOX: { buy: 521.50, sell: 200.00 }
     RED_DYE: { buy: 0.20, sell: 0.08 }
     BLACK_WOOL: { buy: 0.30, sell: 0.15 }
     BLACK_CARPET: { buy: 0.14, sell: 0.07 }
@@ -1139,11 +1143,11 @@ colored:
     BLACK_BED: { buy: 1.15, sell: 0.57 }
     BLACK_BANNER: { buy: 1.05, sell: 0.52 }
     BLACK_CANDLE: { buy: 0.35, sell: 0.17 }
-    BLACK_SHULKER_BOX: { buy: 5.50, sell: 2.70 }
+    BLACK_SHULKER_BOX: { buy: 521.50, sell: 200.00 }
     BLACK_DYE: { buy: 0.22, sell: 0.10 }
     TERRACOTTA: { buy: 0.14, sell: 0.07 }
     CANDLE: { buy: 0.28, sell: 0.14 }
-    SHULKER_BOX: { buy: 5.20, sell: 2.60 }
+    SHULKER_BOX: { buy: 450.00, sell: 200.00 }
     GLOWSTONE_DUST: { buy: 0.30, sell: 0.11 }
     BONE_MEAL: { buy: 0.10, sell: 0.03 }
     INK_SAC: { buy: 0.20, sell: 0.10 }
@@ -1292,11 +1296,11 @@ tools:
     DIAMOND_AXE: { buy: 31.41, sell: 12.04 }
     DIAMOND_SHOVEL: { buy: 10.61, sell: 4.04 }
     DIAMOND_HOE: { buy: 21.01, sell: 8.04 }
-    NETHERITE_SWORD: { buy: 158.90, sell: 65.52 }
-    NETHERITE_PICKAXE: { buy: 169.41, sell: 69.54 }
-    NETHERITE_AXE: { buy: 169.41, sell: 69.54 }
-    NETHERITE_SHOVEL: { buy: 148.61, sell: 61.54 }
-    NETHERITE_HOE: { buy: 159.01, sell: 65.54 }
+    NETHERITE_SWORD: { buy: 1600.00, sell: 550.00 }
+    NETHERITE_PICKAXE: { buy: 1600.00, sell: 550.00 }
+    NETHERITE_AXE: { buy: 1600.00, sell: 550.00 }
+    NETHERITE_SHOVEL: { buy: 1500.00, sell: 530.00 }
+    NETHERITE_HOE: { buy: 1550.00, sell: 540.00 }
     BOW: { buy: 1.35, sell: 0.45 }
     CROSSBOW: { buy: 2.60, sell: 0.71 }
     FISHING_ROD: { buy: 0.95, sell: 0.32 }
@@ -1305,8 +1309,8 @@ tools:
     BRUSH: { buy: 1.20, sell: 0.19 }
     SPYGLASS: { buy: 2.10, sell: 0.45 }
     SHIELD: { buy: 1.60, sell: 0.50 }
-    TRIDENT: { buy: 28.00, sell: 14.00 }
-    MACE: { buy: 55.00, sell: 17.60 }
+    TRIDENT: { buy: 500.00, sell: 250.00 }
+    MACE: { buy: 1500.00, sell: 600.00 }
     CARROT_ON_A_STICK: { buy: 1.35, sell: 0.43 }
     WARPED_FUNGUS_ON_A_STICK: { buy: 1.60, sell: 0.41 }
     WIND_CHARGE: { buy: 1.20, sell: 0.40 }
@@ -1322,7 +1326,7 @@ tools:
     DIAMOND_SPEAR: { buy: 6.00, sell: 3.00 }
     GOLDEN_SPEAR: { buy: 1.01, sell: 0.41 }
     IRON_SPEAR: { buy: 0.68, sell: 0.28 }
-    NETHERITE_SPEAR: { buy: 6.00, sell: 3.00 }
+    NETHERITE_SPEAR: { buy: 1500.00, sell: 530.00 }
     STONE_SPEAR: { buy: 0.18, sell: 0.07 }
     WOODEN_SPEAR: { buy: 0.21, sell: 0.08 }
 
@@ -1350,10 +1354,10 @@ armor:
     DIAMOND_CHESTPLATE: { buy: 83.20, sell: 32.00 }
     DIAMOND_LEGGINGS: { buy: 72.80, sell: 28.00 }
     DIAMOND_BOOTS: { buy: 41.60, sell: 16.00 }
-    NETHERITE_HELMET: { buy: 190.00, sell: 77.50 }
-    NETHERITE_CHESTPLATE: { buy: 221.20, sell: 89.50 }
-    NETHERITE_LEGGINGS: { buy: 210.80, sell: 85.50 }
-    NETHERITE_BOOTS: { buy: 179.60, sell: 73.50 }
+    NETHERITE_HELMET: { buy: 1850.00, sell: 600.00 }
+    NETHERITE_CHESTPLATE: { buy: 2100.00, sell: 650.00 }
+    NETHERITE_LEGGINGS: { buy: 2000.00, sell: 630.00 }
+    NETHERITE_BOOTS: { buy: 1800.00, sell: 590.00 }
     TURTLE_HELMET: { buy: 6.50, sell: 3.25 }
     IRON_HORSE_ARMOR: { buy: 3.20, sell: 1.60 }
     GOLDEN_HORSE_ARMOR: { buy: 5.80, sell: 2.90 }
@@ -1382,8 +1386,8 @@ armor:
     LIGHT_GRAY_HARNESS: { buy: 2.18, sell: 0.90 }
     LIME_HARNESS: { buy: 2.18, sell: 0.90 }
     MAGENTA_HARNESS: { buy: 2.18, sell: 0.90 }
-    NETHERITE_HORSE_ARMOR: { buy: 3.20, sell: 1.60 }
-    NETHERITE_NAUTILUS_ARMOR: { buy: 3.20, sell: 1.60 }
+    NETHERITE_HORSE_ARMOR: { buy: 1900.00, sell: 600.00 }
+    NETHERITE_NAUTILUS_ARMOR: { buy: 1900.00, sell: 600.00 }
     ORANGE_HARNESS: { buy: 2.18, sell: 0.90 }
     PINK_HARNESS: { buy: 2.18, sell: 0.90 }
     PURPLE_HARNESS: { buy: 2.18, sell: 0.90 }
@@ -1465,18 +1469,18 @@ mobs:
     PRISMARINE_SHARD: { buy: 0.45, sell: 0.22 }
     PRISMARINE_CRYSTALS: { buy: 0.55, sell: 0.25 }
     NAUTILUS_SHELL: { buy: 6.50, sell: 3.25 }
-    HEART_OF_THE_SEA: { buy: 22.00, sell: 11.00 }
+    HEART_OF_THE_SEA: { buy: 500.00, sell: 250.00 }
     TURTLE_SCUTE: { buy: 2.80, sell: 1.40 }
     ARMADILLO_SCUTE: { buy: 1.20, sell: 0.60 }
     PHANTOM_MEMBRANE: { buy: 1.80, sell: 0.90 }
-    SHULKER_SHELL: { buy: 8.00, sell: 4.00 }
-    TOTEM_OF_UNDYING: { buy: 40.00, sell: 20.00 }
-    NETHER_STAR: { buy: 150.00, sell: 75.00 }
+    SHULKER_SHELL: { buy: 200.00, sell: 100.00 }
+    TOTEM_OF_UNDYING: { buy: 300.00, sell: 150.00 }
+    NETHER_STAR: { buy: 800.00, sell: 400.00 }
     DRAGON_BREATH: { buy: 12.00, sell: 6.00 }
     POPPED_CHORUS_FRUIT: { buy: 0.40, sell: 0.20 }
     SUGAR: { buy: 0.08, sell: 0.04 }
     NETHER_WART: { buy: 0.55, sell: 0.27 }
-    ECHO_SHARD: { buy: 9.00, sell: 4.50 }
+    ECHO_SHARD: { buy: 120.00, sell: 60.00 }
     DISC_FRAGMENT_5: { buy: 2.20, sell: 1.10 }
     OMINOUS_BOTTLE: { buy: 8.00, sell: 4.00 }
     BREEZE_ROD: { buy: 3.20, sell: 1.60 }
@@ -1650,7 +1654,7 @@ misc:
     SHELTER_POTTERY_SHERD: { buy: 3.20, sell: 1.60 }
     SKULL_POTTERY_SHERD: { buy: 3.20, sell: 1.60 }
     SNORT_POTTERY_SHERD: { buy: 3.20, sell: 1.60 }
-    NETHERITE_UPGRADE_SMITHING_TEMPLATE: { buy: 12.00, sell: 6.00 }
+    NETHERITE_UPGRADE_SMITHING_TEMPLATE: { buy: 120.00, sell: 40.00 }
     COAST_ARMOR_TRIM_SMITHING_TEMPLATE: { buy: 4.50, sell: 2.25 }
     DUNE_ARMOR_TRIM_SMITHING_TEMPLATE: { buy: 4.50, sell: 2.25 }
     EYE_ARMOR_TRIM_SMITHING_TEMPLATE: { buy: 4.50, sell: 2.25 }
@@ -1673,11 +1677,11 @@ misc:
 
     RESIN_CLUMP: { buy: 0.30, sell: 0.15 }
 
-    HEAVY_CORE: { buy: 32.00, sell: 14.00 }
+    HEAVY_CORE: { buy: 1200.00, sell: 600.00 }
 
     TRIAL_KEY: { buy: 25.00, sell: 9.00 }
 
-    OMINOUS_TRIAL_KEY: { buy: 60.00, sell: 21.00 }
+    OMINOUS_TRIAL_KEY: { buy: 300.00, sell: 120.00 }
     ABANDONED_CAMP_MAP: { buy: 150.00, sell: 0.50 }
     BORDURE_INDENTED_BANNER_PATTERN: { buy: 0.39, sell: 0.16 }
     BURIED_ANCIENT_CITY_MAP: { buy: 150.00, sell: 0.50 }

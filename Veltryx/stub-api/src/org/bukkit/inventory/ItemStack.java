@@ -25,6 +25,8 @@ public class ItemStack implements Cloneable {
         else if (name.equals("POTION") || name.equals("SPLASH_POTION") || name.equals("LINGERING_POTION") || name.equals("TIPPED_ARROW")) meta = new org.bukkit.inventory.meta.StubPotionMeta();
         else if (name.equals("FILLED_MAP") || name.endsWith("_MAP")) meta = new org.bukkit.inventory.meta.StubMapMeta();
         else if (name.equals("WRITTEN_BOOK")) meta = new org.bukkit.inventory.meta.StubBookMeta();
+        else if (name.equals("BUNDLE") || name.endsWith("_BUNDLE")) meta = new org.bukkit.inventory.meta.StubBundleMeta();
+        else if (name.equals("SHULKER_BOX") || name.endsWith("_SHULKER_BOX")) meta = new org.bukkit.inventory.meta.StubBlockStateMeta();
         else meta = new StubItemMeta();
         if (type == Material.LINGERING_POTION) data.put(io.papermc.paper.datacomponent.DataComponentTypes.POTION_DURATION_SCALE, 0.25f);
         if (type == Material.TIPPED_ARROW) data.put(io.papermc.paper.datacomponent.DataComponentTypes.POTION_DURATION_SCALE, 0.125f);

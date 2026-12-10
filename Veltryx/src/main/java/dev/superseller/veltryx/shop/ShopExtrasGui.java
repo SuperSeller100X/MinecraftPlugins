@@ -14,6 +14,9 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.event.inventory.InventoryCloseEvent;
+import org.bukkit.event.inventory.PrepareAnvilEvent;
+import org.bukkit.inventory.view.AnvilView;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
@@ -63,7 +66,7 @@ public final class ShopExtrasGui implements Listener {
         final Purchase purchase; final int quickSlot, amount;
         AmountHolder(Purchase purchase, int quickSlot, int amount) { this.purchase = purchase; this.quickSlot = quickSlot; this.amount = amount; }
     }
-    private record PendingSearch(int quickSlot, org.bukkit.Location location, org.bukkit.block.data.BlockData original) { }
+    private record PendingSearch(int quickSlot, Inventory inventory, AnvilView view) { }
     private final Map<UUID, PendingSearch> pending = new ConcurrentHashMap<>();
     private final ShopService shop;
     private final Messages messages;
@@ -79,7 +82,7 @@ public final class ShopExtrasGui implements Listener {
     public void attachPromptCancellation(java.util.function.Consumer<Player> cancel) { this.cancelOtherPrompt = cancel; }
     public void cancelPendingSearch(Player player) {
         PendingSearch old = pending.remove(player.getUniqueId());
-        if (old != null) { restoreSign(player, old); messages.send(player, "shop.search-cancelled", Map.of()); }
+        if (old != null) { clearSearchInventory(old); messages.send(player, "shop.search-cancelled", Map.of()); }
     }
     public void save() { slots.save(); }
 
@@ -107,25 +110,29 @@ public final class ShopExtrasGui implements Listener {
         });
     }
     public void openSearchPrompt(Player player) { prompt(player, -1); }
+    /** A native anvil text field: no real or fake block is placed in the world. */
+    @SuppressWarnings("deprecation")
     private void prompt(Player player, int quickSlot) {
+        // Called from the player's command/click thread. Invalidate a queued
+        // chat response now, not one tick later when it may already have run.
+        cancelOtherPrompt.accept(player);
+        cancelPendingSearch(player);
         PlatformScheduler.runForPlayer(player, () -> {
+            if (!player.hasPermission("veltryx.shop")) { messages.send(player, "shop.no-permission"); return; }
+            // Also handle another prompt requested while this open was queued.
             cancelOtherPrompt.accept(player);
             cancelPendingSearch(player);
-            player.closeInventory();
-            org.bukkit.Location at = player.getLocation();
-            org.bukkit.Location location = new org.bukkit.Location(player.getWorld(), at.getBlockX(), at.getBlockY(), at.getBlockZ());
-            org.bukkit.block.data.BlockData original = null;
             try {
-                original = location.getBlock().getBlockData();
-                PendingSearch session = new PendingSearch(quickSlot, location, original);
+                org.bukkit.inventory.InventoryView opened = player.openAnvil(null, true);
+                if (!(opened instanceof AnvilView view)) throw new IllegalStateException("No anvil view");
+                PendingSearch session = new PendingSearch(quickSlot, view.getTopInventory(), view);
                 pending.put(player.getUniqueId(), session);
-                player.sendBlockChange(location, org.bukkit.Material.OAK_SIGN.createBlockData());
-                player.sendSignChange(location, new String[]{"", "", "", ""});
-                player.openVirtualSign(io.papermc.paper.math.Position.block(at.getBlockX(), at.getBlockY(), at.getBlockZ()), org.bukkit.block.sign.Side.FRONT);
+                session.inventory().setItem(0, ShopItems.icon("PAPER", "§fSearch", List.of()));
+                messages.send(player, "shop.search-prompt");
             } catch (RuntimeException ex) {
-                pending.remove(player.getUniqueId());
-                if (original != null) player.sendBlockChange(location, original);
-                messages.send(player, "shop.search-unavailable", Map.of());
+                PendingSearch session = pending.remove(player.getUniqueId());
+                if (session != null) clearSearchInventory(session);
+                messages.send(player, "shop.search-unavailable");
                 if (quickSlot >= 0) openQuickshop(player); else if (gui != null) gui.openMain(player);
             }
         });
@@ -169,32 +176,36 @@ public final class ShopExtrasGui implements Listener {
     List<PriceTable.Entry> search(String query) {
         return ShopSearch.find(shop.prices(), query);
     }
-    private void restoreSign(Player player, PendingSearch session) {
-        if (session.location() != null && session.original() != null && player.getWorld().equals(session.location().getWorld()))
-            player.sendBlockChange(session.location(), session.original());
-    }
-    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
-    public void onSign(io.papermc.paper.event.packet.UncheckedSignChangeEvent event) {
-        Player player = event.getPlayer();
-        PendingSearch session = pending.get(player.getUniqueId());
-        var pos = event.getEditedBlockPosition();
-        if (session == null || session.location() == null || !player.getWorld().equals(session.location().getWorld())
-                || event.getSide() != org.bukkit.block.sign.Side.FRONT
-                || pos.blockX() != session.location().getBlockX() || pos.blockY() != session.location().getBlockY()
-                || pos.blockZ() != session.location().getBlockZ() || !pending.remove(player.getUniqueId(), session)) return;
-        event.setCancelled(true);
-        String query = event.lines().stream().map(c -> net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText().serialize(c).trim())
-                .filter(s -> !s.isEmpty()).collect(java.util.stream.Collectors.joining(" "));
-        PlatformScheduler.runForPlayer(player, () -> { restoreSign(player, session); finishSearch(player, session, query); });
-    }
-    private void finishSearch(Player player, PendingSearch session, String query) {
-        if (query.isBlank() || query.equalsIgnoreCase("cancel")) {
-            messages.send(player, "shop.search-cancelled", Map.of());
-            if (session.quickSlot() >= 0) openQuickshop(player); else if (gui != null) gui.openMain(player);
-        } else openSearch(player, query, 0, session.quickSlot());
+    private static void clearSearchInventory(PendingSearch session) {
+        // The input is a plugin-owned placeholder, never a player item. Remove it
+        // before the anvil closes so the server cannot return/drop it to the player.
+        for (int i = 0; i < Math.min(3, session.inventory().getSize()); i++) session.inventory().setItem(i, null);
     }
 
-    @EventHandler public void onQuit(PlayerQuitEvent e) { pending.remove(e.getPlayer().getUniqueId()); }
+    @EventHandler public void onPrepareSearch(PrepareAnvilEvent event) {
+        if (!(event.getView().getPlayer() instanceof Player player)) return;
+        PendingSearch session = pending.get(player.getUniqueId());
+        if (session == null || session.inventory() != event.getInventory()) return;
+        event.setResult(ShopItems.icon("PAPER", "§aSearch", List.of("§7Click to see results.")));
+        event.getView().setRepairCost(0);
+        // Some anvil paths reset the denied cost *after* PrepareAnvilEvent.
+        // Restore the free output on the next player tick while this view is current.
+        PlatformScheduler.runForPlayer(player, () -> {
+            if (pending.get(player.getUniqueId()) == session) session.view().setRepairCost(0);
+        });
+    }
+
+    @EventHandler public void onCloseSearch(InventoryCloseEvent event) {
+        if (!(event.getPlayer() instanceof Player player)) return;
+        PendingSearch session = pending.get(player.getUniqueId());
+        if (session != null && session.inventory() == event.getInventory()
+                && pending.remove(player.getUniqueId(), session)) clearSearchInventory(session);
+    }
+
+    @EventHandler public void onQuit(PlayerQuitEvent event) {
+        PendingSearch session = pending.remove(event.getPlayer().getUniqueId());
+        if (session != null) clearSearchInventory(session);
+    }
 
     private static final List<String> POTION_FORMS = List.of("POTION", "SPLASH_POTION", "LINGERING_POTION", "TIPPED_ARROW");
 
@@ -304,6 +315,31 @@ public final class ShopExtrasGui implements Listener {
         else if (gui != null) gui.returnTo(player, category, page);
     }
     @EventHandler public void onClick(InventoryClickEvent event) {
+        if (event.getWhoClicked() instanceof Player player) {
+            PendingSearch search = pending.get(player.getUniqueId());
+            if (search != null && search.inventory() == event.getInventory()) {
+                event.setCancelled(true); // including shift-clicks from the player's inventory
+                if (event.getClickedInventory() == search.inventory() && event.getSlot() == 2
+                        && (event.getClick() == org.bukkit.event.inventory.ClickType.LEFT
+                        || event.getClick() == org.bukkit.event.inventory.ClickType.RIGHT)
+                        && pending.remove(player.getUniqueId(), search)) {
+                    String query = search.view().getRenameText();
+                    clearSearchInventory(search);
+                    if (!player.hasPermission("veltryx.shop")) {
+                        messages.send(player, "shop.no-permission");
+                        PlatformScheduler.runForPlayer(player, player::closeInventory);
+                        return;
+                    }
+                    if (query == null || query.isBlank() || query.equals("Search")) query = "*";
+                    query = query.trim();
+                    if (query.equalsIgnoreCase("cancel")) {
+                        messages.send(player, "shop.search-cancelled");
+                        if (search.quickSlot() >= 0) openQuickshop(player); else if (gui != null) gui.openMain(player);
+                    } else openSearch(player, query, 0, search.quickSlot());
+                }
+                return;
+            }
+        }
         if (!(event.getInventory().getHolder() instanceof Holder h)) return;
         event.setCancelled(true);
         if (!(event.getWhoClicked() instanceof Player player) || event.getClickedInventory() == null
@@ -385,7 +421,12 @@ public final class ShopExtrasGui implements Listener {
         }
     }
     @EventHandler public void onDrag(InventoryDragEvent event) {
-        if (event.getView().getTopInventory().getHolder() instanceof Holder) event.setCancelled(true);
+        Inventory top = event.getView().getTopInventory();
+        if (top.getHolder() instanceof Holder) { event.setCancelled(true); return; }
+        if (event.getWhoClicked() instanceof Player player) {
+            PendingSearch session = pending.get(player.getUniqueId());
+            if (session != null && session.inventory() == top) event.setCancelled(true);
+        }
     }
     static org.bukkit.potion.PotionType resolvePotion(String key) {
         if ("SPEED".equals(key)) key = "SWIFTNESS";

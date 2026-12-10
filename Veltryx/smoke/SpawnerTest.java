@@ -237,6 +237,18 @@ public final class SpawnerTest {
         Break protectedBreak = new Break(player, block); listener.onBreak(protectedBreak); protectedBreak.cancelled=true;
         listener.onBreakFinished(protectedBreak);
         eq("another plugin cancelling break retains binding", store.modeAt(pig, position), SpawnerStore.Mode.INVENTORY);
+        Break readFailure=new Break(player,block); listener.onBreak(readFailure); state.inventory.failNextRead=true;
+        var oldLevel=LOG.getLevel();
+        try { LOG.setLevel(java.util.logging.Level.OFF); listener.onBreakFinished(readFailure); }
+        finally { LOG.setLevel(oldLevel); }
+        check("inventory inspection failure cancels pickup",readFailure.cancelled);
+        eq("inspection failure retains the original binding",store.modeAt(pig,position),SpawnerStore.Mode.INVENTORY);
+        int priorSpawners=state.inventory.count(Material.SPAWNER);
+        Break lateBreak=new Break(player,block); listener.onBreak(lateBreak); listener.onBreakFinished(lateBreak);
+        eq("pickup is reserved until all listeners finish",store.unplacedSize(pig),0);
+        lateBreak.cancelled=true; scheduler.drain();
+        eq("late cancellation restores the block binding",store.modeAt(pig,position),SpawnerStore.Mode.INVENTORY);
+        eq("late cancellation removes the undisturbed delivered item",state.inventory.count(Material.SPAWNER),priorSpawners);
         TestInventory full = state.inventory;
         ItemStack[] snapshot = cloneItems(full.items);
         for (int i = 1; i < full.items.length; i++) full.setItem(i, new ItemStack(Material.STONE, 64));
@@ -265,7 +277,64 @@ public final class SpawnerTest {
         testAllMobTables(dir, plugin, world.proxy, store, items, listener, gui, scheduler);
         testDiskFailure(dir, plugin, shards, messages, player, state, scheduler, items);
         testRegionScheduler(world.proxy);
+        testLatePickupRecovery(dir, scheduler, items, messages);
         testStacks(dir, plugin, scheduler, items, messages);
+        testTokenItems(dir, plugin, scheduler, items, messages);
+        testSpawnerPurchases(dir, scheduler, items, messages);
+    }
+
+    private static void testLatePickupRecovery(Path dir, FakeScheduler scheduler, SpawnerItems items, Messages messages) throws Exception {
+        Path path=dir.resolve("late-pickup");
+        Logger quiet=Logger.getLogger("expected-late-pickup"); quiet.setLevel(java.util.logging.Level.OFF);
+        SpawnerStore store=new SpawnerStore(path,quiet);
+        SpawnerLootGui gui=new SpawnerLootGui(store,messages);
+        SpawnerListener listener=new SpawnerListener(items,store,gui,messages,quiet);
+        TestWorld world=new TestWorld();
+        ItemStack silk=new ItemStack(Material.DIAMOND_PICKAXE); ItemMeta meta=silk.getItemMeta();
+        meta.addEnchant(Enchantment.SILK_TOUCH,1,true); silk.setItemMeta(meta);
+
+        // Never replace an inventory that another listener already changed.
+        PlayerState changed=new PlayerState(world.proxy); changed.inventory.setItemInMainHand(silk.clone());
+        var changedId=new SpawnerItems.Identity(UUID.randomUUID(),SpawnerType.PIG);
+        TestBlock changedBlock=new TestBlock(world.proxy,71,70,1); var changedPos=SpawnerStore.Position.of(changedBlock);
+        check("changed-inventory recovery setup",store.create(changedId) && store.bind(changedId,changedPos) && items.configure(changedBlock,changedId));
+        Break changedEvent=new Break(changed.proxy,changedBlock); listener.onBreak(changedEvent); listener.onBreakFinished(changedEvent);
+        changedEvent.cancelled=true; changed.inventory.setItem(5,new ItemStack(Material.DIAMOND,2)); scheduler.drain();
+        check("late cancellation preserves intervening inventory changes",changed.inventory.getItem(5).getAmount()==2);
+        check("unrecoverable late cancellation leaves delivered claim valid",changed.inventory.findSpawner(changedId,items)!=null && store.unplacedSize(changedId)==1);
+        check("changed inventory is not rebound to an extra block",store.modeAt(changedId,changedPos)==null);
+
+        // The block region must not touch a player that moved to another Folia region.
+        PlayerState remote=new PlayerState(world.proxy); remote.inventory.setItemInMainHand(silk.clone());
+        var remoteId=new SpawnerItems.Identity(UUID.randomUUID(),SpawnerType.PIG);
+        TestBlock remoteBlock=new TestBlock(world.proxy,72,70,1); var remotePos=SpawnerStore.Position.of(remoteBlock);
+        check("remote recovery setup",store.create(remoteId) && store.bind(remoteId,remotePos) && items.configure(remoteBlock,remoteId));
+        Break remoteEvent=new Break(remote.proxy,remoteBlock); listener.onBreak(remoteEvent); listener.onBreakFinished(remoteEvent);
+        remoteEvent.cancelled=true; int accesses=remote.inventoryAccesses;
+        try { Bukkit.testEntityOwnership=entity -> false; scheduler.drain(); }
+        finally { Bukkit.testEntityOwnership=null; }
+        eq("late rollback never reads another region's inventory",remote.inventoryAccesses,accesses);
+        check("remote late cancellation leaves delivered claim valid",remote.inventory.findSpawner(remoteId,items)!=null && store.unplacedSize(remoteId)==1);
+
+        // If the block binding cannot be saved, restore the delivered items.
+        PlayerState disk=new PlayerState(world.proxy); disk.inventory.setItemInMainHand(silk.clone());
+        var diskId=new SpawnerItems.Identity(UUID.randomUUID(),SpawnerType.PIG);
+        TestBlock diskBlock=new TestBlock(world.proxy,73,70,1); var diskPos=SpawnerStore.Position.of(diskBlock);
+        check("late rollback disk-failure setup",store.create(diskId) && store.bind(diskId,diskPos) && items.configure(diskBlock,diskId));
+        Break diskEvent=new Break(disk.proxy,diskBlock); listener.onBreak(diskEvent); listener.onBreakFinished(diskEvent);
+        Files.createDirectory(path.resolve(diskId.id()+".tmp")); diskEvent.cancelled=true; scheduler.drain();
+        check("failed rebind restores delivered inventory",disk.inventory.findSpawner(diskId,items)!=null && store.unplacedSize(diskId)==1);
+        check("failed rebind does not expose a second claim",store.modeAt(diskId,diskPos)==null);
+        Files.delete(path.resolve(diskId.id()+".tmp"));
+
+        // If restoring inventory itself partially fails, keep the claim locked.
+        PlayerState failed=new PlayerState(world.proxy); failed.inventory.setItemInMainHand(silk.clone());
+        var failedId=new SpawnerItems.Identity(UUID.randomUUID(),SpawnerType.PIG);
+        TestBlock failedBlock=new TestBlock(world.proxy,74,70,1); var failedPos=SpawnerStore.Position.of(failedBlock);
+        check("late inventory-failure setup",store.create(failedId) && store.bind(failedId,failedPos) && items.configure(failedBlock,failedId));
+        Break failedEvent=new Break(failed.proxy,failedBlock); listener.onBreak(failedEvent); listener.onBreakFinished(failedEvent);
+        failed.inventory.failNextSet=true; failedEvent.cancelled=true; scheduler.drain();
+        check("partial late inventory restore leaves group reserved",store.unplacedSize(failedId)==0 && store.modeAt(failedId,failedPos)==null);
     }
 
     private static void testStacks(Path dir, FakePlugin plugin, FakeScheduler scheduler,
@@ -287,12 +356,33 @@ public final class SpawnerTest {
         eq("child inventory mode",store.toggle(child,childPos),SpawnerStore.Mode.INVENTORY);
         eq("child saves pre-existing loot",store.deposit(child,childPos,List.of(new ItemStack(Material.PORKCHOP,7))),SpawnerStore.Deposit.STORED);
         check("child picked up before stacking",store.unbind(child,childPos));
+        // A viewer or spawn in another Folia region must not see or mutate
+        // a member while its item transfer is still provisional.
+        SpawnerStore.Transfer provisional=store.reserveTransfer(root,pos,child,1);
+        eq("one member provisionally reserved",provisional.moved(),1);
+        ExecutorService observer=Executors.newSingleThreadExecutor();
+        try {
+            check("reserved group cannot expose provisional storage",observer.submit(() -> store.page(root,pos,0)==null).get(5,TimeUnit.SECONDS));
+            check("reserved group cannot change mode",observer.submit(() -> store.toggle(root,pos)==null).get(5,TimeUnit.SECONDS));
+            eq("reserved group cannot receive loot",observer.submit(() -> store.deposit(root,pos,List.of(new ItemStack(Material.DIAMOND)))).get(5,TimeUnit.SECONDS),SpawnerStore.Deposit.INVALID);
+            eq("reserved group cannot withdraw loot",observer.submit(() -> store.withdraw(root,pos,0,new ItemStack(Material.PORKCHOP),false,new TestInventory(null,36)).status()).get(5,TimeUnit.SECONDS),SpawnerStore.WithdrawStatus.INVALID);
+        } finally { observer.shutdownNow(); }
+        check("provisional transfer rolls back",store.cancelTransfer(provisional));
+        check("storage reopens after transfer rollback",store.page(root,pos,0)!=null && store.unplacedSize(child)==1);
+        eq("legacy whole merge can be reserved",store.reserveWholeMerge(root,pos,child),SpawnerStore.Merge.OK);
+        check("legacy provisional group also hides storage",store.page(root,pos,0)==null && store.toggle(root,pos)==null);
+        check("legacy merge rollback restores storage",store.cancelWholeMerge(root,child) && store.page(root,pos,0)!=null);
         ItemStack source=items.create(child);
         player.inventory.setItemInMainHand(source);
         Interact protectedUse=new Interact(player.proxy,target,EquipmentSlot.HAND); protectedUse.cancelled=true;
         listener.onInteract(protectedUse);
         eq("cancelled use cannot stack",store.stackSizeAt(root,pos),1);
         check("cancelled use doesn't consume item",player.inventory.getItemInMainHand()!=null);
+        Interact itemDenied=new Interact(player.proxy,target,EquipmentSlot.HAND);
+        itemDenied.itemUse=org.bukkit.event.Event.Result.DENY;
+        listener.onInteract(itemDenied);
+        eq("independently denied item use cannot stack",store.stackSizeAt(root,pos),1);
+        check("independently denied item use keeps held item",items.identity(player.inventory.getItemInMainHand()).equals(child));
         player.inventory.setItemInMainHand(items.create(wrong));
         Interact wrongUse=new Interact(player.proxy,target,EquipmentSlot.HAND); listener.onInteract(wrongUse);
         check("different types are not consumed",wrongUse.cancelled && items.identity(player.inventory.getItemInMainHand()).equals(wrong));
@@ -353,13 +443,29 @@ public final class SpawnerTest {
         meta.addEnchant(Enchantment.SILK_TOUCH,1,true);silk.setItemMeta(meta);player.inventory.setItemInMainHand(silk);
         Break pickup=new Break(player.proxy,target);listener.onBreak(pickup);listener.onBreakFinished(pickup);scheduler.drain();
         ItemStack returned=player.inventory.findSpawner(root,items);
-        check("whole stack can be silk picked up",!pickup.cancelled && returned!=null && store.stackSize(root)==2);
+        check("whole group can be silk picked up",!pickup.cancelled && returned!=null && store.stackSize(root)==2);
+        eq("pickup contains a real quantity", returned.getAmount(), 2);
+        check("pickup uses versioned per-member claims",items.tokenized(returned));
         TestBlock moved=new TestBlock(world.proxy,15,72,15); Place placed=new Place(player.proxy,returned,moved);
-        listener.onPlace(placed);listener.onPlaceFinished(placed);scheduler.drain();
+        listener.onPlace(placed);listener.onPlaceFinished(placed);
+        returned.setAmount(returned.getAmount()-1); // vanilla consumes one after BlockPlaceEvent
+        scheduler.drain();
         SpawnerStore.Position movedPos=SpawnerStore.Position.of(moved);
-        check("whole stack replaces at a new location",!placed.cancelled && store.stackSizeAt(root,movedPos)==2);
-        eq("replaced stack has scaled native count",moved.spawner.spawnCount,8);
-        eq("replaced stack keeps child storage",store.page(root,movedPos,20).items()[0].getAmount(),6);
+        SpawnerItems.Identity placedRoot=items.identity(moved);
+        check("placing one item claims one member",!placed.cancelled && child.equals(placedRoot) && store.stackSizeAt(placedRoot,movedPos)==1);
+        eq("remaining item still has one backed claim",store.unplacedSize(root),1);
+        eq("single placed member has one spawn count",moved.spawner.spawnCount,4);
+        eq("placed member keeps its own storage",store.page(placedRoot,movedPos,0).items()[0].getAmount(),6);
+        // Move the remaining item to the hand, and add it back to the placed one.
+        for(int i=0;i<player.inventory.items.length;i++)if(player.inventory.items[i]==returned)player.inventory.items[i]=null;
+        player.inventory.setItemInMainHand(returned);
+        Interact rejoin=new Interact(player.proxy,moved,EquipmentSlot.HAND); listener.onInteract(rejoin); scheduler.drain();
+        check("remaining claim rejoins placed stack",rejoin.cancelled && player.inventory.getItemInMainHand()==null);
+        eq("rejoined stack has two members",store.stackSizeAt(placedRoot,movedPos),2);
+        eq("rejoined stack retains the placed member's inventory mode",store.modeAt(placedRoot,movedPos),SpawnerStore.Mode.INVENTORY);
+        eq("inventory mode retains baseline native count",moved.spawner.spawnCount,4);
+        eq("rejoined child storage remains intact",store.page(placedRoot,movedPos,0).items()[0].getAmount(),6);
+        eq("rejoined root storage remains intact",store.page(placedRoot,movedPos,20).items()[0].getAmount(),7);
 
         // Competing interactions on the same source may attach it only once.
         SpawnerItems.Identity race=new SpawnerItems.Identity(UUID.randomUUID(),SpawnerType.PIG);
@@ -367,16 +473,161 @@ public final class SpawnerTest {
         ExecutorService threads=Executors.newFixedThreadPool(2);
         try {
             CountDownLatch go=new CountDownLatch(1);
-            Future<SpawnerStore.Merge> a=threads.submit(() -> {go.await();return store.merge(root,movedPos,race);});
-            Future<SpawnerStore.Merge> b=threads.submit(() -> {go.await();return store.merge(root,movedPos,race);});
+            Future<SpawnerStore.Merge> a=threads.submit(() -> {go.await();return store.merge(placedRoot,movedPos,race);});
+            Future<SpawnerStore.Merge> b=threads.submit(() -> {go.await();return store.merge(placedRoot,movedPos,race);});
             go.countDown(); SpawnerStore.Merge x=a.get(), y=b.get();
             check("concurrent source cannot be attached twice",(x==SpawnerStore.Merge.OK && y==SpawnerStore.Merge.INVALID)||(y==SpawnerStore.Merge.OK && x==SpawnerStore.Merge.INVALID));
-            eq("race adds exactly one",store.stackSizeAt(root,movedPos),3);
+            eq("race adds exactly one",store.stackSizeAt(placedRoot,movedPos),3);
         } finally {threads.shutdownNow();}
         testStackCap(dir,plugin,world.proxy,items,messages,scheduler);
         testNestedStacks(dir,world.proxy);
         testPartialDepositFailure(dir,world.proxy);
         testFailedAttach(dir,world.proxy);
+    }
+
+    private static void testTokenItems(Path dir, FakePlugin plugin, FakeScheduler scheduler,
+                                       SpawnerItems items, Messages messages) throws Exception {
+        Logger quiet=Logger.getLogger("expected-token-failures"); quiet.setLevel(java.util.logging.Level.OFF);
+        Path path=dir.resolve("token-items"); SpawnerStore store=new SpawnerStore(path,quiet);
+        SpawnerLootGui gui=new SpawnerLootGui(store,messages);
+        SpawnerListener listener=new SpawnerListener(items,store,gui,messages,quiet);
+        TestWorld world=new TestWorld(); PlayerState player=new PlayerState(world.proxy);
+        SpawnerItems.Identity a=new SpawnerItems.Identity(UUID.randomUUID(),SpawnerType.PIG);
+        SpawnerItems.Identity b=new SpawnerItems.Identity(UUID.randomUUID(),SpawnerType.PIG);
+        SpawnerItems.Identity c=new SpawnerItems.Identity(UUID.randomUUID(),SpawnerType.PIG);
+        SpawnerItems.Identity target=new SpawnerItems.Identity(UUID.randomUUID(),SpawnerType.PIG);
+        SpawnerStore.Position ap=new SpawnerStore.Position(world.id,1,70,1), bp=new SpawnerStore.Position(world.id,2,70,1);
+        SpawnerStore.Position cp=new SpawnerStore.Position(world.id,3,70,1), first=new SpawnerStore.Position(world.id,4,70,1);
+        check("token group records created",store.create(a)&&store.create(b)&&store.create(c)&&store.create(target));
+        check("token nested roots bound",store.bind(a,ap)&&store.bind(b,bp)&&store.bind(c,cp));
+        eq("token member b inventory mode",store.toggle(b,bp),SpawnerStore.Mode.INVENTORY);
+        eq("token member b stores loot",store.deposit(b,bp,List.of(new ItemStack(Material.PORKCHOP,7))),SpawnerStore.Deposit.STORED);
+        eq("token member c inventory mode",store.toggle(c,cp),SpawnerStore.Mode.INVENTORY);
+        eq("token member c stores loot",store.deposit(c,cp,List.of(new ItemStack(Material.DIAMOND,9))),SpawnerStore.Deposit.STORED);
+        check("token member c picked up",store.unbind(c,cp));
+        eq("token nested child attached",store.merge(b,bp,c),SpawnerStore.Merge.OK);
+        check("token subtree picked up",store.unbind(b,bp));
+        eq("token nested subtree attached",store.merge(a,ap,b),SpawnerStore.Merge.OK);
+        check("token nested group picked up",store.unbind(a,ap));
+        var stacks=items.createStacks(a,65);
+        check("65 members split at Minecraft item limit",stacks.size()==2 && stacks.get(0).getAmount()==64 && stacks.get(1).getAmount()==1);
+        check("split pieces have matching metadata",stacks.get(0).isSimilar(stacks.get(1)) && items.tokenized(stacks.get(0)));
+        boolean rejected=false; try{items.create(a,65);}catch(IllegalArgumentException expected){rejected=true;}
+        check("oversized item stack is rejected",rejected);
+
+        SpawnerStore.Transfer transfer=store.reserveTransfer(target,null,a,3);
+        eq("all nested claims transferred provisionally",transfer.moved(),3);
+        eq("transfer result OK",transfer.result(),SpawnerStore.Merge.OK);
+        eq("reserved target unavailable",store.unplacedSize(target),0);
+        check("nested transfer can roll back",store.cancelTransfer(transfer));
+        eq("nested source restored",store.unplacedSize(a),3);
+        eq("target restored after rollback",store.unplacedSize(target),1);
+        SpawnerStore reload=new SpawnerStore(path,quiet);
+        eq("nested rollback survives restart",reload.unplacedSize(a),3);
+        eq("target rollback survives restart",reload.unplacedSize(target),1);
+        SpawnerItems.Identity reservation=store.reserveOne(a,first);
+        check("one member reserved",reservation!=null && !reservation.equals(a));
+        eq("source blocked while placement pending",store.unplacedSize(a),0);
+        check("claimed member also blocked while pending",!store.reservePickup(reservation,first));
+        check("pending placement does not expose component storage",store.page(reservation,first,0)==null && store.toggle(reservation,first)==null);
+        eq("competing use cannot consume reserved source",store.reserveTransfer(target,null,a,1).result(),SpawnerStore.Merge.INVALID);
+        check("cancelled placement restores member",store.cancelReservation(a,reservation,first));
+        eq("all claims restored after cancellation",store.unplacedSize(a),3);
+
+        // Unversioned items made before this upgrade represent an entire group.
+        ItemStack legacy=items.create(a); ItemMeta legacyMeta=legacy.getItemMeta();
+        legacyMeta.getPersistentDataContainer().remove(new NamespacedKey(plugin,"custom_spawner_item_version")); legacy.setItemMeta(legacyMeta);
+        eq("old item recognised as legacy",items.format(legacy),SpawnerItems.ItemFormat.LEGACY);
+        TestBlock oldBlock=new TestBlock(world.proxy,10,70,10); Place denied=new Place(player.proxy,legacy,oldBlock);
+        listener.onPlace(denied);denied.cancelled=true;listener.onPlaceFinished(denied);
+        eq("cancelled old item placement restores whole group",store.unplacedSize(a),3);
+        Place oldPlace=new Place(player.proxy,legacy,oldBlock);listener.onPlace(oldPlace);listener.onPlaceFinished(oldPlace);scheduler.drain();
+        SpawnerStore.Position oldPos=SpawnerStore.Position.of(oldBlock);
+        check("old item places whole group",!oldPlace.cancelled && store.stackSizeAt(a,oldPos)==3);
+        eq("old whole group gets native scaling",oldBlock.spawner.spawnCount,12);
+        int pork=0,diamonds=0;
+        for(int page=0;page<60;page++)for(ItemStack item:store.page(a,oldPos,page).items())if(item!=null){
+            if(item.getType()==Material.PORKCHOP)pork+=item.getAmount(); if(item.getType()==Material.DIAMOND)diamonds+=item.getAmount();
+        }
+        check("legacy group preserves every member's storage",pork==7 && diamonds==9);
+        ItemStack silk=new ItemStack(Material.DIAMOND_PICKAXE);ItemMeta silkMeta=silk.getItemMeta();
+        silkMeta.addEnchant(Enchantment.SILK_TOUCH,1,true);silk.setItemMeta(silkMeta);player.inventory.setItemInMainHand(silk);
+        player.inventory.failNextAdd=true;
+        Break insertionFailure=new Break(player.proxy,oldBlock);listener.onBreak(insertionFailure);listener.onBreakFinished(insertionFailure);
+        check("partial pickup insertion failure cancels break",insertionFailure.cancelled);
+        eq("partial pickup insertion rolled back",player.inventory.count(Material.SPAWNER),0);
+        eq("partial pickup keeps whole bound group",store.stackSizeAt(a,oldPos),3);
+        Break mining=new Break(player.proxy,oldBlock);listener.onBreak(mining);listener.onBreakFinished(mining);scheduler.drain();
+        ItemStack returned=player.inventory.findSpawner(a,items);
+        check("mining upgrades legacy representation to tokens",!mining.cancelled && returned!=null && items.tokenized(returned) && returned.getAmount()==3);
+        // A placed tile may briefly inherit the source's identity from the item.
+        TestBlock placed=new TestBlock(world.proxy,11,70,10);check("simulate source PDC on event-time tile",items.configure(placed,a));
+        Place one=new Place(player.proxy,returned,placed);listener.onPlace(one);listener.onPlaceFinished(one);
+        returned.setAmount(2);scheduler.drain();
+        SpawnerItems.Identity leaf=items.identity(placed); SpawnerStore.Position placedPos=SpawnerStore.Position.of(placed);
+        check("inherited source PDC is replaced with claimed member",leaf!=null && !leaf.equals(a) && store.stackSizeAt(leaf,placedPos)==1);
+        eq("remaining split items still backed",store.unplacedSize(a),2);
+        ItemStack targetItem=items.create(target);player.inventory.setItem(5,targetItem);
+        player.cursor=returned.clone();
+        StackClick protectedClick=new StackClick(player,5,ClickType.LEFT);protectedClick.cancelled=true;listener.onItemStack(protectedClick);
+        check("cancelled inventory click cannot combine groups",store.unplacedSize(a)==2 && store.unplacedSize(target)==1);
+        StackClick combine=new StackClick(player,5,ClickType.LEFT);listener.onItemStack(combine);
+        check("independent item groups combine via inventory click",combine.cancelled && player.cursor==null && player.inventory.getItem(5).getAmount()==3);
+        eq("combined target has three backed members",store.unplacedSize(target),3);
+        eq("consumed source group cannot be reused",store.unplacedSize(a),0);
+        reload=new SpawnerStore(path,quiet);
+        eq("combined inventory group survives restart",reload.unplacedSize(target),3);
+        eq("separately placed member survives restart",reload.stackSizeAt(leaf,placedPos),1);
+
+        SpawnerItems.Identity extra=new SpawnerItems.Identity(UUID.randomUUID(),SpawnerType.PIG);
+        check("extra claim created",store.create(extra));player.cursor=items.create(extra);
+        player.inventory.failNextSet=true; StackClick failed=new StackClick(player,5,ClickType.LEFT);listener.onItemStack(failed);
+        check("inventory write failure restores both stacks",failed.cancelled && player.cursor!=null
+                && player.cursor.getAmount()==1 && player.inventory.getItem(5).getAmount()==3);
+        check("inventory write failure restores both groups",store.unplacedSize(extra)==1 && store.unplacedSize(target)==3);
+        StackClick right=new StackClick(player,5,ClickType.RIGHT);listener.onItemStack(right);
+        check("right click combines one claim",right.cancelled && player.cursor==null && player.inventory.getItem(5).getAmount()==4);
+        eq("right click records one member",store.unplacedSize(target),4);
+        player.cursor=items.create(extra); // an old copied item is not backed after transfer
+        StackClick stale=new StackClick(player,5,ClickType.LEFT);listener.onItemStack(stale);
+        check("copied stale item cannot mint a claim",stale.cancelled && store.unplacedSize(target)==4 && player.cursor!=null);
+        ItemStack future=items.create(target);ItemMeta futureMeta=future.getItemMeta();
+        futureMeta.getPersistentDataContainer().set(new NamespacedKey(plugin,"custom_spawner_item_version"),PersistentDataType.INTEGER,99);future.setItemMeta(futureMeta);
+        TestBlock unsupported=new TestBlock(world.proxy,12,70,10);Place unknown=new Place(player.proxy,future,unsupported);listener.onPlace(unknown);
+        check("unknown version cannot be mistaken for a legacy whole stack",unknown.cancelled && store.unplacedSize(target)==4);
+        player.cursor=items.create(target,2);StackClick vanilla=new StackClick(player,5,ClickType.LEFT);listener.onItemStack(vanilla);
+        check("same-identity pieces use vanilla merging",!vanilla.cancelled);
+
+        // Failed tile setup refunds precisely the detached claim, not the rest of the stack.
+        TestBlock bad=new TestBlock(world.proxy,13,70,10);bad.spawner.failUpdate=true;
+        Place failedPlace=new Place(player.proxy,items.create(target,4),bad);listener.onPlace(failedPlace);listener.onPlaceFinished(failedPlace);scheduler.drain();
+        check("failed setup refunds one item",world.lastDrop!=null && world.lastDrop.stack.getAmount()==1);
+        SpawnerItems.Identity refund=items.identity(world.lastDrop.stack);
+        check("refunded member is separately backed",refund!=null && store.unplacedSize(refund)==1 && store.unplacedSize(target)==3);
+        check("refund owner and lifetime are protected",player.id.equals(world.lastDrop.owner) && world.lastDrop.unlimited && world.lastDrop.invulnerable);
+    }
+
+    private static void testSpawnerPurchases(Path dir, FakeScheduler scheduler, SpawnerItems items, Messages messages) {
+        Logger quiet=Logger.getLogger("expected-purchase-failures");quiet.setLevel(java.util.logging.Level.OFF);
+        SpawnerStore store=new SpawnerStore(dir.resolve("token-purchases"),quiet);
+        BalanceData data=new BalanceData();ShardService shards=new ShardService(data.proxy);
+        SpawnerShopGui shop=new SpawnerShopGui(shards,items,store,messages,quiet,p -> {});
+        TestWorld world=new TestWorld();PlayerState player=new PlayerState(world.proxy);shards.give(player.id,5000);
+        shop.open(player.proxy);scheduler.drain();
+        shop.onClick(new Click(player.open,player.open,player.proxy,10,false,false));scheduler.drain();
+        ItemStack first=player.inventory.getItem(0);SpawnerItems.Identity id=items.identity(first);
+        shop.onClick(new Click(player.open,player.open,player.proxy,10,false,false));scheduler.drain();
+        check("repeated purchases stack as actual items",player.inventory.getItem(0).getAmount()==2 && id.equals(items.identity(player.inventory.getItem(0))));
+        eq("purchased group is fully backed",store.unplacedSize(id),2);
+        eq("two purchases charged",shards.balance(player.id),3000L);
+        for(int i=1;i<player.inventory.items.length;i++)player.inventory.setItem(i,new ItemStack(Material.STONE,64));
+        shop.onClick(new Click(player.open,player.open,player.proxy,10,false,false));scheduler.drain();
+        check("purchase fits into existing stack even without empty slot",player.inventory.getItem(0).getAmount()==3 && store.unplacedSize(id)==3);
+        long before=shards.balance(player.id);player.inventory.failNextAdd=true;
+        shop.onClick(new Click(player.open,player.open,player.proxy,10,false,false));scheduler.drain();
+        check("failed purchase restores physical stack",player.inventory.getItem(0).getAmount()==3);
+        eq("failed purchase restores group",store.unplacedSize(id),3);
+        eq("failed purchase refunds shards",shards.balance(player.id),before);
     }
 
     private static void testNestedStacks(Path dir, World world) {
@@ -506,6 +757,21 @@ public final class SpawnerTest {
         SpawnerStore restarted=new SpawnerStore(path,LOG);
         eq("1024 stack survives restart",restarted.stackSizeAt(root,pos),1024);
         eq("1024 stack storage pages survive",restarted.page(root,pos,0).totalPages(),20480);
+        PlayerState miner=new PlayerState(world);ItemStack silk=new ItemStack(Material.DIAMOND_PICKAXE);
+        ItemMeta meta=silk.getItemMeta();meta.addEnchant(Enchantment.SILK_TOUCH,1,true);silk.setItemMeta(meta);
+        miner.inventory.setItemInMainHand(silk);
+        for(int i=16;i<36;i++)miner.inventory.setItem(i,new ItemStack(Material.STONE,64));
+        Break tooFull=new Break(miner.proxy,block);listener.onBreak(tooFull);listener.onBreakFinished(tooFull);
+        check("1024 pickup needs 16 free slots",tooFull.cancelled && store.stackSizeAt(root,pos)==1024);
+        miner.inventory.setItem(16,null);
+        Break pickup=new Break(miner.proxy,block);listener.onBreak(pickup);listener.onBreakFinished(pickup);
+        check("1024 pickup fits in 16 slots",!pickup.cancelled);
+        eq("1024 physical spawner items returned",miner.inventory.count(Material.SPAWNER),1024);
+        int stackCount=0;boolean sizes=true;
+        for(ItemStack item:miner.inventory.items)if(item!=null && item.getType()==Material.SPAWNER){stackCount++;sizes &= item.getAmount()==64 && items.tokenized(item);}
+        check("all pickup stacks obey item maximum",stackCount==16 && sizes);
+        restarted=new SpawnerStore(path,LOG);
+        eq("large unplaced group survives restart",restarted.unplacedSize(root),1024);
     }
 
     private static void testRegionScheduler(World world) throws Exception {
@@ -654,12 +920,19 @@ public final class SpawnerTest {
         void drain(){int count=0;while(!tasks.isEmpty()){if(++count>10000)throw new IllegalStateException("scheduler loop");tasks.removeFirst().run();}}
     }
     private static final class TestInventory implements PlayerInventory {
-        final InventoryHolder holder; final ItemStack[] items;
+        final InventoryHolder holder; final ItemStack[] items; boolean failNextSet, failNextAdd, failNextRead;
         TestInventory(InventoryHolder holder,int size){this.holder=holder;items=new ItemStack[size];}
-        public void setItem(int slot,ItemStack item){items[slot]=item;} public ItemStack getItem(int slot){return items[slot];}
+        public void setItem(int slot,ItemStack item){items[slot]=item;if(failNextSet){failNextSet=false;throw new IllegalStateException("injected slot failure");}} public ItemStack getItem(int slot){return items[slot];}
         public int getSize(){return items.length;} public ItemStack[] getContents(){return items;} public InventoryHolder getHolder(){return holder;}
+        public ItemStack[] getStorageContents(){if(failNextRead){failNextRead=false;throw new IllegalStateException("injected read failure");}return items;}
         public ItemStack getChestplate(){return null;} public ItemStack getItemInMainHand(){return items[0];} public void setItemInMainHand(ItemStack item){items[0]=item;}
         public HashMap<Integer,ItemStack> addItem(ItemStack... added){
+            if(failNextAdd){failNextAdd=false;boolean inserted=false;
+                for(ItemStack item:items)if(item!=null && item.isSimilar(added[0]) && item.getAmount()<item.getMaxStackSize()){
+                    item.setAmount(item.getAmount()+1);inserted=true;break;
+                }
+                if(!inserted){int slot=firstEmpty();if(slot>=0)items[slot]=added[0].clone();}
+                throw new IllegalStateException("injected partial insertion");}
             HashMap<Integer,ItemStack> left=new HashMap<>();
             for(int n=0;n<added.length;n++){
                 ItemStack item=added[n]; int amount=item.getAmount(); int max=item.getMaxStackSize();
@@ -684,12 +957,13 @@ public final class SpawnerTest {
     }
     private static final class PlayerState implements InvocationHandler {
         final UUID id=UUID.randomUUID(); final TestInventory inventory=new TestInventory(null,36); final World world;
-        final Player proxy; Inventory open; boolean allowShards=true;
+        final Player proxy; Inventory open; ItemStack cursor; boolean allowShards=true; int inventoryAccesses;
         PlayerState(World world){this.world=world;proxy=(Player)Proxy.newProxyInstance(Player.class.getClassLoader(),new Class<?>[]{Player.class},this);}
         public Object invoke(Object o,Method m,Object[] a){return switch(m.getName()){
             case "getUniqueId" -> id; case "getName" -> "Alex"; case "isOnline" -> true;
             case "hasPermission" -> !"veltryx.shards".equals(a[0]) || allowShards;
-            case "getInventory" -> inventory; case "getWorld" -> world; case "getLocation" -> new Location(world,4,70,8);
+            case "getInventory" -> {inventoryAccesses++; yield inventory;} case "getWorld" -> world; case "getLocation" -> new Location(world,4,70,8);
+            case "setItemOnCursor" -> {cursor=(ItemStack)a[0];yield null;} case "getItemOnCursor" -> cursor;
             case "openInventory" -> {open=(Inventory)a[0];yield new TestView(open,inventory);}
             case "getOpenInventory" -> new TestView(open,inventory); case "closeInventory" -> {open=null;yield null;}
             case "equals" -> o==a[0]; case "hashCode" -> id.hashCode(); default -> defaults(m.getReturnType());
@@ -738,8 +1012,8 @@ public final class SpawnerTest {
     }
     private static final class TestSpawner implements CreatureSpawner {
         final TestBlock block; final StubPersistentDataContainer pdc=new StubPersistentDataContainer();
-        EntityType type; int spawnCount=4, nearby=6; SpawnerEntry entry; List<SpawnerEntry> potentials=List.of();
-        TestSpawner(TestBlock block){this.block=block;} public Block getBlock(){return block;} public boolean update(boolean force,boolean physics){return true;}
+        EntityType type; int spawnCount=4, nearby=6; boolean failUpdate; SpawnerEntry entry; List<SpawnerEntry> potentials=List.of();
+        TestSpawner(TestBlock block){this.block=block;} public Block getBlock(){return block;} public boolean update(boolean force,boolean physics){return !failUpdate;}
         public int getSpawnCount(){return spawnCount;} public void setSpawnCount(int n){spawnCount=n;}
         public int getMaxNearbyEntities(){return nearby;} public void setMaxNearbyEntities(int n){nearby=n;}
         public void setSpawnedType(EntityType type){this.type=type;} public EntityType getSpawnedType(){return type;}
@@ -753,6 +1027,14 @@ public final class SpawnerTest {
         public Inventory getInventory(){return top;}public Inventory getClickedInventory(){return clicked;}public HumanEntity getWhoClicked(){return player;}
         public int getSlot(){return slot;}public boolean isRightClick(){return right;}public boolean isShiftClick(){return shift;}
         public void setCancelled(boolean value){cancelled=value;}public boolean isCancelled(){return cancelled;}
+    }
+    private static final class StackClick extends InventoryClickEvent {
+        final PlayerState player; final int slot; final ClickType click; boolean cancelled;
+        StackClick(PlayerState player,int slot,ClickType click){this.player=player;this.slot=slot;this.click=click;}
+        public Inventory getInventory(){return player.inventory;} public Inventory getClickedInventory(){return player.inventory;}
+        public HumanEntity getWhoClicked(){return player.proxy;} public int getSlot(){return slot;}
+        public ClickType getClick(){return click;} public ItemStack getCursor(){return player.cursor;}
+        public void setCancelled(boolean value){cancelled=value;} public boolean isCancelled(){return cancelled;}
     }
     private static final class Drag extends InventoryDragEvent {
         final Inventory top,bottom;boolean cancelled;Drag(Inventory top,Inventory bottom){this.top=top;this.bottom=bottom;}
@@ -772,9 +1054,11 @@ public final class SpawnerTest {
     }
     private static final class Interact extends PlayerInteractEvent {
         final Player player;final Block block;final EquipmentSlot hand;boolean cancelled;
+        org.bukkit.event.Event.Result itemUse=org.bukkit.event.Event.Result.DEFAULT;
         Interact(Player player,Block block,EquipmentSlot hand){this.player=player;this.block=block;this.hand=hand;}
         public Player getPlayer(){return player;}public Block getClickedBlock(){return block;}public Action getAction(){return Action.RIGHT_CLICK_BLOCK;}
-        public EquipmentSlot getHand(){return hand;}public void setCancelled(boolean b){cancelled=b;}public boolean isCancelled(){return cancelled;}
+        public EquipmentSlot getHand(){return hand;}public org.bukkit.event.Event.Result useItemInHand(){return itemUse;}
+        public void setCancelled(boolean b){cancelled=b;}public boolean isCancelled(){return cancelled;}
     }
     private static final class Spawn extends SpawnerSpawnEvent {
         final CreatureSpawner spawner;final Entity entity;boolean cancelled;

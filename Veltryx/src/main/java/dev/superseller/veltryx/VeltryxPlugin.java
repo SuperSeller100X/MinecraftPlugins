@@ -268,7 +268,16 @@ public final class VeltryxPlugin extends JavaPlugin {
                 return;
             }
             String user = java.nio.file.Files.readString(file.toPath());
-            String merged = dev.superseller.veltryx.util.YamlTextMerge.merge(template, user);
+            String merged;
+            try {
+                merged = name.equals("shop.yml")
+                        ? dev.superseller.veltryx.shop.ShopConfigMerge.merge(template, user)
+                        : dev.superseller.veltryx.util.YamlTextMerge.merge(template, user);
+            } catch (IllegalArgumentException ex) {
+                getLogger().warning("Left " + name + " untouched: " + ex.getMessage()
+                        + ". Fix the file or merge new defaults manually.");
+                return;
+            }
             if (!merged.equals(user)) {
                 java.nio.file.Files.writeString(file.toPath(), merged);
                 getLogger().info("Updated " + name + " with new default settings (your values were kept).");
@@ -342,6 +351,8 @@ public final class VeltryxPlugin extends JavaPlugin {
         bind("home", homeCommand, homeCommand);
         bind("sethome", homeCommand, homeCommand);
         bind("homes", homeCommand, homeCommand);
+        bind("delhome", homeCommand, homeCommand);
+        bind("buyhome", homeCommand, homeCommand);
         dev.superseller.veltryx.shop.QuickShopCommand quickShopCommand =
                 new dev.superseller.veltryx.shop.QuickShopCommand(shopExtrasGui, messages);
         bind("quickshop", quickShopCommand, quickShopCommand);

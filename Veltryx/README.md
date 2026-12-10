@@ -40,17 +40,22 @@ restarts and shared by every future Veltryx module through the public
 ### 🛒 Shop, selling & QuickShop (`/shop`, `/sell`, `/quickshop`)
 
 - The 26.3 catalogue has **1,530 survival-obtainable item types** in 11
-  categories, with positive default buy and sell prices. Elytra, the dragon
-  egg, operator-only and other unobtainable items are excluded; materials
-  unknown to the running server are filtered out.
-- `/shop` opens the category menu. The compass opens a private sign editor;
-  `/shop search <query>` also works. Search accepts names or material IDs,
-  words in any order, `*` for all items, category filters such as `cat:tools`,
-  and base-price filters such as `buy<=50` and `sell>=1`. For example,
-  `/shop search cat:tools sword diamond`. Variant prices can differ from the
-  base prices used by the filters. Blank text or `cancel` closes the prompt.
-- In categories and search results, **left-click to buy** or **right-click to
-  sell**. Choose a quantity from 1 to 64, review the total, and click the
+  configured categories, with positive default buy and sell prices. The
+  **Storage** view collects available chests, bundles, shulker boxes and other
+  storage items without creating duplicate prices. Elytra, the dragon egg,
+  operator-only and other unobtainable items are excluded; materials unknown
+  to the running server are filtered out.
+- `/shop` opens the category menu. The compass opens an anvil search field;
+  type a query and click its result. `/shop search <query>` also works. Search
+  accepts names or material IDs, words in any order, `*` for all items,
+  category filters such as `cat:tools`, and base-price filters such as
+  `buy<=50` and `sell>=1`. For example, `/shop search cat:tools sword diamond`.
+  Variant prices can differ from the base prices used by the filters. Submit
+  blank input to browse everything, or `cancel` to return to the menu. Exact
+  old default prompt messages update in memory; owners with customized search
+  prompts should revise any instructions that still refer to chat or signs.
+- Category pages display four rows of seven. In categories and search
+  results, **left-click to buy** or **right-click to sell**. Choose a quantity from 1 to 64, review the total, and click the
   paper to confirm. `+1`, `+16` and `+32` adjust it (right-click to subtract);
   the chest selects 64. Shop sales use matching **storage** items, not armor
   or offhand. The preview displays the exact payout and up to eight selected
@@ -59,9 +64,10 @@ restarts and shared by every future Veltryx module through the public
 - `/sell` opens a **45-slot deposit tray**. Click a gray placeholder or
   shift-click an item from inventory to add it, then click the green pane to
   sell **only the deposited items**. An empty tray never scans your inventory.
-  Unsellable items stay in the tray; closing it returns them to inventory
-  (overflow drops are owner-locked and do not despawn). Payouts appear in chat
-  and the action bar. Close the tray before a plugin reload or stop; its
+  Unsellable items, including filled bundles and container items, stay in the
+  tray; closing it returns them to inventory (overflow drops are owner-locked
+  and do not despawn). Empty containers before selling them. Payouts appear in
+  chat and the action bar. Close the tray before a plugin reload or stop; its
   contents are not persisted through a crash.
 - Potion, splash, lingering and tipped-arrow forms share an effect picker;
   choose ordinary, extended/redstone or upgraded/glowstone effects as
@@ -96,12 +102,22 @@ restarts and shared by every future Veltryx module through the public
   **old buy-only defaults** are migrated in memory to the new positive sells.
   An intentional zero indistinguishable from an old default will also migrate;
   change that old default buy value as well if you need to keep it disabled.
+- Default prices reflect rarity; for example, deepslate emerald ore is
+  $64,000 to buy and $32,000 to sell, equal to four stacks of 64 enchanted
+  golden apples at their respective $250/$125 prices. On upgrade, 47 exact
+  unchanged old price pairs receive the rarity preset **in memory**. Edited
+  pairs remain yours, subject to safety caps. Set
+  `rarity-upgrade-defaults: false` in `shop.yml` to opt out of that preset
+  migration.
 - Base sales and enchantment bonuses are capped against the cheapest modeled
   acquisition/recipe or blank-copy cost. The model covers 1,900+ expanded
   recipes and selected conversions, Fortune and container returns, but **not
   every trade, farm, datapack, plugin or game mechanic**. Server owners should
   audit their economy. Custom very low prices may reduce effective sells to
-  zero. On-disk values remain unchanged by these runtime caps.
+  zero. On-disk values remain unchanged by these runtime caps. Malformed or
+  unusable shop reloads are logged and leave the last valid catalogue active;
+  invalid entries and duplicate materials across categories are reported and
+  skipped.
 
 ### ⚙️ Personal settings (`/settings`)
 
@@ -180,12 +196,39 @@ each viewer; test compatibility with other scoreboard/team plugins.
 
 ### 🏠 Homes & teleporting (`/home`, `/tpa`, …)
 
-- **`/sethome <name>`, `/home [name]`, `/homes`** — the first 3 homes are
-  free; every extra home costs $2,500 more than the previous one ($2.5k,
-  $5.0k, $7.5k, …) up to a maximum of 45 homes. Clicking a home in `/homes`
-  opens its manage screen: **teleport, rename, change icon, delete**. Renames
-  are typed in chat (or `cancel`). **Icons can be any Minecraft block or
-  item** — the icon picker pages through every item in the game.
+- **`/home` or `/homes`** opens numbered home slots. Click an empty unlocked
+  slot to set it; on a saved home, left-click to teleport, right-click to
+  update, shift-left-click to delete, or shift-right-click for icons and the
+  manage/rename screen. Updating or deleting from the GUI asks for
+  confirmation. Renames are typed in chat (or `cancel`). The icon picker
+  pages through Minecraft item materials.
+- **`/sethome [slot|name]`** sets the first empty unlocked slot if omitted;
+  **`/home <slot|name>`** teleports, and **`/delhome <slot|name>`** deletes
+  without losing the slot. For names that match a subcommand, use the slot or
+  `/home go <name>` instead. `/home manage <slot|name>` opens the management
+  screen; `/home rename <slot|name> <new-name>` renames directly.
+  `/buyhome [amount]` buys permanent extra slots, while `/home price [amount]`
+  and `/home info` show their cost and capacity. The GUI also buys one slot.
+- New configurations provide **four free slots**; the first purchased slot
+  costs **$1,000**, then each successive purchased slot costs **1.25×** the
+  previous ($1,250, $1,562.50, …). By default up to 25 may be bought at once;
+  `home.max: -1` means no configured limit, subject to a 10,000-slot safety cap.
+  The largest effective `homesgui.slots.<number>` permission grants that many
+  additional slots on top of free and purchased capacity; the prefix is
+  configurable. Existing homes remain accessible if the configured cap is
+  lowered. Deleting a home never removes purchased capacity.
+- **Upgrades:** existing Veltryx named homes, locations and icons are retained
+  and assigned stable numbered slots; capacity for existing homes is inferred
+  without depending on temporary permission bonuses. Inferred purchased slots
+  count toward the price tier; old deleted homes cannot be reconstructed.
+  Existing `home.free` and `home.max` settings are preserved, so an old
+  installation may still have three free slots and a 45-slot cap. The old
+  `home.price-step` setting is no longer used; adjust `home.first-extra-slot`
+  and `home.multiplier` instead.
+  This does **not** import data from the separate HomesGUI plugin. Back up
+  Veltryx data before upgrading. Charging and saving slot capacity are
+  separate writes: failures attempt a refund, but a crash between them can
+  require administrator reconciliation.
 - **`/tpa <player>`, `/tpahere <player>`** — teleport requests, accepted with
   **`/tp`** (expires after 60s). The 10s send cooldown is tracked **per
   player**: you can ask several players at once, but the same player only
@@ -379,14 +422,19 @@ between players (`/shard pay`) or given by staff (`/shard give`).
   creeper** spawners cost **1,000 shards each**. They are permanent and do
   not inherit shard-tool expiry.
 - Place one, then right-click it with another **Veltryx spawner of the same
-  mob type** to combine them, up to **1,024**. A different type or a stack
-  that would exceed the cap is rejected without consuming the item. A picked-up
-  stack can be combined as a whole; stacking does not split it. Right-click
-  with an empty hand to open its storage and switch the lever between normal
-  **Spawner** and **Inventory** modes. Each component retains its own **20
-  pages of 45 slots** (a stack of two has 40 pages); previously saved loot,
-  stack membership and the root's mode survive pickup and restart. Use arrows
-  to navigate, left-click a loot stack to collect it, or right-click for one.
+  mob type** to add one item, up to **1,024** placed spawners. A different
+  type or a full stack is rejected without consuming the item. Newly issued
+  items use real Minecraft stack quantities and can be split; repeated
+  purchases and inventory clicks can group compatible same-type items.
+  Unversioned items from older Veltryx builds instead represent their **whole
+  stored group** and place or combine that group as one item. Mining converts
+  a legacy group into the new quantity-based items.
+- Right-click a placed spawner with an empty hand to open its storage and
+  switch the lever between normal **Spawner** and **Inventory** modes. Each
+  component retains its own **20 pages of 45 slots** (a stack of two has 40
+  pages); previously saved loot, stack membership and the root's mode survive
+  pickup and restart. Use arrows to navigate, left-click a loot stack to
+  collect it, or right-click for one.
 - In Spawner mode, native spawn attempts and the nearby-mob limit scale with
   stack size (up to 4,096 attempts per normal cycle at 1,024). Large stacks
   can cause **severe server lag**. Inventory mode keeps the normal number of
@@ -400,24 +448,32 @@ between players (`/shard pay`) or given by staff (`/shard give`).
   Spawning still requires a loaded chunk and obeys nearby-player, space,
   nearby-entity and other non-light rules; it is not a guaranteed output rate.
   The custom light rule permits all block and sky light levels in both modes.
-- Mine a custom spawner with **Silk Touch** to put the **whole stack** as one
-  identity-bearing item directly into your inventory, retaining its mode and
-  every component's contents. A full player
-  inventory or a non-Silk tool prevents the break. Explosions do not destroy
-  these spawners. If placement cannot be completed after the block-place
-  event, the original item is returned at that location as a non-expiring,
-  owner-only drop.
+- Mine a custom spawner with **Silk Touch** to put its entire group directly
+  into your inventory as one item per component, split across ordinary-size
+  item stacks. Each component's contents are retained; the placed root's mode
+  is retained with that component. Insufficient inventory space or a non-Silk
+  tool prevents the break. Explosions do not destroy these spawners. If
+  placement cannot be completed after the block-place event, the affected
+  spawner is returned at that location as a non-expiring, owner-only drop.
 - Identity-bearing spawner items can be listed from the hand in `/ah`, which
-  retains their metadata. Their loot remains in `spawners/`, so back it up
-  together with market and player data. Material-only buy orders accept only
-  plain spawners and never consume custom identity-bearing ones. Old
-  material-only spawner auction records require administrator review.
+  retains their metadata and quantity. Their loot remains in `spawners/`, so
+  back it up together with market and player data. Material-only buy orders
+  accept only plain spawners and never consume custom identity-bearing ones.
+  Old material-only spawner auction records require administrator review.
+  World blocks, player inventories and spawner records are separate writes,
+  not a crash-atomic transaction; an abrupt crash or rollback failure during
+  placement, pickup, purchase or merging can require administrator recovery.
+  Do not downgrade after using the new quantity-based items.
 - There is no built-in owner lock on a placed spawner. Protect access with a
   claim/protection plugin that cancels `PlayerInteractEvent` as well as block
-  placement/breaking. Inventory conversion respects earlier cancelled
-  `SpawnerSpawnEvent`s, but no mob is actually added to the world in that
-  mode: plugins listening **only** to the later `CreatureSpawnEvent` cannot
-  block those loot rolls. Test protection integrations before enabling it.
+  placement/breaking. Test protection integrations before enabling it. The
+  handlers finalize at `MONITOR`; plugins that alter event outcomes afterwards
+  can cause inconsistent results. A late-cancelled pickup is rolled back only
+  if the inventory is unchanged and still on the block's region; otherwise the
+  log requests administrator review. Inventory conversion respects earlier
+  cancelled `SpawnerSpawnEvent`s, but no mob is actually added to the world in
+  that mode: plugins listening **only** to the later `CreatureSpawnEvent`
+  cannot block those loot rolls.
 
 ### 🎲 Random teleport (`/rtp`)
 
@@ -441,6 +497,7 @@ between players (`/shard pay`) or given by staff (`/shard give`).
 | `/sell` | `veltryx.sell` | true |
 | `/shard` (`/shardtools`, `/st`) <balance\|pay\|top\|shop\|spawners\|toggle\|info> | `veltryx.shards` (give/set: `veltryx.shards.admin`) | true / op |
 | `/quickshop` (`/qs`) | `veltryx.shop` | true |
+| `/home` (`/h`) · `/homes` (`/hs`) · `/sethome` (`/sh`) · `/delhome` (`/dh`) · `/buyhome` (`/bh`) | `veltryx.home` | true |
 | `/settings` | `veltryx.settings` | true |
 | `/rtp` [overworld\|nether\|end] | `veltryx.rtp` | true |
 | `/offend` | `veltryx.offend` | op |
@@ -473,11 +530,13 @@ Every command has tab completion.
 
 `config.yml` (reload with `/veltryx reload`) — the important knobs:
 
-> **The config updates itself.** On every start and reload the plugin adds new
+> **Configuration upgrades:** On start and reload the plugin tries to add new
 > default keys to existing `config.yml`, `messages.yml`, and `shop.yml` while
-> keeping existing values. The runtime message loader also falls back to the
-> bundled templates for missing keys, without replacing custom translations.
-> Invalid YAML is reported in the server log; fix it to restore custom values.
+> keeping existing values. Some shop layouts, such as quoted keys or inline
+> `items` maps, need a manual merge instead; check the server log. The runtime
+> message loader also falls back to bundled templates for missing keys, without
+> replacing custom translations. Invalid YAML is reported in the server log;
+> fix it to restore custom values.
 
 ```yaml
 storage:
@@ -510,8 +569,8 @@ inject formatting).
 
 ## 💾 Storage
 
-- `yaml` — `economy.yml`, `profiles.yml`, `moderation.yml`, `flags.yml` in the
-  plugin folder. Great for most servers.
+- `yaml` — `economy.yml`, `profiles.yml`, `moderation.yml`, `flags.yml`,
+  `homes.yml` and other data files in the plugin folder. Great for most servers.
 - `sqlite` — one `veltryx.db` file (driver is shaded into the Maven jar).
   Recommended for large servers and networks.
 - `player-preferences.properties` and `quickshop-slots.properties` — persistent

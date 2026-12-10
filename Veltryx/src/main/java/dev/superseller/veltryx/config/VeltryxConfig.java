@@ -223,20 +223,31 @@ public final class VeltryxConfig {
         return config.getInt("market.max-orders", 20);
     }
 
-    /** Hard cap of homes per player. */
+    /** A negative cap means no configured cap; retain a defensive absolute bound. */
     public int maxHomes() {
-        return config.getInt("home.max", 45);
+        int value = config.getInt("home.max", -1);
+        return value < 0 ? 10_000 : Math.max(1, Math.min(10_000, value));
     }
 
-    /** Homes that are free for everyone. */
-    public int freeHomes() {
-        return config.getInt("home.free", 3);
+    public int freeHomes() { return Math.max(0, Math.min(10_000, config.getInt("home.free", 4))); }
+
+    public long homeFirstExtraSlot() {
+        long parsed = Money.parse(config.getString("home.first-extra-slot", "1000"));
+        return parsed == Money.INVALID ? 100_000L : parsed;
     }
 
-    /** Price increase per extra home beyond the free ones (money units). */
-    public long homePriceStep() {
-        long parsed = Money.parse(config.getString("home.price-step", "2500"));
-        return parsed == Money.INVALID ? 250_000L : parsed;
+    public double homePriceMultiplier() {
+        double value = config.getDouble("home.multiplier", 1.25);
+        return Double.isFinite(value) && value > 0 ? value : 1.25;
+    }
+
+    public String homePermissionSlotPrefix() {
+        String prefix = config.getString("home.permission-slot-prefix", "homesgui.slots.");
+        return prefix == null || prefix.isBlank() ? "homesgui.slots." : prefix;
+    }
+
+    public int homeMaxBulkPurchase() {
+        return Math.max(1, Math.min(1000, config.getInt("home.max-bulk-purchase", 25)));
     }
 
     /** Send cooldown for tpa/tpahere per counterpart (seconds). */

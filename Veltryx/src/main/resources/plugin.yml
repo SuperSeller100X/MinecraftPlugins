@@ -104,14 +104,25 @@ commands:
     description: Browse buy orders and sell into them instantly, or manage your own.
     usage: /<command> [create|mine]
   home:
-    description: Teleport to one of your homes (the first ones are free).
-    usage: /<command> [name]
+    description: Open numbered homes, teleport, or manage home slots.
+    usage: /<command> [slot|name|gui|set|delete|buy|price|info|manage|rename|go]
+    aliases: [h]
   sethome:
-    description: Set a home at your position (free homes first, then a rising price).
-    usage: /<command> <name>
+    description: Set or update a home in an unlocked slot.
+    usage: /<command> [slot|name]
+    aliases: [sh]
   homes:
-    description: Overview GUI of all your homes — teleport or delete.
+    description: Open the homes slot GUI.
     usage: /<command>
+    aliases: [hs]
+  delhome:
+    description: Delete a home without losing its unlocked slot.
+    usage: /<command> <slot|name>
+    aliases: [dh]
+  buyhome:
+    description: Buy permanent extra home slots.
+    usage: /<command> [amount]
+    aliases: [bh]
   tpa:
     description: Ask a player to let you teleport to them (own cooldown per player).
     usage: /<command> <player>
@@ -190,7 +201,7 @@ permissions:
     description: Create and manage buy orders (/order, /orders).
     default: true
   veltryx.home:
-    description: Set and use homes (/sethome, /home, /homes).
+    description: Set and use homes (/sethome, /home, /homes, /delhome, /buyhome).
     default: true
   veltryx.settings:
     description: Use personal settings.

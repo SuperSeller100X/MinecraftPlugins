@@ -312,7 +312,7 @@ public final class SmokeTest {
             String fixture = "ores:\n  display: \"Ores\"\n  icon: DIAMOND\n  items:\n"
                     + "    DIAMOND: { buy: 8.00, sell: 5.20 }\n"
                     + "    COAL: { buy: 0.25, sell: 0.16 }\n"
-                    + "junk-line-ignored\n"
+                    + "# ignored comment\n"
                     + "tools:\n  display: \"Tools\"\n  icon: IRON_PICKAXE\n  items:\n"
                     + "    IRON_PICKAXE: { buy: 2.65, sell: 1.33 }\n";
             var table = dev.superseller.veltryx.shop.PriceTable.parse(fixture);

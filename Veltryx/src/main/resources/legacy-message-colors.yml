@@ -32,6 +32,11 @@ settings.updated: "<gray>{setting} is now <white>{state}</white>.</gray>"
 shop.nothing: "<red>Nothing in your inventory can be sold.</red>"
 spawner.market-disabled: "<red>Spawners cannot be traded through the auction house or buy orders; trade them directly to preserve their storage.</red>"
 
+# Exact defaults from before anvil search and filled-container protection.
+shop.search-prompt: "<gray>Type your search in chat (or <white>cancel</white>) — e.g. <white>diamond</white>.</gray>"
+shop.search-unavailable: "<red>The sign search could not be opened. Please use the shop categories.</red>"
+shop.no-sell: "<red>This item cannot be sold here.</red>"
+
 # Exact defaults from before marketplace prices became totals.
 ah.usage-sell: "<gray>Hold the item to sell and run <white>/ah sell <price-per-item></white> — e.g. <white>/ah sell 2.5k</white> per item.</gray>"
 ah.bad-price: "<red>Price must be between <green>$</green><white>0.01</white> and <green>$</green><white>{max}</white> per item.</red>"

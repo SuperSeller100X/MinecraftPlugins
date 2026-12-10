@@ -37,13 +37,14 @@ public final class ShopGui implements Listener {
         }
         @Override public Inventory getInventory() { return inventory; }
     }
-    /** Seven item columns by three rows, with the same gray border as the reference. */
-    private static final int[] ITEM_SLOTS = {10,11,12,13,14,15,16, 19,20,21,22,23,24,25, 28,29,30,31,32,33,34};
+    /** Seven columns, four rows and a bottom navigation bar, like the reference. */
+    private static final int[] ITEM_SLOTS = {10,11,12,13,14,15,16, 19,20,21,22,23,24,25,
+            28,29,30,31,32,33,34, 37,38,39,40,41,42,43};
     private static final Map<String, Integer> MAIN_SLOTS = Map.ofEntries(
             Map.entry("building", 10), Map.entry("nature", 12), Map.entry("ores", 14),
             Map.entry("wood", 16), Map.entry("food", 20), Map.entry("tools", 22),
             Map.entry("armor", 24), Map.entry("mobs", 28), Map.entry("colored", 30),
-            Map.entry("redstone", 32), Map.entry("misc", 34));
+            Map.entry("redstone", 32), Map.entry("storage", 34), Map.entry("misc", 40));
     private static final int[] EXTRA_CATEGORY_SLOTS = {11,13,15,17,19,21,23,25,27,29,31,33,35,37,38,39,41,42,43};
     private static final List<String> RESOURCE_ORDER = List.of(
             "COPPER_BLOCK", "REDSTONE_BLOCK", "IRON_BLOCK", "GOLD_BLOCK", "DIAMOND_BLOCK", "EMERALD_BLOCK", "NETHERITE_BLOCK",
@@ -79,7 +80,9 @@ public final class ShopGui implements Listener {
                     "§7Search names or IDs; words can be in any order.",
                     "§7Try §fdiamond sword§7, §fcat:tools§7, or §f*§7.",
                     "§7Price filters: §fbuy<=50 §7and §fsell>=1§7.")));
-            inv.setItem(40, ShopItems.icon("ENDER_CHEST", "§bQuickShop", List.of("§7Your 45 quick-buy slots.")));
+            if (shop.prices().size() == 0) inv.setItem(22, ShopItems.icon("BARRIER", "§cShop unavailable",
+                    List.of("§7Ask an administrator to check shop.yml and the server log.")));
+            inv.setItem(49, ShopItems.icon("ENDER_CHEST", "§bQuickShop", List.of("§7Your 45 quick-buy slots.")));
             inv.setItem(45, ShopItems.icon("YELLOW_SHULKER_BOX", "§bSellGUI", List.of("§7Open the sell screen.")));
             inv.setItem(53, ShopItems.icon("ARROW", "§bClose", List.of()));
             player.openInventory(inv);
@@ -94,8 +97,8 @@ public final class ShopGui implements Listener {
             int pages = Math.max(1, (items.size() + ITEM_SLOTS.length - 1) / ITEM_SLOTS.length);
             int current = Math.max(0, Math.min(page, pages - 1));
             Holder h = new Holder("category", categoryId, current, null, 0);
-            Inventory inv = Bukkit.createInventory(h, 45,
-                    Txt.legacy("§8‹----- §b" + displayCategory(category) + " §8-----›")); h.inventory = inv;
+            Inventory inv = Bukkit.createInventory(h, 54,
+                    Txt.legacy("§8‹----- §6" + displayCategory(category) + " §8-----›")); h.inventory = inv;
             ShopItems.fill(inv);
             for (int i = 0; i < ITEM_SLOTS.length; i++) {
                 int index = current * ITEM_SLOTS.length + i;
@@ -109,10 +112,10 @@ public final class ShopGui implements Listener {
                                 entry.sellCents() > 0 ? "§7Sell base: §a$§f" + Money.formatNumber(entry.sellCents()) : "§7Not sold to the shop",
                                 "§eLeft-click to buy", "§6Right-click to sell")));
             }
-            if (current > 0) inv.setItem(38, ShopItems.icon("BLUE_STAINED_GLASS_PANE", "§bPrevious Page", List.of()));
-            inv.setItem(40, ShopItems.icon("NETHER_STAR", "§bBack to Server Shop", List.of()));
-            if (current < pages - 1) inv.setItem(41, ShopItems.icon("BLUE_STAINED_GLASS_PANE", "§bNext Page", List.of()));
-            inv.setItem(44, ShopItems.icon("ARROW", "§bBack", List.of()));
+            if (current > 0) inv.setItem(47, ShopItems.icon("BLUE_STAINED_GLASS_PANE", "§bPrevious Page", List.of()));
+            inv.setItem(49, ShopItems.icon("NETHER_STAR", "§bBack to Server Shop", List.of()));
+            if (current < pages - 1) inv.setItem(50, ShopItems.icon("BLUE_STAINED_GLASS_PANE", "§bNext Page", List.of()));
+            inv.setItem(53, ShopItems.icon("ARROW", "§bBack", List.of()));
             player.openInventory(inv);
         });
     }
@@ -190,7 +193,7 @@ public final class ShopGui implements Listener {
         int slot = event.getSlot();
         if (h.screen.equals("main")) {
             if (slot == 26 && extras != null) { h.transitioning = true; extras.openSearchPrompt(player); }
-            else if (slot == 40 && extras != null) { h.transitioning = true; extras.openQuickshop(player); }
+            else if (slot == 49 && extras != null) { h.transitioning = true; extras.openQuickshop(player); }
             else if (slot == 45 && sellOpener != null) {
                 if (!player.hasPermission("veltryx.sell")) { messages.send(player, "general.no-permission"); return; }
                 h.transitioning = true; openSell(player);
@@ -210,9 +213,9 @@ public final class ShopGui implements Listener {
                     if (selling) openSelling(player, Purchase.of(entry.material()), h.category, h.page, start);
                     else openBuying(player, Purchase.of(entry.material()), h.category, h.page, start);
                 }
-            } else if (slot == 38 && h.page > 0) { h.transitioning = true; openCategory(player, h.category, h.page - 1); }
-            else if (slot == 40 || slot == 44) { h.transitioning = true; openMain(player); }
-            else if (slot == 41) { h.transitioning = true; openCategory(player, h.category, h.page + 1); }
+            } else if (slot == 47 && h.page > 0) { h.transitioning = true; openCategory(player, h.category, h.page - 1); }
+            else if (slot == 49 || slot == 53) { h.transitioning = true; openMain(player); }
+            else if (slot == 50) { h.transitioning = true; openCategory(player, h.category, h.page + 1); }
         } else if (h.screen.equals("buy") || h.screen.equals("sell")) {
             boolean selling = h.screen.equals("sell");
             if (selling && !player.hasPermission("veltryx.sell")) { messages.send(player, "general.no-permission"); return; }

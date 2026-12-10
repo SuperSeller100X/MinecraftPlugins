@@ -1,2 +1,2 @@
 package org.bukkit.inventory;
-public interface AnvilInventory extends Inventory {}
+public interface AnvilInventory extends Inventory { }

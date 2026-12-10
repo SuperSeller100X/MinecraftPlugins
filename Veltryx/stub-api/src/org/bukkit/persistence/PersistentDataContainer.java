@@ -6,4 +6,5 @@ public interface PersistentDataContainer {
     <T, Z> T getOrDefault(NamespacedKey key, PersistentDataType<T, Z> type, T def);
     void remove(NamespacedKey key);
     <T, Z> boolean has(NamespacedKey key, PersistentDataType<T, Z> type);
+    boolean has(NamespacedKey key);
 }

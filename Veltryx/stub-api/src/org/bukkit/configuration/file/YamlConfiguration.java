@@ -19,41 +19,94 @@ public class YamlConfiguration extends FileConfiguration {
     }
     public static YamlConfiguration loadConfiguration(Reader reader) {
         YamlConfiguration yaml = new YamlConfiguration();
-        try {
-            List<String> lines = new BufferedReader(reader).lines().toList();
-            record Section(int indent, String path) { }
-            Deque<Section> parents = new ArrayDeque<>();
-            for (int i=0; i<lines.size(); i++) {
-                String line=lines.get(i); if (line.isBlank() || line.stripLeading().startsWith("#")) continue;
-                int indent=line.length()-line.stripLeading().length();
-                String trimmed=line.trim(); int colon=trimmed.indexOf(':');
-                if (colon <= 0) continue;
-                String key=trimmed.substring(0, colon); if (!key.matches("[a-zA-Z0-9_.-]+")) continue;
-                while (!parents.isEmpty() && parents.peek().indent() >= indent) parents.pop();
-                String path=parents.isEmpty() ? key : parents.peek().path()+"."+key;
-                String value=trimmed.substring(colon+1).trim();
-                if (value.isEmpty()) { parents.push(new Section(indent,path)); continue; }
-                if (value.startsWith("|")) {
-                    StringBuilder block = new StringBuilder();
-                    while (i+1<lines.size()) {
-                        String next=lines.get(i+1);
-                        int nextIndent=next.length()-next.stripLeading().length();
-                        if (!next.isBlank() && nextIndent<=indent) break;
-                        i++; if (block.length()>0) block.append('\n'); block.append(next.stripLeading());
-                    }
-                    yaml.values.put(path, block.toString());
-                } else if (value.startsWith("\"") && value.endsWith("\"") && value.length()>=2) {
-                    yaml.values.put(path, value.substring(1,value.length()-1).replace("\\n", "\n").replace("\\\"", "\"").replace("\\\\", "\\"));
-                } else if (value.startsWith("'") && value.endsWith("'") && value.length()>=2) {
-                    yaml.values.put(path, value.substring(1,value.length()-1).replace("''", "'"));
-                } else if (value.equals("true") || value.equals("false")) yaml.values.put(path, Boolean.valueOf(value));
-                else yaml.values.put(path, value);
-            }
-        } catch (Exception ignored) { }
+        try { yaml.parse(new BufferedReader(reader).lines().toList()); }
+        catch (Exception ignored) { return new YamlConfiguration(); }
         return yaml;
     }
+    public void loadFromString(String contents) throws org.bukkit.configuration.InvalidConfigurationException {
+        values.clear();
+        parse(Arrays.asList(contents.split("\\R", -1)));
+    }
+    private void parse(List<String> lines) throws org.bukkit.configuration.InvalidConfigurationException {
+        record Section(int indent, String path) { }
+        Deque<Section> parents = new ArrayDeque<>();
+        for (int i=0; i<lines.size(); i++) {
+            String line=lines.get(i); if (line.isBlank() || line.stripLeading().startsWith("#")) continue;
+            int indent=line.length()-line.stripLeading().length();
+            String trimmed=withoutComment(line.trim());
+            if (trimmed.isBlank() || trimmed.startsWith("- ")) continue;
+            int colon=colon(trimmed);
+            if (colon <= 0) throw new org.bukkit.configuration.InvalidConfigurationException("Invalid mapping: " + trimmed);
+            String key=unquote(trimmed.substring(0, colon).trim());
+            if (key.isBlank()) throw new org.bukkit.configuration.InvalidConfigurationException("Empty key");
+            while (!parents.isEmpty() && parents.peek().indent() >= indent) parents.pop();
+            String path=parents.isEmpty() ? key : parents.peek().path()+"."+key;
+            String value=trimmed.substring(colon+1).trim();
+            if (value.isEmpty()) { parents.push(new Section(indent,path)); continue; }
+            if (value.startsWith("|")) {
+                StringBuilder block = new StringBuilder();
+                while (i+1<lines.size()) {
+                    String next=lines.get(i+1);
+                    int nextIndent=next.length()-next.stripLeading().length();
+                    if (!next.isBlank() && nextIndent<=indent) break;
+                    i++; if (block.length()>0) block.append('\n'); block.append(next.stripLeading());
+                }
+                values.put(path, block.toString());
+            } else putValue(path, value);
+        }
+    }
+    private void putValue(String path, String value) throws org.bukkit.configuration.InvalidConfigurationException {
+        if (value.startsWith("{")) {
+            if (!value.endsWith("}")) throw new org.bukkit.configuration.InvalidConfigurationException("Unclosed flow map");
+            String inner=value.substring(1,value.length()-1); int start=0, depth=0; char quote=0;
+            for(int i=0;i<=inner.length();i++) {
+                char c=i<inner.length()?inner.charAt(i):',';
+                if (quote!=0) { if(c==quote && (i==0 || inner.charAt(i-1)!='\\')) quote=0; }
+                else if (c=='\'' || c=='"') quote=c;
+                else if(c=='{') depth++;
+                else if(c=='}') depth--;
+                else if(c==',' && depth==0) {
+                    String pair=inner.substring(start,i).trim(); start=i+1;
+                    if(pair.isEmpty()) continue;
+                    int split=colon(pair);
+                    if(split<=0) throw new org.bukkit.configuration.InvalidConfigurationException("Invalid flow mapping");
+                    putValue(path+"."+unquote(pair.substring(0,split).trim()),pair.substring(split+1).trim());
+                }
+            }
+            if (quote!=0 || depth!=0) throw new org.bukkit.configuration.InvalidConfigurationException("Invalid flow mapping");
+        } else if (value.startsWith("\"") || value.startsWith("'")) {
+            if(value.length()<2 || value.charAt(value.length()-1)!=value.charAt(0))
+                throw new org.bukkit.configuration.InvalidConfigurationException("Unclosed string");
+            values.put(path, unquote(value));
+        } else if (value.equals("true") || value.equals("false")) values.put(path, Boolean.valueOf(value));
+        else values.put(path, value);
+    }
+    private static int colon(String text) {
+        char quote=0;
+        for(int i=0;i<text.length();i++) { char c=text.charAt(i);
+            if(quote!=0) { if(c==quote && (i==0 || text.charAt(i-1)!='\\')) quote=0; }
+            else if(c=='\'' || c=='"') quote=c; else if(c==':') return i;
+        }
+        return -1;
+    }
+    private static String withoutComment(String text) {
+        char quote=0;
+        for(int i=0;i<text.length();i++) { char c=text.charAt(i);
+            if(quote!=0) { if(c==quote && (i==0 || text.charAt(i-1)!='\\')) quote=0; }
+            else if(c=='\'' || c=='"') quote=c;
+            else if(c=='#' && (i==0 || Character.isWhitespace(text.charAt(i-1)))) return text.substring(0,i).trim();
+        }
+        return text;
+    }
+    private static String unquote(String value) {
+        if(value.length()>=2 && value.charAt(0)==value.charAt(value.length()-1)) {
+            if(value.charAt(0)=='\'') return value.substring(1,value.length()-1).replace("''", "'");
+            if(value.charAt(0)=='"') return value.substring(1,value.length()-1).replace("\\n", "\n").replace("\\\"", "\"").replace("\\\\", "\\");
+        }
+        return value;
+    }
     public void load(File file) throws IOException, org.bukkit.configuration.InvalidConfigurationException {
-        YamlConfiguration loaded=loadConfiguration(file); values.clear(); values.putAll(loaded.values);
+        loadFromString(java.nio.file.Files.readString(file.toPath(), StandardCharsets.UTF_8));
     }
     public void save(File file) throws IOException {
         Map<String,Object> tree = new LinkedHashMap<>();

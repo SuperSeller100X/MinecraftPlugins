@@ -95,6 +95,7 @@ public final class Round12Test {
         Set<String> actual = new LinkedHashSet<>();
         int entries = 0, namedMaps = 0;
         for (PriceTable.Category c : table.categories()) {
+            if (c.id().equals("storage")) continue; // a derived view over canonical entries
             for (PriceTable.Entry e : c.items()) {
                 entries++;
                 check("catalog has no duplicate " + e.material(), actual.add(e.material()));
@@ -108,7 +109,7 @@ public final class Round12Test {
         }
         eq("catalog item count", entries, 1530);
         eq("catalog manifest exact", actual, expected);
-        eq("catalog categories", table.categories().size(), 11);
+        eq("catalog categories including storage view", table.categories().size(), 12);
         eq("all named maps handled", namedMaps, 16);
         for (String blocked : List.of("ELYTRA", "BEDROCK", "COMMAND_BLOCK", "DRAGON_EGG", "ZOMBIE_SPAWN_EGG", "PLAYER_HEAD"))
             check("forbidden item " + blocked, table.get(blocked) == null);
@@ -284,7 +285,7 @@ public final class Round12Test {
             eq("custom marketplace message remains " + key,
                     Messages.mergeTemplates(Map.of(key,newValue),Map.of(key,"server custom"),Map.of(key,oldValue)).get(key),"server custom");
         }
-        for (String key : List.of("shop.nothing", "spawner.market-disabled")) {
+        for (String key : List.of("shop.nothing", "spawner.market-disabled", "shop.search-prompt", "shop.search-unavailable", "shop.no-sell")) {
             String oldValue = oldDefaults.getString(key), newValue = currentDefaults.getString(key);
             check("old changed default recorded " + key, oldValue != null && newValue != null && !oldValue.equals(newValue));
             eq("old changed message upgrades " + key,
@@ -295,6 +296,16 @@ public final class Round12Test {
     }
 
     private static void testPersistence(Path dir) throws Exception {
+        Path messageDir=dir.resolve("old-search-messages"); Files.createDirectories(messageDir);
+        String oldMessages="shop.search-prompt: \"<gray>Type your search in chat (or <white>cancel</white>) — e.g. <white>diamond</white>.</gray>\"\n"
+                + "shop.search-unavailable: \"<red>The sign search could not be opened. Please use the shop categories.</red>\"\n"
+                + "shop.no-sell: \"Custom translation\"\n";
+        Files.writeString(messageDir.resolve("messages.yml"),oldMessages);
+        Messages upgraded=new Messages(new FakePlugin(messageDir)); upgraded.reload();
+        check("runtime updates unchanged old chat prompt to anvil",((StubComponent)upgraded.render("shop.search-prompt")).content.contains("anvil"));
+        check("runtime updates unchanged old sign fallback",!((StubComponent)upgraded.render("shop.search-unavailable")).content.contains("sign search"));
+        eq("runtime preserves customized sell message",((StubComponent)upgraded.render("shop.no-sell")).content,"Custom translation");
+        eq("message upgrade leaves user file unchanged",Files.readString(messageDir.resolve("messages.yml")),oldMessages);
         UUID alice = UUID.randomUUID(), bob = UUID.randomUUID();
         Path preferencesFile = dir.resolve("preferences.properties");
         PreferencesStore p = new PreferencesStore(preferencesFile, LOG);
@@ -390,11 +401,11 @@ public final class Round12Test {
         check("bottom inventory click cancelled", outside.cancelled);
         eq("bottom click does not navigate", state.open.getSize(), 54);
         click(gui, state, scheduler, 14, false, false);
-        eq("category size", state.open.getSize(), 45);
+        eq("category size", state.open.getSize(), 54);
         eq("resources first item", state.open.getItem(10).getType(), Material.COPPER_BLOCK);
         eq("resources ingot badge", state.open.getItem(19).getAmount(), 9);
-        eq("category next", state.open.getItem(41).getType(), Material.BLUE_STAINED_GLASS_PANE);
-        eq("category back", state.open.getItem(40).getType(), Material.NETHER_STAR);
+        eq("category next", state.open.getItem(50).getType(), Material.BLUE_STAINED_GLASS_PANE);
+        eq("category back", state.open.getItem(49).getType(), Material.NETHER_STAR);
         click(gui, state, scheduler, 19, false, false);
         eq("buy size", state.open.getSize(), 45);
         eq("buy selected nine", state.open.getItem(22).getAmount(), 9);
@@ -468,20 +479,36 @@ public final class Round12Test {
 
         world.fakeBlock = true;
         extras.openSearchPrompt(player); scheduler.drain();
-        check("search opens virtual sign", state.signOpened);
-        SignInput wrong = new SignInput(player, 101, 64, 200, "diamond"); extras.onSign(wrong);
-        check("wrong sign position ignored", !wrong.cancelled);
-        SignInput sign = new SignInput(player, 100, 64, 200, "NETHERITE", "INGOT"); extras.onSign(sign); scheduler.drain();
-        check("sign response handled privately", sign.cancelled);
-        eq("sign search finds item", state.open.getItem(0).getType(), Material.NETHERITE_INGOT);
-        check("virtual block restored", state.blockChanges >= 2);
+        check("search opens an anvil GUI", state.anvil != null && state.open == state.anvil.top);
+        check("search does not send a fake sign or block", !state.signOpened && state.blockChanges == 0);
+        PrepareSearch prepared = new PrepareSearch(state.anvil); extras.onPrepareSearch(prepared);
+        check("search output is prepared at no XP cost", prepared.result != null && state.anvil.cost == 0);
+        state.anvil.cost=9;scheduler.drain();eq("next-tick anvil cost remains free",state.anvil.cost,0);
+        Click lockedInput=new Click(state.anvil.top,state.anvil.top,player,0,false,false);extras.onClick(lockedInput);
+        check("search input cannot be removed",lockedInput.cancelled && state.anvil.top.getItem(0)!=null);
+        Click lockedShift=new Click(state.anvil.top,state.inventory,player,0,false,true);extras.onClick(lockedShift);
+        check("shift-click into search anvil is blocked",lockedShift.cancelled);
+        Drag searchDrag=new Drag(state.anvil.top,state.inventory);searchDrag.who=player;searchDrag.raw=Set.of(0);extras.onDrag(searchDrag);
+        check("dragging into search anvil is blocked",searchDrag.cancelled);
+        completeSearch(extras, state, scheduler, "NETHERITE INGOT");
+        eq("anvil search finds item", state.open.getItem(0).getType(), Material.NETHERITE_INGOT);
+        extras.openSearchPrompt(player);scheduler.drain();TestAnvilView closing=state.anvil;
+        extras.onCloseSearch(new Close(closing.top,player));
+        check("closing search removes its placeholder",closing.top.getItem(0)==null);
+        Click afterClose=new Click(closing.top,closing.top,player,2,false,false);extras.onClick(afterClose);
+        check("closed search cannot submit a stale query",!afterClose.cancelled);
+        extras.openSearchPrompt(player);scheduler.drain();TestAnvilView quitting=state.anvil;extras.onQuit(new Quit(player));
+        check("quitting search removes its placeholder",quitting.top.getItem(0)==null);
+        extras.openSearchPrompt(player);scheduler.drain();TestAnvilView revoked=state.anvil;
+        state.allowShop=false;Click deniedSearch=new Click(revoked.top,revoked.top,player,2,false,false);extras.onClick(deniedSearch);scheduler.drain();
+        check("revoked shop permission blocks search submission",deniedSearch.cancelled && state.open==null && revoked.top.getItem(0)==null);
+        state.allowShop=true;
         extras.openQuickshop(player); scheduler.drain();
         eq("quick GUI has 45 configurable slots", state.open.getSize(), 45);
         eq("quick empty slot", state.open.getItem(2).getType(), Material.GRAY_STAINED_GLASS_PANE);
         click(extras, state, scheduler, 2, false, false);
-        check("quick prompt closes GUI on next tick", state.open == null);
-        SignInput query = new SignInput(player, 100, 64, 200, "NETHERITE", "INGOT"); extras.onSign(query);
-        check("quick sign search is private", query.cancelled); scheduler.drain();
+        check("quick configuration opens anvil GUI", state.open == state.anvil.top);
+        completeSearch(extras, state, scheduler, "NETHERITE INGOT");
         eq("search finds selected item", state.open.getItem(0).getType(), Material.NETHERITE_INGOT);
         click(extras, state, scheduler, 0, false, false);
         eq("quick amount screen", state.open.getSize(), 27);
@@ -510,7 +537,7 @@ public final class Round12Test {
         saved.load(); check("shift-right clears even a stale quick slot", saved.get(state.id, 2) == null);
         Files.writeString(shopPath, shopText); shop.reload();
 
-        // Sign search and home-rename chat prompts must not overlap.
+        // GUI search and home-rename chat prompts must not overlap.
         HomeLocation home = new HomeLocation(state.id, "base", "world", 10, 64, 20, 0, 0);
         balances.homes.put(state.id, List.of(home));
         HomesGui homes = new HomesGui(new HomeService(balances.proxy, economy, messages, new VeltryxConfig(new YamlConfiguration())),
@@ -521,17 +548,19 @@ public final class Round12Test {
         homes.onClick(new Click(state.open, state.open, player, 12, false, false)); scheduler.drain();
         check("home rename prompt closes on next tick", state.open == null);
         extras.openSearchPrompt(player); scheduler.drain();
-        SignInput searchWhileRenaming = new SignInput(player, 100, 64, 200, "diamond"); extras.onSign(searchWhileRenaming); scheduler.drain();
-        check("sign search consumed instead of renaming home", searchWhileRenaming.cancelled);
+        completeSearch(extras, state, scheduler, "diamond");
+        eq("anvil search supersedes rename", state.open.getItem(0).getType(), Material.DIAMOND);
         Chat normal = new Chat(player, "ordinary chat"); homes.onChat(normal);
         check("superseded home prompt does not capture later chat", !normal.cancelled);
         extras.openSearchPrompt(player); scheduler.drain();
+        TestAnvilView staleAnvil = state.anvil;
         homes.openDetail(player, "base"); scheduler.drain();
         homes.onClick(new Click(state.open, state.open, player, 12, false, false)); scheduler.drain();
-        SignInput staleSign = new SignInput(player, 100, 64, 200, "diamond"); extras.onSign(staleSign);
-        check("home prompt cancels pending sign search", !staleSign.cancelled);
+        check("home prompt cleans up the previous search input", staleAnvil.top.getItem(0) == null);
+        Click staleClick = new Click(staleAnvil.top, staleAnvil.top, player, 2, false, false); extras.onClick(staleClick);
+        check("home prompt cancels pending anvil search", !staleClick.cancelled);
         Chat cancelRename = new Chat(player, "cancel");
-        homes.onChat(cancelRename); check("home prompt consumes its own response", cancelRename.cancelled);
+        homes.onChat(cancelRename); check("home prompt consumes its own response", cancelRename.cancelled); scheduler.drain();
         MarketPricePrompt sharedPrompt=new MarketPricePrompt(messages);
         sharedPrompt.attachPromptCancellation(p -> { homes.cancelPendingRename(p); extras.cancelPendingSearch(p); });
         extras.attachPromptCancellation(p -> { homes.cancelPendingRename(p); sharedPrompt.cancelPending(p); });
@@ -545,7 +574,20 @@ public final class Round12Test {
         sharedPrompt.ask(player, input -> {throw new AssertionError("superseded market prompt ran");}, () -> {}); scheduler.drain();
         extras.openSearchPrompt(player);scheduler.drain();
         Chat notMarket=new Chat(player,"ordinary chat");sharedPrompt.onChat(notMarket);
-        check("sign prompt cancels pending market price",!notMarket.cancelled);
+        check("anvil search cancels pending market price",!notMarket.cancelled);
+        extras.cancelPendingSearch(player);
+        boolean[] acceptedLate={false};
+        sharedPrompt.ask(player,input -> acceptedLate[0]=true,() -> {});scheduler.drain();
+        Chat queuedPrice=new Chat(player,"123");sharedPrompt.onChat(queuedPrice);
+        extras.openSearchPrompt(player);scheduler.drain();
+        check("new GUI invalidates an already queued market response",queuedPrice.cancelled && !acceptedLate[0]);
+        extras.cancelPendingSearch(player);
+        homes.openDetail(player,"base");scheduler.drain();
+        homes.onClick(new Click(state.open,state.open,player,12,false,false));scheduler.drain();
+        Chat queuedRename=new Chat(player,"late_name");homes.onChat(queuedRename);
+        extras.openSearchPrompt(player);scheduler.drain();
+        check("new GUI invalidates an already queued home rename",queuedRename.cancelled
+                && balances.homes.get(state.id).stream().noneMatch(h -> h.name().equals("late_name")));
         extras.cancelPendingSearch(player);
 
         // Exercise both GUI pickers, metadata delivery, invalid variants and refund paths.
@@ -600,6 +642,8 @@ public final class Round12Test {
         world.findStructure = true;
 
         testAdvancedShop(dir, world, scheduler, messages);
+        testShopUpgrades(dir, world, scheduler, messages);
+        testHomeSlots(dir, world, scheduler, messages);
         testOrders(world, scheduler, messages);
         testOrderAnyMaterial(world, scheduler, messages);
         testAuction(world, scheduler, messages);
@@ -694,9 +738,7 @@ public final class Round12Test {
         world.fakeBlock = true;
         extras.openQuickshop(navigator.proxy); scheduler.drain();
         click(extras, navigator, scheduler, 3, false, false);
-        SignInput quickQuery = new SignInput(navigator.proxy, 100, 64, 200, "minecraft:potion");
-        extras.onSign(quickQuery); scheduler.drain();
-        check("quick variant search is private", quickQuery.cancelled);
+        completeSearch(extras, navigator, scheduler, "minecraft:potion");
         eq("quick variant search finds potion", navigator.open.getItem(0).getType(), Material.POTION);
         click(extras, navigator, scheduler, 0, false, false);
         click(extras, navigator, scheduler, 48, false, false);
@@ -729,8 +771,7 @@ public final class Round12Test {
         eq("quick variant delivers chosen amount", quickItem.getAmount(), 17);
         eq("quick variant delivers chosen effect", ((PotionMeta) quickItem.getItemMeta()).getBasePotionType(), PotionType.LONG_SWIFTNESS);
         click(extras, navigator, scheduler, 3, true, false);
-        SignInput cancelEdit = new SignInput(navigator.proxy, 100, 64, 200, "cancel");
-        extras.onSign(cancelEdit); scheduler.drain();
+        completeSearch(extras, navigator, scheduler, "cancel");
         eq("cancelled quick edit returns without losing slot", navigator.open.getItem(3).getType(), Material.TIPPED_ARROW);
         click(extras, navigator, scheduler, 3, true, true);
         quick.load(); check("quick variant clear persists", quick.get(navigator.id, 3) == null);
@@ -738,9 +779,8 @@ public final class Round12Test {
         liveSlots.set(navigator.id, 4, new QuickShopStore.QuickSlot(Purchase.of("DIAMOND"), 2));
         click(extras, navigator, scheduler, 4, false, false);
         eq("an empty-looking quick slot cannot buy an unseen item", economy.getBalance(navigator.id), beforePlaceholder);
-        check("empty-looking quick slot opens configuration instead", navigator.open == null);
-        SignInput cancelPlaceholder = new SignInput(navigator.proxy, 100, 64, 200, "cancel");
-        extras.onSign(cancelPlaceholder); scheduler.drain();
+        check("empty-looking quick slot opens configuration instead", navigator.open == navigator.anvil.top);
+        completeSearch(extras, navigator, scheduler, "cancel");
         click(extras, navigator, scheduler, 4, true, true);
 
         ItemStack sword = new ItemStack(Material.DIAMOND_SWORD, 1);
@@ -1211,6 +1251,213 @@ public final class Round12Test {
             eq("all fill groupings conserve total",sum,model.totalCents());
         }
         scheduler.drain();
+    }
+
+    private static void testShopUpgrades(Path dir, TestWorld world, FakeScheduler scheduler, Messages messages) throws Exception {
+        String ordinary="ores:\n  display: 'My Ores'\n  icon: DIAMOND\n  items:\n"
+                + "    DIAMOND:\n      buy: '12.50'\n      sell: 2.75\n"
+                + "    CHAIN: {sell: 1.25, buy: 7.50}\n"
+                + "    IRON_CHAIN: {buy: 99.00, sell: 1.00}\n"
+                + "storage-stuff:\n  items:\n    CHEST: {buy: 5.00, sell: 2.00}\n";
+        PriceTable parsed=PriceTable.parse(ordinary,"",name -> true);
+        eq("block-style YAML buy parses",parsed.buyCents("DIAMOND"),1250L);
+        eq("block-style YAML sell parses",parsed.sellCents("DIAMOND"),275L);
+        eq("canonical legacy material keeps first price",parsed.buyCents("IRON_CHAIN"),750L);
+        check("duplicate canonical material reported",parsed.diagnostics().stream().anyMatch(s -> s.contains("Duplicate material IRON_CHAIN")));
+        var storage=parsed.categories().stream().filter(c -> c.id().equals("storage")).findFirst().orElseThrow();
+        check("storage view uses original canonical entry",storage.items().stream().anyMatch(e -> e.material().equals("CHEST") && e.buyCents()==500));
+        eq("derived category does not duplicate search results",ShopSearch.find(parsed,"*").size(),parsed.size());
+        check("storage category search works",ShopSearch.find(parsed,"cat:storage chest").stream().anyMatch(e -> e.material().equals("CHEST")));
+        PriceTable quoted=PriceTable.parse("\"ores\":\n  items:\n    \"DIAMOND\": { buy: 12.50, sell: 2.75 }\n");
+        eq("quoted YAML keys are parsed",quoted.buyCents("DIAMOND"),1250L);
+        PriceTable filtered=PriceTable.parse(ordinary,"",name -> !name.equals("DIAMOND"));
+        check("unavailable server materials filtered",filtered.get("DIAMOND")==null && filtered.get("CHEST")!=null);
+        boolean malformed=false;try{PriceTable.parse("not-a-mapping\n");}catch(IllegalArgumentException expected){malformed=true;}
+        check("malformed catalogue is rejected",malformed);
+        eq("deepslate emerald buy equals four stacks of enchanted apples",table.buyCents("DEEPSLATE_EMERALD_ORE"),256L*table.buyCents("ENCHANTED_GOLDEN_APPLE"));
+        eq("deepslate emerald sell equals four stacks of enchanted apples",table.sellCents("DEEPSLATE_EMERALD_ORE"),256L*table.sellCents("ENCHANTED_GOLDEN_APPLE"));
+        String oldRare="ores:\n  items:\n    DEEPSLATE_EMERALD_ORE: { buy: 35.00, sell: 4.00 }\n";
+        eq("unchanged rare default upgrades in memory",PriceTable.parse(oldRare).buyCents("DEEPSLATE_EMERALD_ORE"),6_400_000L);
+        eq("rare upgrade can be disabled",PriceTable.parse("rarity-upgrade-defaults: false\n"+oldRare).buyCents("DEEPSLATE_EMERALD_ORE"),3_500L);
+        String customized=oldRare.replace("buy: 35.00","buy: 35.01");
+        eq("custom rare buy remains untouched",PriceTable.parse(customized).buyCents("DEEPSLATE_EMERALD_ORE"),3_501L);
+        eq("custom rare sell remains untouched",PriceTable.parse(customized).sellCents("DEEPSLATE_EMERALD_ORE"),400L);
+        String moved="special:\n  display: Custom\n  icon: CHEST\n  items:\n"
+                +"    DIAMOND: { buy: 999.00, sell: 3.00 }\n    CHAIN: { buy: 17.00, sell: 1.00 }\n";
+        String merged=ShopConfigMerge.merge(shopText,moved);PriceTable migrated=PriceTable.parse(merged,recipes,n -> true);
+        eq("moved custom diamond price survives merge",migrated.buyCents("DIAMOND"),99_900L);
+        eq("moved renamed material price survives merge",migrated.buyCents("IRON_CHAIN"),1_700L);
+        eq("moved material remains in administrator category",migrated.get("DIAMOND").category(),"special");
+        check("automatic merge avoids material duplicates",migrated.diagnostics().stream().noneMatch(s -> s.contains("Duplicate material DIAMOND") || s.contains("Duplicate material IRON_CHAIN")));
+        eq("safe shop merge is idempotent",ShopConfigMerge.merge(shopText,merged),merged);
+        boolean refused=false;try{ShopConfigMerge.merge(shopText,"\"ores\": {items: {DIAMOND: {buy: 10, sell: 1}}}\n");}
+        catch(IllegalArgumentException expected){refused=true;}
+        check("unsafe quoted flow merge is refused rather than rewriting prices",refused);
+
+        Path path=dir.resolve("reload-shop.yml");Files.writeString(path,ordinary);
+        BalanceData balances=new BalanceData();EconomyService economy=new EconomyService(balances.proxy,new VeltryxConfig(new YamlConfiguration()));
+        Logger shopLog=Logger.getLogger(ShopService.class.getName());var oldLevel=shopLog.getLevel();shopLog.setLevel(java.util.logging.Level.OFF);
+        try {
+            ShopService shop=new ShopService(economy,path);PriceTable good=shop.prices();
+            eq("shop service loads block-style prices",good.buyCents("DIAMOND"),1250L);
+            Files.writeString(path,"broken yaml without a colon\n");shop.reload();
+            check("invalid reload retains last-good catalogue",shop.prices()==good && shop.prices().buyCents("DIAMOND")==1250L);
+            Files.writeString(path,"empty: {}\n");shop.reload();
+            check("empty reload retains last-good catalogue",shop.prices()==good);
+            Files.writeString(path,ordinary.replace("buy: '12.50'","buy: '15.50'"));shop.reload();
+            eq("corrected reload activates new price",shop.prices().buyCents("DIAMOND"),1550L);
+            Files.writeString(path,shopText);shop.reload();
+            PlayerState player=new PlayerState(world.proxy,"Containers");
+            ItemStack bundle=new ItemStack(Material.BUNDLE);var bundleMeta=(org.bukkit.inventory.meta.BundleMeta)bundle.getItemMeta();
+            bundleMeta.addItem(new ItemStack(Material.DIAMOND,2));bundle.setItemMeta(bundleMeta);
+            ItemStack emptyBundle=new ItemStack(Material.BUNDLE);
+            check("empty bundle can be sold",shop.sellUnitCents(emptyBundle)>0);
+            eq("filled bundle is never valued",shop.sellUnitCents(bundle),0L);
+            ItemStack shulker=new ItemStack(Material.SHULKER_BOX);var blockMeta=(org.bukkit.inventory.meta.BlockStateMeta)shulker.getItemMeta();
+            TestContainerState contained=new TestContainerState();contained.inventory.setItem(0,new ItemStack(Material.DIAMOND,3));
+            blockMeta.setBlockState(contained);shulker.setItemMeta(blockMeta);
+            check("empty shulker can be sold",shop.sellUnitCents(new ItemStack(Material.SHULKER_BOX))>0);
+            eq("filled shulker is never valued",shop.sellUnitCents(shulker),0L);
+            long expected=shop.sellUnitCents(emptyBundle);var sale=shop.sellDeposited(player.proxy,List.of(bundle,shulker,emptyBundle));
+            check("mixed tray sells only empty container",sale.ok() && sale.sold()==1 && sale.earnedCents()==expected);
+            check("filled container contents remain untouched",bundle.getAmount()==1 && shulker.getAmount()==1 && contained.inventory.getItem(0).getAmount()==3);
+        } finally {shopLog.setLevel(oldLevel);}
+    }
+
+    private static final class TestContainerState implements org.bukkit.block.BlockState, InventoryHolder {
+        final TestInventory inventory=new TestInventory(this,27);
+        public org.bukkit.block.Block getBlock(){return null;}public boolean update(boolean force,boolean physics){return true;}
+        public Inventory getInventory(){return inventory;}
+    }
+
+    private static void testHomeSlots(Path dir, TestWorld world, FakeScheduler scheduler, Messages messages) throws Exception {
+        Path folder=dir.resolve("home-yaml-integration");Files.createDirectories(folder);
+        Logger quiet=Logger.getLogger("expected-home-yaml-failures");quiet.setLevel(java.util.logging.Level.OFF);
+        PlayerState legacy=new PlayerState(world.proxy,"LegacyHome");
+        StringBuilder old=new StringBuilder(legacy.id+":\n");
+        String[] names={"base","2","mine","nether","village"};
+        for(int i=0;i<names.length;i++) old.append("  ").append(names[i]).append(":\n")
+                .append("    world: world\n    x: ").append(i+10).append("\n    y: 64\n    z: ").append(i+20)
+                .append("\n    yaw: 90\n    pitch: 5\n").append(i==0 ? "    icon: DIAMOND\n" : "");
+        Files.writeString(folder.resolve("homes.yml"),old.toString());
+        var store=new dev.superseller.veltryx.storage.YamlDataStore(folder.toFile(),quiet);store.load();
+        VeltryxConfig config=new VeltryxConfig(new YamlConfiguration());EconomyService economy=new EconomyService(store,config);
+        HomeService service=new HomeService(store,economy,messages,config);
+        eq("legacy YAML home count read",store.homesFor(legacy.id).size(),5);
+        eq("legacy homes get enough permanent slots",service.availableSlots(legacy.proxy),5);
+        eq("legacy capacity inferred independently of permissions",service.purchasedSlots(legacy.proxy),1);
+        eq("numeric legacy name keeps matching slot",service.find(legacy.id,"2").slot(),2);
+        eq("legacy home icon read",service.icon(legacy.id,"base"),"DIAMOND");
+        Set<Integer> slots=new HashSet<>();for(HomeLocation h:service.list(legacy.id))slots.add(h.slot());
+        check("legacy homes receive unique stable slots",slots.equals(Set.of(1,2,3,4,5)));
+        legacy.permissions.add(new org.bukkit.permissions.PermissionAttachmentInfo("homesgui.slots.3",true));
+        legacy.permissions.add(new org.bukkit.permissions.PermissionAttachmentInfo("homesgui.slots.9",false));
+        eq("highest granted bonus permission adds free slots",service.availableSlots(legacy.proxy),8);
+        legacy.permissions.clear();eq("losing permission does not lose purchased slots",service.availableSlots(legacy.proxy),5);
+        economy.setBalanceExact(legacy.id,legacy.name,BigInteger.valueOf(1_000_000));
+        eq("legacy inferred slot advances price ladder",service.nextPrice(legacy.proxy),125_000L);
+        eq("bulk price compounds per paid slot",service.priceFor(legacy.proxy,2),281_250L);
+        var stale=service.purchase(legacy.proxy,1,1);
+        check("stale home price is rejected",!stale.ok() && stale.templateKey().equals("home.price-changed"));
+        eq("stale home quote does not charge",economy.getBalanceExact(legacy.id),BigInteger.valueOf(1_000_000));
+        check("bulk slot purchase succeeds",service.purchase(legacy.proxy,2).ok());
+        eq("bulk slot purchase charges exact cents",economy.getBalanceExact(legacy.id),BigInteger.valueOf(718_750));
+        eq("bulk slot purchase persists capacity",service.purchasedSlots(legacy.proxy),3);
+        eq("bulk slot purchase unlocks slots",service.availableSlots(legacy.proxy),7);
+        Logger homeLog=Logger.getLogger(HomeService.class.getName());var oldLevel=homeLog.getLevel();homeLog.setLevel(java.util.logging.Level.OFF);
+        try {
+            Files.createDirectory(folder.resolve("homes.yml.tmp"));
+            var failed=service.purchase(legacy.proxy,1);
+            check("home capacity write failure reported",!failed.ok() && failed.templateKey().equals("home.storage-error"));
+            eq("home capacity write failure refunds debit",economy.getBalanceExact(legacy.id),BigInteger.valueOf(718_750));
+            eq("home capacity failure leaves purchased slots intact",service.purchasedSlots(legacy.proxy),3);
+            Files.delete(folder.resolve("homes.yml.tmp"));
+        } finally { homeLog.setLevel(oldLevel); }
+        HomeLocation base=service.find(legacy.id,"base");
+        check("legacy home rename succeeds",service.rename(legacy.proxy,"base","harbor").ok());
+        HomeLocation harbor=service.find(legacy.id,"harbor");
+        check("rename preserves coordinates and slot",harbor!=null && harbor.slot()==base.slot() && harbor.x()==base.x());
+        eq("rename carries icon",service.icon(legacy.id,"harbor"),"DIAMOND");
+        legacy.locationOverride=new Location(world.proxy,50,80,60);
+        check("move existing home succeeds",service.setHome(legacy.proxy,"harbor").ok());
+        eq("stale delete confirmation rejected",service.deleteIfUnchanged(legacy.proxy,harbor).templateKey(),"home.changed");
+        eq("stale rename confirmation rejected",service.renameIfUnchanged(legacy.proxy,harbor,"other").templateKey(),"home.changed");
+        eq("stale icon update rejected",service.setIconIfUnchanged(legacy.proxy,harbor,"STONE").templateKey(),"home.changed");
+        store.close();
+        var restarted=new dev.superseller.veltryx.storage.YamlDataStore(folder.toFile(),quiet);restarted.load();
+        economy=new EconomyService(restarted,config);service=new HomeService(restarted,economy,messages,config);
+        eq("YAML capacity survives restart",service.purchasedSlots(legacy.proxy),3);
+        eq("YAML balance survives restart",economy.getBalanceExact(legacy.id),BigInteger.valueOf(718_750));
+        eq("YAML rename survives restart",service.find(legacy.id,"harbor").x(),50.0);
+        eq("YAML icon follows rename across restart",service.icon(legacy.id,"harbor"),"DIAMOND");
+        check("deleting home succeeds",service.delete(legacy.proxy,"harbor").ok());
+        eq("deleting location never removes purchased slots",service.purchasedSlots(legacy.proxy),3);
+
+        // GUI setup, confirmation, stale state, icon selection and permission recheck.
+        PlayerState guiPlayer=new PlayerState(world.proxy,"HomeGui");HomesGui gui=new HomesGui(service,economy,messages,config);
+        gui.open(guiPlayer.proxy);scheduler.drain();
+        check("home overview opens with numeric free slots",guiPlayer.open!=null && guiPlayer.open.getItem(0).getType()==Material.GRAY_BED);
+        click(gui,guiPlayer,scheduler,0,false,false);
+        HomeLocation first=service.slot(guiPlayer.proxy,1);check("empty GUI slot sets home",first!=null);
+        click(gui,guiPlayer,scheduler,0,true,false);
+        check("right click opens update confirmation",guiPlayer.open.getSize()==9 && guiPlayer.open.getItem(3).getType()==Material.LIME_WOOL);
+        guiPlayer.locationOverride=new Location(world.proxy,77,90,88);check("home moved while dialog open",service.setSlot(guiPlayer.proxy,1).ok());
+        guiPlayer.locationOverride=new Location(world.proxy,99,90,100);click(gui,guiPlayer,scheduler,3,false,false);
+        eq("stale GUI confirmation does not overwrite moved home",service.slot(guiPlayer.proxy,1).x(),77.0);
+        click(gui,guiPlayer,scheduler,0,false,true);click(gui,guiPlayer,scheduler,5,false,false);
+        check("cancelled delete confirmation keeps home",service.slot(guiPlayer.proxy,1)!=null);
+        click(gui,guiPlayer,scheduler,0,true,true);
+        ItemStack pickedIcon=guiPlayer.open.getItem(0);Material selected=pickedIcon.getType();
+        click(gui,guiPlayer,scheduler,0,false,false);
+        eq("GUI icon choice persists",service.icon(guiPlayer.id,service.slot(guiPlayer.proxy,1).name()),selected.name());
+        gui.openDetail(guiPlayer.proxy,"1");scheduler.drain();
+        gui.onClick(new Click(guiPlayer.open,guiPlayer.open,guiPlayer.proxy,12,false,false));scheduler.drain();
+        guiPlayer.allowHome=false;Chat response=new Chat(guiPlayer.proxy,"renamed");gui.onChat(response);scheduler.drain();
+        check("revoked permission blocks pending rename",response.cancelled && service.find(guiPlayer.id,"renamed")==null);
+        guiPlayer.allowHome=true;
+        Bukkit.testWorldLookup=name -> name.equals("world") ? world.proxy : null;
+        check("a home can retain a subcommand name",service.setHome(guiPlayer.proxy,"buy").ok());
+        HomeLocation commandNamed=service.find(guiPlayer.id,"buy");
+        var homeGo=new dev.superseller.veltryx.home.HomeCommand(service,gui,messages,config);
+        org.bukkit.command.Command goCommand=new org.bukkit.command.Command(){@Override public String getName(){return "home";}};
+        guiPlayer.teleportDestination=null;
+        homeGo.onCommand(guiPlayer.proxy,goCommand,"home",new String[]{"go","buy"}); scheduler.drain();
+        check("explicit go reaches home with subcommand name",guiPlayer.teleportDestination!=null && guiPlayer.teleportDestination.getX()==commandNamed.x());
+        check("explicit go suggests named homes",homeGo.onTabComplete(guiPlayer.proxy,goCommand,"home",new String[]{"go","b"}).contains("buy"));
+        guiPlayer.teleportFuture=new java.util.concurrent.CompletableFuture<>();guiPlayer.messages.clear();
+        var teleport=service.teleport(guiPlayer.proxy,"1");
+        check("home teleport starts asynchronously",teleport.ok() && teleport.templateKey().equals("home.teleport-started"));
+        check("teleport success is not reported prematurely",guiPlayer.messages.stream().noneMatch(s -> s.contains("Teleported to home")));
+        guiPlayer.teleportFuture.complete(false);scheduler.drain();
+        check("failed async teleport is reported",guiPlayer.messages.stream().anyMatch(s -> s.contains("Could not teleport")));
+        Bukkit.testWorldLookup=name -> null;
+        eq("missing world does not teleport",service.teleport(guiPlayer.proxy,"1").templateKey(),"home.world-missing");
+        restarted.close();
+        var last=new dev.superseller.veltryx.storage.YamlDataStore(folder.toFile(),quiet);last.load();
+        eq("GUI home and icon survive YAML restart",last.homeIcon(guiPlayer.id,"1"),selected.name());last.close();
+
+        // Unsafe initialisation must stop commands and menus instead of partially mutating state.
+        BalanceData failing=new BalanceData();failing.failHomeWrites=true;
+        EconomyService badEconomy=new EconomyService(failing.proxy,config);HomeService badService=new HomeService(failing.proxy,badEconomy,messages,config);
+        HomesGui badGui=new HomesGui(badService,badEconomy,messages,config);PlayerState badPlayer=new PlayerState(world.proxy,"BadHome");
+        var command=new dev.superseller.veltryx.home.HomeCommand(badService,badGui,messages,config);
+        org.bukkit.command.Command homeCommand=new org.bukkit.command.Command(){@Override public String getName(){return "home";}};
+        Logger commandLog=Logger.getLogger(dev.superseller.veltryx.home.HomeCommand.class.getName());var oldCommandLog=commandLog.getLevel();
+        Logger guiLog=Logger.getLogger(HomesGui.class.getName());var oldGuiLog=guiLog.getLevel();
+        commandLog.setLevel(java.util.logging.Level.OFF);guiLog.setLevel(java.util.logging.Level.OFF);
+        try {
+            command.onCommand(badPlayer.proxy,homeCommand,"home",new String[]{"info"});
+            badGui.open(badPlayer.proxy);scheduler.drain();
+            check("home initialization errors are shown to player",badPlayer.messages.stream().filter(s -> s.contains("Could not save the home action")).count()>=2);
+            check("failed initialization opens no menu",badPlayer.open==null);
+        } finally {commandLog.setLevel(oldCommandLog);guiLog.setLevel(oldGuiLog);}
+        Path badFolder=dir.resolve("bad-home-yaml");Files.createDirectories(badFolder);
+        String corrupt=legacy.id+":\n  base:\n    world: world\n    x: NaN\n    y: 64\n    z: 1\n";
+        Files.writeString(badFolder.resolve("homes.yml"),corrupt);
+        var invalid=new dev.superseller.veltryx.storage.YamlDataStore(badFolder.toFile(),quiet);boolean refused=false;
+        try{invalid.load();}catch(IllegalStateException expected){refused=true;}
+        check("invalid YAML home coordinates fail closed",refused);
+        eq("invalid YAML homes are not overwritten",Files.readString(badFolder.resolve("homes.yml")),corrupt);
     }
 
     private static void testAuctionYaml(Path dir, TestWorld world, FakeScheduler scheduler, Messages messages) {
@@ -1971,7 +2218,7 @@ public final class Round12Test {
 
     private static void click(Object listener, PlayerState state, FakeScheduler scheduler, int slot, boolean right, boolean shift) {
         Click e = new Click(state.open, state.open, state.proxy, slot, right, shift);
-        if (listener instanceof ShopGui g) g.onClick(e); else if (listener instanceof ShopExtrasGui g) g.onClick(e); else if (listener instanceof OrderGui g) g.onClick(e); else if (listener instanceof AhGui g) g.onClick(e);
+        if (listener instanceof ShopGui g) g.onClick(e); else if (listener instanceof ShopExtrasGui g) g.onClick(e); else if (listener instanceof OrderGui g) g.onClick(e); else if (listener instanceof AhGui g) g.onClick(e); else if (listener instanceof HomesGui g) g.onClick(e);
         check("GUI click cancelled", e.cancelled); scheduler.drain();
     }
     private static String text(Component c) { return ((StubComponent)c).content; }
@@ -2000,7 +2247,7 @@ public final class Round12Test {
         public BukkitTask runTaskTimer(Plugin p, Runnable r, long delay, long period) { this.period=period; this.timer=r; return () -> { }; }
         void drain() { int n=0; while (!tasks.isEmpty()) { if (++n > 10000) throw new IllegalStateException("scheduler loop"); tasks.removeFirst().run(); } }
     }
-    private static final class TestInventory implements PlayerInventory {
+    private static final class TestInventory implements PlayerInventory, AnvilInventory {
         final InventoryHolder holder; final ItemStack[] items; ItemStack offhand; int capacity = Integer.MAX_VALUE; boolean failAddAfterInsert;
         TestInventory(InventoryHolder holder, int size) { this.holder=holder; this.items=new ItemStack[size]; }
         public void setItem(int index, ItemStack item) { items[index]=item; }
@@ -2028,6 +2275,31 @@ public final class Round12Test {
         int count(Material m) { int n=0; for(ItemStack s:items) if(s!=null&&s.getType()==m)n+=s.getAmount(); return n; }
         ItemStack last(Material m) { ItemStack found=null; for(ItemStack s:items) if(s!=null&&s.getType()==m&&s.getAmount()>0) found=s; return found; }
     }
+    private static final class TestAnvilView implements org.bukkit.inventory.view.AnvilView {
+        final PlayerState player; final TestInventory top = new TestInventory(null,3); String query="Search"; int cost=-1;
+        TestAnvilView(PlayerState player) { this.player=player; }
+        public AnvilInventory getTopInventory(){ return top; }
+        public Inventory getBottomInventory(){ return player.inventory; }
+        public HumanEntity getPlayer(){ return player.proxy; }
+        public String getRenameText(){ return query; }
+        public void setRepairCost(int value){ cost=value; }
+        public ItemStack getCursor(){ return player.cursor; }
+        public void setCursor(ItemStack stack){ player.cursor=stack; }
+    }
+    private static final class PrepareSearch extends PrepareAnvilEvent {
+        final TestAnvilView view; ItemStack result;
+        PrepareSearch(TestAnvilView view){this.view=view;}
+        @Override public AnvilInventory getInventory(){return view.top;}
+        @Override public org.bukkit.inventory.view.AnvilView getView(){return view;}
+        @Override public void setResult(ItemStack result){this.result=result;}
+    }
+    private static void completeSearch(ShopExtrasGui extras, PlayerState state, FakeScheduler scheduler, String text) {
+        TestAnvilView anvil=state.anvil; anvil.query=text;
+        Click click=new Click(anvil.top,anvil.top,state.proxy,2,false,false);
+        extras.onClick(click); check("anvil result click cancelled",click.cancelled);
+        check("anvil placeholder removed before close",anvil.top.getItem(0)==null);
+        scheduler.drain();
+    }
     private static final class TestPdc implements PersistentDataContainer {
         final Map<NamespacedKey,Object> map=new HashMap<>();
         public <T,Z> void set(NamespacedKey k, PersistentDataType<T,Z> t, Z v) { map.put(k,v); }
@@ -2035,12 +2307,16 @@ public final class Round12Test {
         @SuppressWarnings("unchecked") public <T,Z> T getOrDefault(NamespacedKey k, PersistentDataType<T,Z> t, T def) { return (T)map.getOrDefault(k,def); }
         public void remove(NamespacedKey k) { map.remove(k); }
         public <T,Z> boolean has(NamespacedKey k, PersistentDataType<T,Z> t) { return map.containsKey(k); }
+        public boolean has(NamespacedKey k) { return map.containsKey(k); }
     }
     private static final class PlayerState implements InvocationHandler {
         final UUID id=UUID.randomUUID(); final TestInventory inventory=new TestInventory(null, 36); final TestPdc pdc=new TestPdc();
         final Map<PotionEffectType,PotionEffect> effects=new HashMap<>(); final World world; final Player proxy; final String name;
-        Inventory open; ItemStack cursor; Scoreboard board; Player killer; boolean allowSell=true, allowShard=true, allowAh=true, allowOrder=true, signOpened, inWater, inRain, teleportSuccess=true, online=true;
+        Inventory open; TestAnvilView anvil; ItemStack cursor; Scoreboard board; Player killer;
+        final List<String> messages=new ArrayList<>();
+        boolean allowHome=true, allowShop=true, allowSell=true, allowShard=true, allowAh=true, allowOrder=true, signOpened, inWater, inRain, teleportSuccess=true, online=true;
         boolean active, sneaking, vehicle, onGround, externalCooldown, dead;
+        Location locationOverride; final Set<org.bukkit.permissions.PermissionAttachmentInfo> permissions = new HashSet<>();
         EquipmentSlot activeHand, damagedHand; ItemStack activeItem; GameMode gameMode=GameMode.SURVIVAL;
         org.bukkit.util.Vector velocity=new org.bukkit.util.Vector(0,0,0);
         int blockChanges, riptides, durabilityUses, sounds, chargeStarts, velocityChanges, itemUses, spinTicks;
@@ -2053,7 +2329,8 @@ public final class Round12Test {
         public Object invoke(Object o, Method m, Object[] a) {
             return switch(m.getName()) {
                 case "getUniqueId" -> id; case "getName" -> name; case "isOnline" -> online;
-                case "hasPermission" -> switch ((String)a[0]) { case "veltryx.sell" -> allowSell; case "veltryx.shards" -> allowShard; case "veltryx.ah" -> allowAh; case "veltryx.order" -> allowOrder; default -> true; };
+                case "hasPermission" -> switch ((String)a[0]) { case "veltryx.home" -> allowHome; case "veltryx.shop" -> allowShop; case "veltryx.sell" -> allowSell; case "veltryx.shards" -> allowShard; case "veltryx.ah" -> allowAh; case "veltryx.order" -> allowOrder; default -> true; };
+                case "sendMessage" -> { if(a!=null && a.length>0) messages.add(a[0] instanceof StubComponent c ? c.content : String.valueOf(a[0])); yield null; }
                 case "getKiller" -> killer; case "setScoreboard" -> { board=(Scoreboard)a[0]; yield null; }
                 case "getScoreboard" -> board; case "getGameMode" -> gameMode;
                 case "playSound" -> { sounds++; lastSound=(String)a[1]; yield null; }
@@ -2061,7 +2338,8 @@ public final class Round12Test {
                 case "openVirtualSign" -> { signOpened=true; yield null; }
                 case "sendBlockChange" -> { blockChanges++; yield null; }
                 case "getInventory" -> inventory; case "getWorld" -> world;
-                case "getLocation" -> new Location(world,100,64,200) { @Override public org.bukkit.util.Vector getDirection(){return new org.bukkit.util.Vector(0,0,1);} };
+                case "getEffectivePermissions" -> permissions;
+                case "getLocation" -> locationOverride != null ? locationOverride : new Location(world,100,64,200) { @Override public org.bukkit.util.Vector getDirection(){return new org.bukkit.util.Vector(0,0,1);} };
                 case "getVelocity" -> velocity.clone();
                 case "setVelocity" -> { velocity=((org.bukkit.util.Vector)a[0]).clone(); velocityChanges++; yield null; }
                 case "isInWater" -> inWater; case "isInRain" -> inRain;
@@ -2079,6 +2357,7 @@ public final class Round12Test {
                 case "getPersistentDataContainer" -> pdc; case "getPotionEffect" -> effects.get(a[0]);
                 case "addPotionEffect" -> { PotionEffect e=(PotionEffect)a[0]; effects.put(e.getType(),e); yield true; }
                 case "removePotionEffect" -> { effects.remove(a[0]); yield null; }
+                case "openAnvil" -> { anvil=new TestAnvilView(this); open=anvil.top; yield anvil; }
                 case "openInventory" -> { open=(Inventory)a[0]; yield null; }
                 case "closeInventory" -> { open=null; yield null; }
                 case "equals" -> o==a[0]; case "hashCode" -> id.hashCode(); case "toString" -> "Alice";
@@ -2090,9 +2369,11 @@ public final class Round12Test {
         final Map<UUID,java.math.BigInteger> balances=new HashMap<>();
         final Map<UUID,Long> shards=new HashMap<>(), kills=new HashMap<>(), deaths=new HashMap<>();
         final Map<UUID,List<HomeLocation>> homes = new HashMap<>();
+        final Map<UUID,Integer> homePurchased = new HashMap<>();
+        final Map<String,String> homeIcons = new HashMap<>();
         final Map<String,BuyOrder> orders = new HashMap<>();
         final Map<String,AhListing> listings = new HashMap<>();
-        boolean failOrderWrites, failNextBalance, failAhWrites, failNextTransfer;
+        boolean failOrderWrites, failNextBalance, failAhWrites, failNextTransfer, failHomeWrites;
         final DataStore proxy=(DataStore)Proxy.newProxyInstance(DataStore.class.getClassLoader(),new Class<?>[]{DataStore.class},this);
         public Object invoke(Object o, Method m, Object[] a) {
             return switch (m.getName()) {
@@ -2110,6 +2391,18 @@ public final class Round12Test {
                 case "kills" -> kills.getOrDefault((UUID)a[0],0L);
                 case "setKills" -> { kills.put((UUID)a[0],(Long)a[1]); yield null; }
                 case "homesFor" -> homes.getOrDefault((UUID)a[0], List.of());
+                case "purchasedHomeSlots" -> homePurchased.getOrDefault((UUID)a[0],-1);
+                case "setPurchasedHomeSlots" -> { if(failHomeWrites)throw new IllegalStateException("simulated home write failure"); homePurchased.put((UUID)a[0],(Integer)a[1]); yield null; }
+                case "homeIcon" -> homeIcons.get(a[0]+":"+a[1]);
+                case "setHomeIcon" -> { String key=a[0]+":"+a[1]; if(a[2]==null) homeIcons.remove(key); else homeIcons.put(key,(String)a[2]); yield null; }
+                case "saveHome" -> { HomeLocation home=(HomeLocation)a[0]; List<HomeLocation> list=new ArrayList<>(homes.getOrDefault(home.owner(),List.of()));
+                    list.removeIf(old -> old.name().equals(home.name())); list.add(home); homes.put(home.owner(),list); yield null; }
+                case "removeHome" -> { UUID owner=(UUID)a[0]; List<HomeLocation> list=new ArrayList<>(homes.getOrDefault(owner,List.of()));
+                    list.removeIf(home -> home.name().equals(a[1])); homes.put(owner,list); homeIcons.remove(owner+":"+a[1]); yield null; }
+                case "renameHome" -> { UUID owner=(UUID)a[0]; String oldName=(String)a[1], newName=(String)a[2];
+                    List<HomeLocation> list=new ArrayList<>(homes.getOrDefault(owner,List.of()));
+                    for(int i=0;i<list.size();i++) {HomeLocation h=list.get(i); if(h.name().equals(oldName)) {list.set(i,new HomeLocation(owner,newName,h.world(),h.x(),h.y(),h.z(),h.yaw(),h.pitch(),h.slot()));break;}}
+                    homes.put(owner,list); String icon=homeIcons.remove(owner+":"+oldName); if(icon!=null) homeIcons.put(owner+":"+newName,icon); yield null; }
                 case "deaths" -> deaths.getOrDefault((UUID)a[0],0L);
                 case "setDeaths" -> { deaths.put((UUID)a[0],(Long)a[1]); yield null; }
                 default -> defaultValue(m.getReturnType());
@@ -2210,7 +2503,8 @@ public final class Round12Test {
         @Override public List<Component> lines(){return lines;} @Override public void setCancelled(boolean b){cancelled=b;} @Override public boolean isCancelled(){return cancelled;}
     }
     private static final class Drag extends InventoryDragEvent {
-        final Inventory top,bottom; boolean cancelled; Set<Integer> raw=Set.of(); Drag(Inventory top,Inventory bottom){this.top=top;this.bottom=bottom;}
+        final Inventory top,bottom; boolean cancelled; HumanEntity who; Set<Integer> raw=Set.of(); Drag(Inventory top,Inventory bottom){this.top=top;this.bottom=bottom;}
+        @Override public HumanEntity getWhoClicked(){return who;}
         @Override public Set<Integer> getRawSlots(){return raw;}
         @Override public InventoryView getView() { return new InventoryView() { public Inventory getTopInventory(){return top;} public Inventory getBottomInventory(){return bottom;} public ItemStack getCursor(){return null;} public void setCursor(ItemStack s){} }; }
         @Override public void setCancelled(boolean b){cancelled=b;}
@@ -2254,6 +2548,7 @@ public final class Round12Test {
             if(m.getName().equals("hashCode")) return System.identityHashCode(o);
             if(m.getName().equals("getBlockAt")) return fakeBlock ? block : null;
             if(m.getName().equals("isChunkLoaded")) return true;
+            if(m.getName().equals("getName")) return "world";
             if(m.getName().equals("getSpawnLocation")) return new Location(proxy, 0, 80, 0);
             if(m.getName().equals("dropItemNaturally")) {
                 dropped=(ItemStack)a[1];

@@ -8,7 +8,7 @@ import dev.superseller.veltryx.util.Money;
 import dev.superseller.veltryx.util.PlatformScheduler;
 import dev.superseller.veltryx.util.Txt;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -19,340 +19,282 @@ import org.bukkit.Material;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
+import org.bukkit.event.inventory.ClickType;
 import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.player.AsyncPlayerChatEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 
-/**
- * The {@code /homes} GUI family:
- * <ul>
- *   <li><b>Overview</b> - every home as its icon. Click opens the home.</li>
- *   <li><b>Detail</b> - teleport, rename, change icon, delete one home.</li>
- *   <li><b>Icon picker</b> - pick any Minecraft block or item as the icon.</li>
- * </ul>
- * Renames are typed in chat after clicking the rename button.
- */
+/** HomesGUI-style slot overview, confirmation dialogs and a persistent icon picker. */
 public final class HomesGui implements Listener {
-
-    /** Marks the homes overview and remembers which slot holds which home. */
-    public static final class OverviewHolder implements InventoryHolder {
-        private final Map<Integer, String> slotNames = new LinkedHashMap<>();
-        private Inventory inventory;
-
-        @Override
-        public Inventory getInventory() {
-            return inventory;
+    private abstract static class Holder implements InventoryHolder {
+        final UUID owner; Inventory inventory; boolean transitioning;
+        Holder(UUID owner) { this.owner = owner; }
+        @Override public Inventory getInventory() { return inventory; }
+    }
+    public static final class OverviewHolder extends Holder {
+        final int page, capacity; final long nextPrice;
+        final Map<Integer, HomeLocation> shown = new HashMap<>();
+        OverviewHolder(UUID owner, int page, int capacity, long nextPrice) {
+            super(owner); this.page=page; this.capacity=capacity; this.nextPrice=nextPrice;
         }
     }
-
-    /** Marks the per-home detail screen. */
-    public static final class DetailHolder implements InventoryHolder {
-        private final String homeName;
-        private Inventory inventory;
-
-        DetailHolder(String homeName) {
-            this.homeName = homeName;
-        }
-
-        @Override
-        public Inventory getInventory() {
-            return inventory;
+    private static final class ConfirmHolder extends Holder {
+        final HomeLocation expected; final int page; final boolean delete;
+        ConfirmHolder(UUID owner, HomeLocation expected, int page, boolean delete) {
+            super(owner); this.expected=expected; this.page=page; this.delete=delete;
         }
     }
-
-    /** Marks the icon picker and remembers its page and home. */
-    public static final class IconHolder implements InventoryHolder {
-        private final String homeName;
-        private final int page;
-        private final List<Material> materials = new ArrayList<>();
-        private Inventory inventory;
-
-        IconHolder(String homeName, int page) {
-            this.homeName = homeName;
-            this.page = page;
-        }
-
-        @Override
-        public Inventory getInventory() {
-            return inventory;
+    public static final class DetailHolder extends Holder {
+        final HomeLocation expected;
+        DetailHolder(UUID owner, HomeLocation expected) { super(owner); this.expected=expected; }
+    }
+    public static final class IconHolder extends Holder {
+        final HomeLocation expected; final int page, homePage; final boolean detail;
+        final List<Material> materials = new ArrayList<>();
+        IconHolder(UUID owner, HomeLocation expected, int page, int homePage, boolean detail) {
+            super(owner); this.expected=expected; this.page=page; this.homePage=homePage; this.detail=detail;
         }
     }
-
-    /** Players currently typing a new home name in chat. */
-    private final Map<UUID, String> pendingRenames = new ConcurrentHashMap<>();
+    private static final class RenamePending {
+        final HomeLocation expected;
+        final java.util.concurrent.atomic.AtomicBoolean claimed = new java.util.concurrent.atomic.AtomicBoolean();
+        RenamePending(HomeLocation expected) { this.expected=expected; }
+    }
+    private final Map<UUID, RenamePending> pendingRenames = new ConcurrentHashMap<>();
     private java.util.function.Consumer<Player> cancelOtherPrompt = player -> { };
-
-    public void attachPromptCancellation(java.util.function.Consumer<Player> cancel) { this.cancelOtherPrompt = cancel; }
-    public void cancelPendingRename(Player player) {
-        String name = pendingRenames.remove(player.getUniqueId());
-        if (name != null) messages.send(player, "home.rename-cancelled", Map.of("name", name));
-    }
-
     private final HomeService service;
-    private final EconomyService economy;
     private final Messages messages;
-    private final VeltryxConfig config;
 
     public HomesGui(HomeService service, EconomyService economy, Messages messages, VeltryxConfig config) {
-        this.service = service;
-        this.economy = economy;
-        this.messages = messages;
-        this.config = config;
+        this.service=service; this.messages=messages;
     }
-
-    /** Opens (or refreshes) the homes overview (Folia-safe). */
-    public void open(Player player) {
-        PlatformScheduler.runForPlayer(player, () -> {
-            OverviewHolder holder = new OverviewHolder();
-            Inventory inventory = Bukkit.createInventory(holder, 54, Txt.legacy("§8§lYour homes"));
-            holder.inventory = inventory;
-
+    public void attachPromptCancellation(java.util.function.Consumer<Player> cancel) { this.cancelOtherPrompt=cancel; }
+    public void cancelPendingRename(Player player) {
+        RenamePending pending = pendingRenames.remove(player.getUniqueId());
+        if (pending != null) messages.send(player, "home.rename-cancelled", Map.of("name", pending.expected.name()));
+    }
+    public void open(Player player) { open(player, 0); }
+    private void open(Player player, int requestedPage) {
+        schedule(player, () -> {
+            if (!player.hasPermission("veltryx.home")) { messages.send(player, "general.no-permission"); return; }
+            int capacity = service.availableSlots(player);
             List<HomeLocation> homes = service.list(player.getUniqueId());
-            int slot = 0;
-            for (HomeLocation home : homes) {
-                if (slot >= 45) {
-                    break;
+            int pages = Math.max(1, (capacity + 44) / 45);
+            int page = Math.max(0, Math.min(requestedPage, pages - 1));
+            long price = service.nextPrice(player);
+            OverviewHolder h = new OverviewHolder(player.getUniqueId(), page, capacity, price);
+            Inventory inv = Bukkit.createInventory(h, 54, Txt.legacy("§8§lYour Homes §7(" + (page+1) + "/" + pages + ")"));
+            h.inventory=inv; fill(inv);
+            Map<Integer, HomeLocation> bySlot = new HashMap<>();
+            for (HomeLocation home : homes) bySlot.put(home.slot(), home);
+            for (int i=0; i<45; i++) {
+                int number = page*45+i+1;
+                if (number > capacity) break;
+                HomeLocation home = bySlot.get(number);
+                if (home == null) {
+                    inv.setItem(i, item(Material.GRAY_BED, "§eSet home #" + number,
+                            List.of("§7This slot is unlocked.", "§aClick to save your current location.")));
+                } else {
+                    h.shown.put(number, home);
+                    List<String> lore = new ArrayList<>();
+                    if (!home.name().equals(String.valueOf(number))) lore.add("§7Name: §f" + home.name());
+                    lore.add("§7World: §f" + home.world());
+                    lore.add(String.format(java.util.Locale.ROOT, "§7Position: §f%.1f, %.1f, %.1f", home.x(), home.y(), home.z()));
+                    lore.add("§aLeft-click: teleport"); lore.add("§eRight-click: update");
+                    lore.add("§cShift-left: delete"); lore.add("§bShift-right: icon / rename");
+                    inv.setItem(i, item(iconOf(home), "§6Home #" + number, lore));
                 }
-                inventory.setItem(slot, item(iconOf(player, home), 1,
-                        Txt.legacy("§b" + home.name()),
-                        List.of(Txt.legacy("§7World: §f" + home.world()),
-                                Txt.legacy(String.format(java.util.Locale.ROOT, "§7Position: §f%d, %d, %d",
-                                        (int) home.x(), (int) home.y(), (int) home.z())),
-                                Component.empty(),
-                                Txt.legacy("§eClick to manage this home"))));
-                holder.slotNames.put(slot, home.name());
-                slot++;
             }
-            if (homes.isEmpty()) {
-                inventory.setItem(22, item(Material.LIME_DYE, 1,
-                        Txt.legacy("§aNo homes yet"),
-                        List.of(Txt.legacy("§7Use §f/sethome <name>§7 to create one."))));
-            }
-
-            int nextNumber = homes.size() + 1;
-            long nextPrice = HomePricing.costCents(nextNumber, config.freeHomes(), config.homePriceStep());
-            inventory.setItem(45, item(Material.WRITABLE_BOOK, 1,
-                    Txt.legacy("§aHomes: §f" + homes.size() + "§7/§f" + config.maxHomes()),
-                    List.of(Txt.legacy("§7The first §f" + config.freeHomes() + "§7 homes are free."),
-                            Txt.legacy("§7Every extra home costs §f$2.5k§7 more than the last."))));
-            inventory.setItem(47, item(Material.GOLD_INGOT, 1,
-                    Txt.legacy("§6Next home (§f#" + nextNumber + "§6)"),
-                    homes.size() >= config.maxHomes()
-                            ? List.of(Txt.legacy("§cYou reached the maximum."))
-                            : List.of(Txt.legacy("§7Price: §a$§f" + Money.formatCompact(nextPrice)))));
-            inventory.setItem(49, item(Material.EMERALD, 1,
-                    Txt.legacy("§6Your balance: §a$§f" + Money.formatCompact(
-                            economy.getBalanceExact(player.getUniqueId()))), List.of()));
-            inventory.setItem(51, item(Material.ENDER_EYE, 1,
-                    Txt.legacy("§eCreate a home"),
-                    List.of(Txt.legacy("§7Stand where you want it and run"),
-                            Txt.legacy("§f/sethome <name>§7 — e.g. §f/sethome base"))));
-            player.openInventory(inventory);
+            if (page > 0) inv.setItem(45, item(Material.ARROW, "§ePrevious page", List.of()));
+            inv.setItem(48, item(Material.BOOK, "§bHome information", List.of(
+                    "§7Saved: §f" + homes.size(), "§7Unlocked: §f" + capacity,
+                    "§7Purchased: §f" + service.purchasedSlots(player), "§7Next: §f$" + Money.formatNumber(price))));
+            inv.setItem(49, item(Material.EMERALD, "§aBuy a permanent home slot", List.of(
+                    "§7Next slot: §f$" + Money.formatNumber(price), "§7Deleting a home keeps its slot.", "§eClick to buy one.")));
+            inv.setItem(50, item(Material.BARRIER, "§cClose", List.of()));
+            if (page + 1 < pages) inv.setItem(53, item(Material.ARROW, "§eNext page", List.of()));
+            player.openInventory(inv);
         });
     }
 
-    /** Opens the per-home detail screen. */
-    public void openDetail(Player player, String homeName) {
-        PlatformScheduler.runForPlayer(player, () -> {
-            HomeLocation home = service.find(player.getUniqueId(), homeName);
-            if (home == null) {
-                open(player);
-                return;
-            }
-            DetailHolder holder = new DetailHolder(home.name());
-            Inventory inventory = Bukkit.createInventory(holder, 27, Txt.legacy("§8§lHome: §b" + home.name()));
-            holder.inventory = inventory;
-
-            inventory.setItem(4, item(iconOf(player, home), 1,
-                    Txt.legacy("§b" + home.name()),
-                    List.of(Txt.legacy(String.format(java.util.Locale.ROOT, "§7Position: §f%d, %d, %d",
-                            (int) home.x(), (int) home.y(), (int) home.z())))));
-            inventory.setItem(10, item(Material.ENDER_PEARL, 1,
-                    Txt.legacy("§aTeleport"),
-                    List.of(Txt.legacy("§7Warp to this home."))));
-            inventory.setItem(12, item(Material.WRITABLE_BOOK, 1,
-                    Txt.legacy("§eRename"),
-                    List.of(Txt.legacy("§7Type the new name in chat."))));
-            inventory.setItem(14, item(Material.COMPASS, 1,
-                    Txt.legacy("§eChange icon"),
-                    List.of(Txt.legacy("§7Any block or item can be the icon."))));
-            inventory.setItem(16, item(Material.BARRIER, 1,
-                    Txt.legacy("§cDelete home"),
-                    List.of(Txt.legacy("§7Removes this home."))));
-            inventory.setItem(22, item(Material.ARROW, 1,
-                    Txt.legacy("§7Back to your homes"), List.of()));
-            player.openInventory(inventory);
+    private void openConfirm(Player player, HomeLocation home, int page, boolean delete) {
+        schedule(player, () -> {
+            ConfirmHolder h = new ConfirmHolder(player.getUniqueId(), home, page, delete);
+            Inventory inv = Bukkit.createInventory(h, 9, Txt.legacy((delete ? "§cDelete" : "§eUpdate") + " home #" + home.slot() + "?"));
+            h.inventory=inv;
+            inv.setItem(3, item(Material.LIME_WOOL, "§aConfirm", List.of(delete
+                    ? "§7Your purchased slot remains unlocked." : "§7Replace this location with where you stand.")));
+            inv.setItem(5, item(Material.RED_WOOL, "§cCancel", List.of()));
+            player.openInventory(inv);
         });
     }
 
-    /** Opens the icon picker (any Minecraft block or item). */
-    public void openIcons(Player player, String homeName, int page) {
-        PlatformScheduler.runForPlayer(player, () -> {
+    /** Legacy management screen remains available for name-based integrations. */
+    public void openDetail(Player player, String reference) {
+        schedule(player, () -> {
+            if (!player.hasPermission("veltryx.home")) { messages.send(player, "general.no-permission"); return; }
+            service.availableSlots(player);
+            HomeLocation home = service.find(player.getUniqueId(), reference);
+            if (home == null) { open(player); return; }
+            DetailHolder h = new DetailHolder(player.getUniqueId(), home);
+            Inventory inv = Bukkit.createInventory(h, 27, Txt.legacy("§8Home #" + home.slot())); h.inventory=inv;
+            inv.setItem(4, item(iconOf(home), "§b" + home.name(), List.of("§7Slot #" + home.slot())));
+            inv.setItem(10, item(Material.ENDER_PEARL, "§aTeleport", List.of()));
+            inv.setItem(12, item(Material.WRITABLE_BOOK, "§eRename", List.of("§7Type the new name in chat.")));
+            inv.setItem(14, item(Material.COMPASS, "§bChange icon", List.of()));
+            inv.setItem(16, item(Material.BARRIER, "§cDelete", List.of()));
+            inv.setItem(22, item(Material.ARROW, "§7Back", List.of()));
+            player.openInventory(inv);
+        });
+    }
+    public void openIcons(Player player, String reference, int page) {
+        schedule(player, () -> {
+            service.availableSlots(player);
+            HomeLocation home = service.find(player.getUniqueId(), reference);
+            if (home == null) { open(player); return; }
+            openIcons(player, home, page, (home.slot()-1)/45, true);
+        });
+    }
+    private void openIcons(Player player, HomeLocation home, int requestedPage, int homePage, boolean detail) {
+        schedule(player, () -> {
+            if (!service.unchanged(player, home)) { messages.send(player, "home.changed"); open(player, homePage); return; }
             List<Material> all = new ArrayList<>();
-            for (Material material : Material.values()) {
-                if (material.isItem() && material != Material.AIR) {
-                    all.add(material);
-                }
+            for (Material m : Material.values()) if (m.isItem() && m != Material.AIR) all.add(m);
+            int pages = Math.max(1, (all.size()+44)/45);
+            int page = Math.max(0, Math.min(requestedPage, pages-1));
+            IconHolder h = new IconHolder(player.getUniqueId(), home, page, homePage, detail);
+            Inventory inv = Bukkit.createInventory(h, 54, Txt.legacy("§8Icon for home #" + home.slot() + " §7(" + (page+1) + "/" + pages + ")"));
+            h.inventory=inv; fill(inv);
+            for (int i=0; i<45 && page*45+i<all.size(); i++) {
+                Material m=all.get(page*45+i); h.materials.add(m);
+                inv.setItem(i, item(m, "§f" + m.name(), List.of("§eClick to use this icon.")));
             }
-            int perPage = 45;
-            int pages = Math.max(1, (all.size() + perPage - 1) / perPage);
-            int safePage = Math.max(0, Math.min(page, pages - 1));
-            IconHolder holder = new IconHolder(homeName, safePage);
-            Inventory inventory = Bukkit.createInventory(holder, 54,
-                    Txt.legacy("§8§lIcon for §b" + homeName + " §7(" + (safePage + 1) + "/" + pages + ")"));
-            holder.inventory = inventory;
-
-            int from = safePage * perPage;
-            for (int i = 0; i < perPage && from + i < all.size(); i++) {
-                Material material = all.get(from + i);
-                holder.materials.add(material);
-                inventory.setItem(i, item(material, 1,
-                        Txt.legacy("§f" + material.name()),
-                        List.of(Txt.legacy("§eClick to use this icon"))));
-            }
-            if (safePage > 0) {
-                inventory.setItem(45, item(Material.ARROW, 1, Txt.legacy("§ePrevious page"), List.of()));
-            }
-            inventory.setItem(48, item(Material.LIME_DYE, 1,
-                    Txt.legacy("§aDefault icon"), List.of(Txt.legacy("§7Reset to the standard icon."))));
-            inventory.setItem(49, item(Material.BARRIER, 1, Txt.legacy("§cBack"), List.of()));
-            if (safePage < pages - 1) {
-                inventory.setItem(53, item(Material.ARROW, 1, Txt.legacy("§eNext page"), List.of()));
-            }
-            player.openInventory(inventory);
+            if (page>0) inv.setItem(45, item(Material.ARROW, "§ePrevious page", List.of()));
+            inv.setItem(47, item(Material.WRITABLE_BOOK, "§eManage or rename", List.of("§7Open this home's manage screen.")));
+            inv.setItem(48, item(Material.LIME_DYE, "§aDefault icon", List.of()));
+            inv.setItem(49, item(Material.BARRIER, "§cBack", List.of()));
+            if (page+1<pages) inv.setItem(53, item(Material.ARROW, "§eNext page", List.of()));
+            player.openInventory(inv);
         });
     }
 
-    @EventHandler
-    public void onClick(InventoryClickEvent event) {
-        Object holder = event.getInventory().getHolder();
-        if (holder instanceof OverviewHolder overview) {
+    @EventHandler public void onClick(InventoryClickEvent event) {
+        try { handleClick(event); }
+        catch (RuntimeException ex) {
             event.setCancelled(true);
-            if (!(event.getWhoClicked() instanceof Player player)) {
-                return;
-            }
-            if (event.getClickedInventory() == null || event.getClickedInventory().getHolder() != overview) {
-                return;
-            }
-            String homeName = overview.slotNames.get(event.getSlot());
-            if (homeName == null) {
-                return;
-            }
-            openDetail(player, homeName);
-            return;
-        }
-        if (holder instanceof DetailHolder detail) {
-            event.setCancelled(true);
-            if (!(event.getWhoClicked() instanceof Player player)) {
-                return;
-            }
-            if (event.getClickedInventory() == null || event.getClickedInventory().getHolder() != detail) {
-                return;
-            }
-            handleDetail(player, detail.homeName, event.getSlot());
-            return;
-        }
-        if (holder instanceof IconHolder icons) {
-            event.setCancelled(true);
-            if (!(event.getWhoClicked() instanceof Player player)) {
-                return;
-            }
-            if (event.getClickedInventory() == null || event.getClickedInventory().getHolder() != icons) {
-                return;
-            }
-            handleIcons(player, icons, event.getSlot());
+            java.util.logging.Logger.getLogger(HomesGui.class.getName()).log(
+                    java.util.logging.Level.SEVERE, "Could not process home menu", ex);
+            if (event.getWhoClicked() instanceof Player player) messages.send(player, "home.storage-error");
         }
     }
-
-    private void handleDetail(Player player, String homeName, int slot) {
-        switch (slot) {
-            case 10 -> {
-                HomeService.Result result = service.teleport(player, homeName);
-                messages.send(player, result.templateKey(), result.values());
-                if (result.ok()) {
-                    player.closeInventory();
-                }
-            }
-            case 12 -> PlatformScheduler.runForPlayer(player, () -> {
-                cancelOtherPrompt.accept(player);
-                player.closeInventory();
-                pendingRenames.put(player.getUniqueId(), homeName);
-                messages.send(player, "home.rename-prompt", Map.of("name", homeName));
-            });
-            case 14 -> openIcons(player, homeName, 0);
-            case 16 -> {
-                HomeService.Result result = service.delete(player, homeName);
-                messages.send(player, result.templateKey(), result.values());
-                open(player);
-            }
-            case 22 -> open(player);
-            default -> { }
-        }
-    }
-
-    private void handleIcons(Player player, IconHolder icons, int slot) {
-        if (slot >= 0 && slot < icons.materials.size()) {
-            HomeService.Result result = service.setIcon(player, icons.homeName, icons.materials.get(slot).name());
-            messages.send(player, result.templateKey(), result.values());
-            openDetail(player, icons.homeName);
-            return;
-        }
-        if (slot == 45) {
-            openIcons(player, icons.homeName, icons.page - 1);
-        } else if (slot == 48) {
-            service.setIcon(player, icons.homeName, null);
-            messages.send(player, "home.icon-set", Map.of("name", icons.homeName, "icon", "default"));
-            openDetail(player, icons.homeName);
-        } else if (slot == 49) {
-            openDetail(player, icons.homeName);
-        } else if (slot == 53) {
-            openIcons(player, icons.homeName, icons.page + 1);
-        }
-    }
-
-    /** Captures the typed new home name for a pending rename. */
-    @EventHandler(ignoreCancelled = true)
-    public void onChat(AsyncPlayerChatEvent event) {
-        if (event.isCancelled()) return;
-        Player player = event.getPlayer();
-        String pending = pendingRenames.get(player.getUniqueId());
-        if (pending == null) {
-            return;
-        }
+    private void handleClick(InventoryClickEvent event) {
+        if (!(event.getInventory().getHolder() instanceof Holder h)) return;
         event.setCancelled(true);
-        pendingRenames.remove(player.getUniqueId());
-        String typed = event.getMessage().trim();
-        if (typed.equalsIgnoreCase("cancel")) {
-            messages.send(player, "home.rename-cancelled", Map.of("name", pending));
-            return;
+        if (!(event.getWhoClicked() instanceof Player player) || !h.owner.equals(player.getUniqueId())
+                || h.transitioning || event.getClickedInventory() == null || event.getClickedInventory().getHolder() != h) return;
+        if (!player.hasPermission("veltryx.home")) { messages.send(player, "general.no-permission"); return; }
+        ClickType click=event.getClick();
+        if (click!=ClickType.LEFT && click!=ClickType.RIGHT && click!=ClickType.SHIFT_LEFT && click!=ClickType.SHIFT_RIGHT) return;
+        int slot=event.getSlot();
+        if (h instanceof OverviewHolder overview) {
+            if (slot>=0 && slot<45) {
+                int number=overview.page*45+slot+1;
+                if (number>overview.capacity) return;
+                HomeLocation shown=overview.shown.get(number), current=service.slot(player, number);
+                if (!java.util.Objects.equals(shown,current)) { h.transitioning=true; messages.send(player,"home.changed"); open(player,overview.page); return; }
+                h.transitioning=true;
+                if (shown==null) { send(player, service.setSlotIfUnchanged(player, number, null)); open(player,overview.page); }
+                else if (click==ClickType.SHIFT_RIGHT) openIcons(player, shown, 0, overview.page, false);
+                else if (click==ClickType.SHIFT_LEFT) openConfirm(player, shown, overview.page, true);
+                else if (click==ClickType.RIGHT) openConfirm(player, shown, overview.page, false);
+                else {
+                    HomeService.Result result=service.teleportIfUnchanged(player, shown); send(player,result);
+                    if (result.ok()) schedule(player, player::closeInventory); else open(player,overview.page);
+                }
+            } else if (slot==45 && overview.page>0) { h.transitioning=true; open(player,overview.page-1); }
+            else if (slot==53 && (overview.page+1)*45<overview.capacity) { h.transitioning=true; open(player,overview.page+1); }
+            else if (slot==49) { h.transitioning=true; send(player,service.purchase(player,1,overview.nextPrice)); open(player,overview.page); }
+            else if (slot==50) { h.transitioning=true; PlatformScheduler.runForPlayer(player,player::closeInventory); }
+        } else if (h instanceof ConfirmHolder confirm) {
+            if (slot==5) { h.transitioning=true; open(player,confirm.page); }
+            else if (slot==3) {
+                h.transitioning=true;
+                send(player, confirm.delete ? service.deleteIfUnchanged(player,confirm.expected)
+                        : service.setSlotIfUnchanged(player,confirm.expected.slot(),confirm.expected));
+                open(player,confirm.page);
+            }
+        } else if (h instanceof DetailHolder detail) {
+            HomeLocation home=detail.expected;
+            if (!service.unchanged(player,home)) { h.transitioning=true; messages.send(player,"home.changed"); open(player); return; }
+            if (slot==10) { h.transitioning=true; HomeService.Result result=service.teleportIfUnchanged(player,home); send(player,result); if(result.ok()) PlatformScheduler.runForPlayer(player,player::closeInventory); }
+            else if (slot==12) {
+                h.transitioning=true;
+                // Cancel a queued response immediately; the GUI close itself
+                // still has to wait until after the inventory click event.
+                cancelOtherPrompt.accept(player); cancelPendingRename(player);
+                schedule(player, () -> {
+                    if (!service.unchanged(player,home)) { messages.send(player,"home.changed"); open(player); return; }
+                    cancelOtherPrompt.accept(player); cancelPendingRename(player); player.closeInventory();
+                    pendingRenames.put(player.getUniqueId(),new RenamePending(home));
+                    messages.send(player,"home.rename-prompt",Map.of("name",home.name()));
+                });
+            } else if (slot==14) { h.transitioning=true; openIcons(player,home,0,(home.slot()-1)/45,true); }
+            else if (slot==16) { h.transitioning=true; openConfirm(player,home,(home.slot()-1)/45,true); }
+            else if (slot==22) { h.transitioning=true; open(player,(home.slot()-1)/45); }
+        } else if (h instanceof IconHolder icons) {
+            if (!service.unchanged(player,icons.expected)) { h.transitioning=true; messages.send(player,"home.changed"); open(player,icons.homePage); return; }
+            if (slot>=0 && slot<icons.materials.size()) {
+                h.transitioning=true; send(player,service.setIconIfUnchanged(player,icons.expected,icons.materials.get(slot).name())); returnFromIcons(player,icons);
+            } else if (slot==48) { h.transitioning=true; send(player,service.setIconIfUnchanged(player,icons.expected,null)); returnFromIcons(player,icons); }
+            else if (slot==47) { h.transitioning=true; openDetail(player,String.valueOf(icons.expected.slot())); }
+            else if (slot==45 && icons.page>0) { h.transitioning=true; openIcons(player,icons.expected,icons.page-1,icons.homePage,icons.detail); }
+            else if (slot==53) { h.transitioning=true; openIcons(player,icons.expected,icons.page+1,icons.homePage,icons.detail); }
+            else if (slot==49) { h.transitioning=true; returnFromIcons(player,icons); }
         }
-        HomeService.Result result = service.rename(player, pending, typed);
-        messages.send(player, result.templateKey(), result.values());
     }
-
-    @EventHandler
-    public void onQuit(org.bukkit.event.player.PlayerQuitEvent event) {
-        pendingRenames.remove(event.getPlayer().getUniqueId());
+    private void returnFromIcons(Player player, IconHolder icons) {
+        if (icons.detail) openDetail(player,String.valueOf(icons.expected.slot())); else open(player,icons.homePage);
     }
-
-    /** The home's custom icon material, or the default ender pearl. */
-    private Material iconOf(Player player, HomeLocation home) {
-        String icon = service.icon(player.getUniqueId(), home.name());
-        Material material = icon == null ? null : Material.matchMaterial(icon);
-        return material == null ? Material.ENDER_PEARL : material;
+    @EventHandler public void onDrag(InventoryDragEvent event) {
+        if (event.getView().getTopInventory().getHolder() instanceof Holder) event.setCancelled(true);
     }
-
-    private static ItemStack item(Material material, int amount, Component name, List<Component> lore) {
-        ItemStack item = new ItemStack(material, amount);
-        ItemMeta meta = item.getItemMeta();
-        if (meta != null) {
-            meta.displayName(name);
-            meta.lore(new ArrayList<>(lore));
-            item.setItemMeta(meta);
-        }
-        return item;
+    @EventHandler(ignoreCancelled=true) public void onChat(AsyncPlayerChatEvent event) {
+        Player player=event.getPlayer(); RenamePending pending=pendingRenames.get(player.getUniqueId());
+        if (pending==null) return;
+        event.setCancelled(true);
+        if (!pending.claimed.compareAndSet(false,true)) return;
+        String typed=event.getMessage().trim();
+        schedule(player, () -> {
+            if (!pendingRenames.remove(player.getUniqueId(),pending)) return;
+            if (!player.hasPermission("veltryx.home")) { messages.send(player,"general.no-permission"); return; }
+            if (typed.equalsIgnoreCase("cancel")) messages.send(player,"home.rename-cancelled",Map.of("name",pending.expected.name()));
+            else send(player,service.renameIfUnchanged(player,pending.expected,typed));
+        });
+    }
+    @EventHandler public void onQuit(org.bukkit.event.player.PlayerQuitEvent event) { pendingRenames.remove(event.getPlayer().getUniqueId()); }
+    private void schedule(Player player, Runnable task) {
+        PlatformScheduler.runForPlayer(player, () -> {
+            try { task.run(); }
+            catch (RuntimeException ex) {
+                java.util.logging.Logger.getLogger(HomesGui.class.getName()).log(
+                        java.util.logging.Level.SEVERE, "Could not open or update home menu", ex);
+                messages.send(player, "home.storage-error");
+            }
+        });
+    }
+    private void send(Player player, HomeService.Result result) { messages.send(player,result.templateKey(),result.values()); }
+    private Material iconOf(HomeLocation home) {
+        String icon=service.icon(home.owner(),home.name()); Material material=icon==null?null:Material.matchMaterial(icon);
+        return material==null || !material.isItem() ? Material.BLUE_BED : material;
+    }
+    private static void fill(Inventory inv) { for(int i=0;i<inv.getSize();i++) inv.setItem(i,item(Material.BLACK_STAINED_GLASS_PANE,"§8 ",List.of())); }
+    private static ItemStack item(Material material, String name, List<String> lore) {
+        ItemStack stack=new ItemStack(material); ItemMeta meta=stack.getItemMeta();
+        if(meta!=null) { meta.displayName(Txt.legacy(name)); meta.lore(Txt.legacy(lore)); stack.setItemMeta(meta); }
+        return stack;
     }
 }

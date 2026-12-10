@@ -7,12 +7,13 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.configuration.InvalidConfigurationException;
+import org.bukkit.configuration.file.YamlConfiguration;
 
 /**
- * The shop price table, parsed from {@code shop.yml} — pure Java (no Bukkit)
- * so the whole pricing model is unit-tested in the smoke suite.
+ * The shop price table, parsed from {@code shop.yml} using Bukkit YAML.
+ * Both flow-style and ordinary block-style mappings are supported.
  *
  * <p>File format (one line per item):
  * <pre>
@@ -37,76 +38,91 @@ public final class PriceTable {
     public record Category(String id, String display, String icon, List<Entry> items) {
     }
 
-    private static final Pattern CATEGORY = Pattern.compile("^([a-z][a-z0-9_]*):$");
-    private static final Pattern DISPLAY = Pattern.compile("^  display: \"(.*)\"$");
-    private static final Pattern ICON = Pattern.compile("^  icon: ([A-Z][A-Z0-9_]*)$");
-    private static final Pattern ITEMS = Pattern.compile("^  items:$");
-    private static final Pattern ENTRY = Pattern.compile(
-            "^    ([A-Z][A-Z0-9_]*): \\{ buy: ([0-9]+\\.[0-9]{2}), sell: ([0-9]+\\.[0-9]{2}) }$");
-
     private final Map<String, Entry> byMaterial = new LinkedHashMap<>();
     private final Map<String, Double> modeledCosts = new LinkedHashMap<>();
     private final List<Category> categories = new ArrayList<>();
+    private final List<String> diagnostics = new ArrayList<>();
 
-    private PriceTable() {
-    }
+    private PriceTable() { }
 
-    /** Parses a shop.yml document. Unknown/invalid lines are ignored. */
+    /** Parses a shop.yml document, failing closed for syntactically invalid YAML. */
     public static PriceTable parse(String text) {
         return parse(text, "", name -> true);
     }
 
-    /** Parse, filter unavailable materials, and cap sell prices by cheapest recipes. */
+    /** Parse, filter unavailable materials, and cap sells by cheapest modeled recipes. */
     public static PriceTable parse(String text, String recipes, java.util.function.Predicate<String> available) {
+        YamlConfiguration yaml = new YamlConfiguration();
+        try {
+            yaml.loadFromString(text == null ? "" : text);
+        } catch (InvalidConfigurationException | RuntimeException ex) {
+            throw new IllegalArgumentException("Invalid shop.yml YAML", ex);
+        }
         PriceTable table = new PriceTable();
-        String currentId = null;
-        String currentDisplay = null;
-        String currentIcon = "CHEST";
-        List<Entry> currentItems = null;
-        for (String line : text.split("\n", -1)) {
-            Matcher category = CATEGORY.matcher(line);
-            if (category.matches()) {
-                table.flushCategory(currentId, currentDisplay, currentIcon, currentItems);
-                currentId = category.group(1);
-                currentDisplay = null;
-                currentIcon = "CHEST";
-                currentItems = new ArrayList<>();
+        boolean migrateRarity = yaml.getBoolean("rarity-upgrade-defaults", true);
+        for (String id : yaml.getKeys(false)) {
+            if (id.equals("rarity-upgrade-defaults")) continue;
+            if (!id.matches("[A-Za-z0-9_-]+")) {
+                table.diagnostics.add("Invalid category key: " + id);
                 continue;
             }
-            Matcher display = DISPLAY.matcher(line);
-            if (display.matches()) {
-                currentDisplay = display.group(1);
+            ConfigurationSection category = yaml.getConfigurationSection(id);
+            if (category == null) {
+                table.diagnostics.add("Category " + id + " is not a mapping");
                 continue;
             }
-            Matcher icon = ICON.matcher(line);
-            if (icon.matches()) {
-                currentIcon = icon.group(1);
+            ConfigurationSection items = category.getConfigurationSection("items");
+            if (items == null) {
+                table.diagnostics.add("Category " + id + " has no items mapping");
                 continue;
             }
-            if (ITEMS.matcher(line).matches()) {
-                continue;
-            }
-            Matcher entry = ENTRY.matcher(line);
-            if (entry.matches() && currentItems != null) {
-                String material = SurvivalItems.canonical(entry.group(1));
-                if (!SurvivalItems.allowed(material) || !available.test(material)
-                        || table.byMaterial.containsKey(material)) {
+            String display = category.getString("display", id);
+            String icon = category.getString("icon", "CHEST");
+            List<Entry> categoryItems = new ArrayList<>();
+            for (String key : items.getKeys(false)) {
+                String material = SurvivalItems.canonical(key.toUpperCase(Locale.ROOT));
+                if (!SurvivalItems.allowed(material) || !available.test(material)) continue;
+                if (table.byMaterial.containsKey(material)) {
+                    table.diagnostics.add("Duplicate material " + material + " in " + id + " (first price kept)");
                     continue;
                 }
-                long buy = Money.parse(entry.group(2));
-                long sell = Money.parse(entry.group(3));
-                if (buy <= 0 || sell < 0) continue;
+                ConfigurationSection values = items.getConfigurationSection(key);
+                long buy = values == null ? Money.INVALID : Money.parse(values.getString("buy", null));
+                long sell = values == null ? Money.INVALID : Money.parse(values.getString("sell", null));
+                if (buy <= 0 || sell < 0) {
+                    table.diagnostics.add("Invalid buy/sell for " + id + ".items." + key);
+                    continue;
+                }
                 sell = SurvivalItems.migrateOldSellDefault(material, buy, sell);
-                Entry item = new Entry(currentId, material, buy, sell);
+                if (migrateRarity) {
+                    long[] replacement = RarityPrices.upgrade(material, buy, sell);
+                    buy = replacement[0]; sell = replacement[1];
+                }
+                Entry item = new Entry(id, material, buy, sell);
                 table.byMaterial.put(material, item);
-                currentItems.add(item);
+                categoryItems.add(item);
             }
+            table.flushCategory(id, display, icon == null ? "CHEST" : icon.toUpperCase(Locale.ROOT), categoryItems);
         }
-        table.flushCategory(currentId, currentDisplay, currentIcon, currentItems);
         table.byMaterial.forEach((name, item) -> table.modeledCosts.put(name, (double) item.buyCents()));
         if (recipes != null && !recipes.isBlank()) table.applyRecipeSafety(recipes);
+        table.addStorageCategory();
         return table;
     }
+
+    /** Read-only collection, derived from the existing prices; no duplicate prices are created. */
+    private void addStorageCategory() {
+        if (categories.stream().anyMatch(c -> c.id().equalsIgnoreCase("storage"))) return;
+        List<Entry> items = new ArrayList<>();
+        for (String name : StorageItems.ORDER) {
+            Entry entry = byMaterial.get(name);
+            if (entry != null) items.add(entry);
+        }
+        if (!items.isEmpty()) categories.add(new Category("storage", "Storage", "RED_BUNDLE", List.copyOf(items)));
+    }
+
+    /** Invalid configured entries; deliberately excluded/unsupported materials are not errors. */
+    public List<String> diagnostics() { return List.copyOf(diagnostics); }
 
     /**
      * Find each item's least cost through all bundled vanilla recipes, then

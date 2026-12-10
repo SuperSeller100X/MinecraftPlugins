@@ -13,6 +13,7 @@ public interface HumanEntity extends LivingEntity, CommandSender {
     GameMode getGameMode();
     void closeInventory();
     InventoryView openInventory(Inventory inventory);
+    default InventoryView openAnvil(Location location, boolean force) { return null; }
     InventoryView getOpenInventory();
     Location getLocation();
     World getWorld();

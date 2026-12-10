@@ -88,9 +88,10 @@ public final class SpawnerShopGui implements Listener {
     }
 
     private void buy(Player player, SpawnerType type) {
-        if (player.getInventory().firstEmpty() < 0) {
-            messages.send(player, "shards.shop-full", Map.of());
-            return;
+        var inventory = player.getInventory();
+        SpawnerItems.Identity target = stackTarget(inventory, type);
+        if (target == null && inventory.firstEmpty() < 0) {
+            messages.send(player, "shards.shop-full", Map.of()); return;
         }
         if (!shards.take(player.getUniqueId(), SpawnerType.PRICE_SHARDS)) {
             messages.send(player, "shards.shop-cannot-afford", Map.of(
@@ -98,28 +99,55 @@ public final class SpawnerShopGui implements Listener {
                     "balance", Long.toString(shards.balance(player.getUniqueId()))));
             return;
         }
-        SpawnerItems.Identity identity = new SpawnerItems.Identity(UUID.randomUUID(), type);
-        boolean created = false;
+        SpawnerItems.Identity fresh = new SpawnerItems.Identity(UUID.randomUUID(), type);
+        boolean created = false, merged = false, full = false;
+        ItemStack[] before = null;
         try {
-            if (!store.create(identity)) throw new IllegalStateException("Could not save the new spawner");
+            if (!store.create(fresh)) throw new IllegalStateException("Could not save the new spawner");
             created = true;
-            ItemStack item = items.create(identity);
-            if (!player.getInventory().addItem(item).isEmpty()) {
-                store.discardUnplaced(identity);
-                shards.give(player.getUniqueId(), SpawnerType.PRICE_SHARDS);
-                messages.send(player, "shards.shop-full", Map.of());
-                return;
+            if (target != null) {
+                SpawnerStore.Merge result = store.reserveNewMerge(target, fresh);
+                if (result == SpawnerStore.Merge.ERROR) throw new IllegalStateException("Could not attach purchased spawner");
+                merged = result == SpawnerStore.Merge.OK;
             }
-        } catch (RuntimeException e) {
-            if (created) store.discardUnplaced(identity);
-            shards.give(player.getUniqueId(), SpawnerType.PRICE_SHARDS);
-            logger.log(Level.SEVERE, "Could not purchase custom spawner", e);
-            messages.send(player, "spawner.storage-error", Map.of());
+            if (!merged && inventory.firstEmpty() < 0) {
+                full = true; throw new IllegalStateException("Inventory became full");
+            }
+            ItemStack delivery = items.create(merged ? target : fresh);
+            ItemStack[] contents = inventory.getStorageContents();
+            before = new ItemStack[contents.length];
+            for (int i=0; i<contents.length; i++) before[i] = contents[i] == null ? null : contents[i].clone();
+            if (!inventory.addItem(delivery).isEmpty()) { full = true; throw new IllegalStateException("Inventory became full"); }
+            if (merged) store.finishReservation(target, fresh);
+        } catch (RuntimeException ex) {
+            boolean restored = true;
+            if (before != null) try { inventory.setStorageContents(before); }
+            catch (RuntimeException rollback) { ex.addSuppressed(rollback); restored = false; }
+            if (restored && merged && !store.cancelNewMerge(target, fresh)) restored = false;
+            if (restored) {
+                if (created) store.discardUnplaced(fresh);
+                shards.give(player.getUniqueId(), SpawnerType.PRICE_SHARDS);
+            }
+            if (!full || !restored) logger.log(Level.SEVERE, "Could not purchase custom spawner"
+                    + (restored ? "" : "; administrator review required"), ex);
+            messages.send(player, full && restored ? "shards.shop-full" : "spawner.storage-error", Map.of());
             return;
         }
         messages.send(player, "shards.bought", Map.of("item", type.displayName() + " Spawner",
                 "price", Long.toString(SpawnerType.PRICE_SHARDS)));
         open(player);
+    }
+
+    /** Prefer an existing compatible group, so repeated purchases stack like ordinary items. */
+    private SpawnerItems.Identity stackTarget(org.bukkit.inventory.PlayerInventory inventory, SpawnerType type) {
+        for (ItemStack stack : inventory.getStorageContents()) {
+            SpawnerItems.Identity identity = items.identity(stack);
+            if (identity == null || identity.type() != type || !items.tokenized(stack)
+                    || stack.getAmount() <= 0 || stack.getAmount() >= stack.getMaxStackSize()) continue;
+            int size = store.unplacedSize(identity);
+            if (size > 0 && size < SpawnerStore.MAX_STACK && stack.isSimilar(items.create(identity))) return identity;
+        }
+        return null;
     }
 
     private static ItemStack named(Material type, String name) {
