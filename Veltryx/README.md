@@ -53,6 +53,8 @@ restarts and shared by every future Veltryx module through the public
   are disabled. Fix the file and run `/veltryx reload`. New materials from
   future server versions must be priced explicitly. Defaults are starter
   values, not a guarantee of a balanced economy; audit them for your server.
+  Custom prices from the removed `shop.yml` are not automatically imported
+  into this new file.
 - The payout is the sum of individual stack prices. Enchantments increase
   their configured base; durability loss decreases it. Containers with items
   inside are **returned** with the sellable contents removed; nested
