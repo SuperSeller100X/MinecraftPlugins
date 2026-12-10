@@ -1,6 +1,7 @@
 package dev.superseller.veltryx.storage;
 
 import dev.superseller.veltryx.model.Account;
+import dev.superseller.veltryx.model.Bounty;
 import dev.superseller.veltryx.model.AhListing;
 import dev.superseller.veltryx.model.BuyOrder;
 import dev.superseller.veltryx.model.HomeLocation;
@@ -38,6 +39,7 @@ public final class SqliteDataStore implements DataStore {
     private final Logger logger;
 
     private final ConcurrentMap<UUID, Account> accounts = new ConcurrentHashMap<>();
+    private final ConcurrentMap<UUID, Bounty> bounties = new ConcurrentHashMap<>();
     private final ConcurrentMap<UUID, Profile> profiles = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, BanEntry> bans = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, MuteEntry> mutes = new ConcurrentHashMap<>();
@@ -70,6 +72,7 @@ public final class SqliteDataStore implements DataStore {
                 try (Statement statement = connection.createStatement()) {
                     statement.execute("CREATE TABLE IF NOT EXISTS vel_accounts ("
                             + "uuid TEXT PRIMARY KEY, name TEXT, balance INTEGER, balance_exact TEXT)");
+                    statement.execute("CREATE TABLE IF NOT EXISTS vel_bounties (target TEXT PRIMARY KEY, name TEXT NOT NULL, amount TEXT NOT NULL)");
                     statement.execute("CREATE TABLE IF NOT EXISTS vel_profiles ("
                             + "uuid TEXT PRIMARY KEY, name TEXT, first_seen INTEGER, last_seen INTEGER,"
                             + " playtime INTEGER, joins INTEGER)");
@@ -177,6 +180,16 @@ public final class SqliteDataStore implements DataStore {
                     } catch (NumberFormatException ex) { throw new SQLException("Invalid account balance for " + uuid, ex); }
                     accounts.put(uuid, new Account(uuid, rs.getString(2), cents));
                 }
+            }
+            bounties.clear();
+            rs = statement.executeQuery("SELECT target, name, amount FROM vel_bounties");
+            while (rs.next()) {
+                UUID target = parseUuid(rs.getString(1));
+                try {
+                    BigInteger amount = new BigInteger(rs.getString(3));
+                    if (target == null || amount.signum() <= 0) throw new IllegalArgumentException("Invalid bounty");
+                    bounties.put(target, new Bounty(target, rs.getString(2), amount));
+                } catch (RuntimeException ex) { throw new SQLException("Invalid stored bounty", ex); }
             }
             rs = statement.executeQuery("SELECT uuid, name, first_seen, last_seen, playtime, joins FROM vel_profiles");
             while (rs.next()) {
@@ -380,6 +393,43 @@ public final class SqliteDataStore implements DataStore {
                 catch (SQLException ex) { logger.log(Level.SEVERE, "Could not restore SQLite auto-commit", ex); }
             }
             for (Account account : updates) accounts.put(account.uuid(), account);
+        }
+    }
+    @Override public Bounty bounty(UUID target) { return bounties.get(target); }
+    @Override public List<Bounty> allBounties() { return List.copyOf(bounties.values()); }
+    @Override public void setAccountAndBounty(Account account, Bounty bounty) {
+        synchronized (lock) {
+            if (connection == null) throw new IllegalStateException("SQLite economy is unavailable");
+            try {
+                connection.setAutoCommit(false);
+                try (PreparedStatement ps = connection.prepareStatement(
+                        "INSERT INTO vel_accounts (uuid, name, balance, balance_exact) VALUES (?, ?, ?, ?)"
+                        + " ON CONFLICT(uuid) DO UPDATE SET name=excluded.name, balance=excluded.balance, balance_exact=excluded.balance_exact")) {
+                    ps.setString(1, account.uuid().toString()); ps.setString(2, account.name());
+                    ps.setLong(3, account.balance()); ps.setString(4, account.balanceExact().toString()); ps.executeUpdate();
+                }
+                if (bounty.amount().signum() == 0) {
+                    try (PreparedStatement ps = connection.prepareStatement("DELETE FROM vel_bounties WHERE target=?")) {
+                        ps.setString(1, bounty.target().toString()); ps.executeUpdate();
+                    }
+                } else {
+                    try (PreparedStatement ps = connection.prepareStatement("INSERT INTO vel_bounties(target,name,amount) VALUES(?,?,?)"
+                            + " ON CONFLICT(target) DO UPDATE SET name=excluded.name,amount=excluded.amount")) {
+                        ps.setString(1, bounty.target().toString()); ps.setString(2, bounty.targetName());
+                        ps.setString(3, bounty.amount().toString()); ps.executeUpdate();
+                    }
+                }
+                connection.commit();
+            } catch (SQLException ex) {
+                try { connection.rollback(); } catch (SQLException rollback) { ex.addSuppressed(rollback); }
+                throw new IllegalStateException("Could not persist bounty transaction", ex);
+            } finally {
+                try { connection.setAutoCommit(true); }
+                catch (SQLException ex) { logger.log(Level.SEVERE, "Could not restore SQLite auto-commit", ex); }
+            }
+            accounts.put(account.uuid(), account);
+            if (bounty.amount().signum() == 0) bounties.remove(bounty.target());
+            else bounties.put(bounty.target(), bounty);
         }
     }
     @Override public List<Account> top(int limit) {

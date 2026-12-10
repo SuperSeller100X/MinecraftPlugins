@@ -30,9 +30,14 @@ public final class SettingsGui implements Listener, CommandExecutor, TabComplete
     private final PreferencesStore store;
     private final SettingsListener settings;
     private final Messages messages;
+    private final dev.superseller.veltryx.util.VirtualSignPrompt sign;
 
     public SettingsGui(PreferencesStore store, SettingsListener settings, Messages messages) {
-        this.store = store; this.settings = settings; this.messages = messages;
+        this(store, settings, messages, null);
+    }
+    public SettingsGui(PreferencesStore store, SettingsListener settings, Messages messages,
+                       dev.superseller.veltryx.util.VirtualSignPrompt sign) {
+        this.store = store; this.settings = settings; this.messages = messages; this.sign = sign;
     }
     @Override public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         if (!(sender instanceof Player player)) { sender.sendMessage(messages.render("general.players-only")); return true; }
@@ -57,15 +62,26 @@ public final class SettingsGui implements Listener, CommandExecutor, TabComplete
                             "§7Disabling all mobs also stops phantoms.", "§eClick to toggle")));
             inv.setItem(15, icon("ENDER_EYE", "§bNight vision: " + state(p.nightVision()),
                     List.of("§7Permanent night vision while enabled.", "§eClick to toggle")));
+            String confirm = switch (p.auctionConfirmation()) {
+                case ON -> "§aON";
+                case OFF -> "§cOFF";
+                case PERCENT -> "§e" + p.auctionPercent() + "% of balance";
+            };
+            inv.setItem(22, icon("GOLD_INGOT", "§bAuction confirmation: " + confirm,
+                    List.of("§7ON asks before every purchase.", "§7OFF buys immediately.",
+                            "§7% asks when price reaches that share of your balance.",
+                            "§eClick to cycle; right-click to set %.")));
             player.openInventory(inv);
         });
     }
     private static String state(boolean on) { return on ? "§aON" : "§cOFF"; }
-    @EventHandler public void onClick(InventoryClickEvent e) {
-        if (!(e.getInventory().getHolder() instanceof Holder h)) return;
+    @EventHandler(priority = org.bukkit.event.EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onClick(InventoryClickEvent e) {
+        if (e.isCancelled() || !(e.getInventory().getHolder() instanceof Holder h)) return;
         e.setCancelled(true);
         if (!(e.getWhoClicked() instanceof Player player) || e.getClickedInventory() == null
                 || e.getClickedInventory().getHolder() != h) return;
+        if (!player.hasPermission("veltryx.settings")) { messages.send(player, "general.no-permission"); return; }
         PreferencesStore.Preferences p = store.get(player.getUniqueId());
         String setting;
         String enabled;
@@ -76,12 +92,34 @@ public final class SettingsGui implements Listener, CommandExecutor, TabComplete
                 enabled = p.phantomsDisabled() ? "OFF" : p.mobsDisabled() ? "ON (when natural mob spawning is enabled)" : "ON";
             }
             case 15 -> { p = p.toggleNightVision(); setting = "Night vision"; enabled = p.nightVision() ? "ON" : "OFF"; }
+            case 22 -> {
+                if (e.isRightClick() || p.auctionConfirmation() == PreferencesStore.ConfirmationMode.OFF) {
+                    askPercent(player); return;
+                }
+                var next = p.auctionConfirmation() == PreferencesStore.ConfirmationMode.ON
+                        ? PreferencesStore.ConfirmationMode.OFF : PreferencesStore.ConfirmationMode.ON;
+                p = p.withAuction(next, p.auctionPercent()); setting = "Auction confirmation"; enabled = next.name();
+            }
             default -> { return; }
         }
         store.set(player.getUniqueId(), p);
         settings.updateNightVision(player);
         messages.send(player, "settings.updated", Map.of("setting", setting, "state", enabled));
         open(player);
+    }
+    private void askPercent(Player player) {
+        if (sign == null) return;
+        sign.ask(player, "Enter % (1-100)", input -> {
+            if (!player.hasPermission("veltryx.settings")) { messages.send(player, "general.no-permission"); return; }
+            try {
+                int value = Integer.parseInt(input.trim().replace("%", ""));
+                if (value < 1 || value > 100) throw new NumberFormatException();
+                PreferencesStore.Preferences current = store.get(player.getUniqueId());
+                store.set(player.getUniqueId(), current.withAuction(PreferencesStore.ConfirmationMode.PERCENT, value));
+                messages.send(player, "settings.updated", Map.of("setting", "Auction confirmation", "state", value + "%"));
+            } catch (NumberFormatException ex) { messages.send(player, "settings.invalid-percent"); }
+            open(player);
+        }, () -> open(player));
     }
     @EventHandler public void onDrag(InventoryDragEvent e) {
         if (e.getView().getTopInventory().getHolder() instanceof Holder) e.setCancelled(true);

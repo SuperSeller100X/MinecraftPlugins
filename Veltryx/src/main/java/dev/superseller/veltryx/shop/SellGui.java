@@ -37,9 +37,11 @@ public final class SellGui implements Listener {
         @Override public Inventory getInventory() { return inventory; }
     }
     private final Map<UUID, Holder> open = new ConcurrentHashMap<>();
-    private final ShopService shop;
+    private final ShopService shop; // retained for the legacy API/tests, never wired to /sell
+    private final SellService sellService;
     private final Messages messages;
-    public SellGui(ShopService shop, Messages messages) { this.shop = shop; this.messages = messages; }
+    public SellGui(ShopService shop, Messages messages) { this.shop = shop; this.sellService = null; this.messages = messages; }
+    public SellGui(SellService sellService, Messages messages) { this.shop = null; this.sellService = sellService; this.messages = messages; }
 
     public void open(Player player) {
         PlatformScheduler.runForPlayer(player, () -> {
@@ -49,8 +51,8 @@ public final class SellGui implements Listener {
             for (int i = 0; i < INPUTS; i++) renderSlot(h, i);
             for (int i = INPUTS; i < 54; i++) inv.setItem(i, ShopItems.icon("GRAY_STAINED_GLASS_PANE", "§8 ", List.of()));
             inv.setItem(CONFIRM, ShopItems.icon("LIME_STAINED_GLASS_PANE", "§aSell deposited items",
-                    List.of("§7Put items in the gray slots above.", "§7Shop prices, enchants and wear determine value.",
-                            "§7Unsellable or filled containers stay here.", "§eClick to sell")));
+                    List.of("§7Put items in the gray slots above.", "§7Sell prices, enchantments and wear determine value.",
+                            "§7Eligible contents sell; containers return.", "§7Named/custom items and spawners belong in /ah.", "§eClick to sell")));
             player.openInventory(inv);
             open.put(player.getUniqueId(), h);
         });
@@ -147,6 +149,16 @@ public final class SellGui implements Listener {
         List<ItemStack> deposited = new ArrayList<>();
         for (ItemStack stack : h.deposited) if (!empty(stack)) deposited.add(stack);
         String singleItem = deposited.size() == 1 ? PriceTable.displayName(deposited.get(0).getType().name()) : "";
+        if (sellService != null) {
+            SellService.Result result = sellService.sell(player, deposited);
+            if (result.ok()) SellNotices.show(player, messages, "shop.sold-all",
+                    Map.of("balance", SellNotices.compact(sellService.balance(player))), result.earned());
+            else if (deposited.isEmpty()) messages.send(player, "shop.nothing");
+            else if ("sell.nothing-sellable".equals(result.failKey())) messages.send(player, "sell.nothing-sellable");
+            else messages.send(player, result.failKey());
+            for (int i = 0; i < INPUTS; i++) renderSlot(h, i);
+            return;
+        }
         ShopService.SellResult result = shop.sellDeposited(player, deposited);
         if (result.ok() && deposited.size() == 1) {
             SellNotices.show(player, messages, "shop.sold", Map.of("count", Integer.toString(result.sold()),

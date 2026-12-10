@@ -80,6 +80,32 @@ public final class EconomyService implements VeltryxEconomy {
         store.setBalanceExact(player, name, cents);
         notifyChange(player);
     }
+    /** Escrow a contribution and update the target's bounty in the same durable write. */
+    public synchronized boolean addBounty(UUID payer, String payerName, UUID target, String targetName, BigInteger amount) {
+        Objects.requireNonNull(amount, "amount");
+        if (amount.signum() <= 0) return false;
+        BigInteger balance = store.getBalanceExact(payer);
+        if (balance.compareTo(amount) < 0) return false;
+        var old = store.bounty(target);
+        BigInteger total = amount.add(old == null ? BigInteger.ZERO : old.amount());
+        store.setAccountAndBounty(new Account(payer, payerName, balance.subtract(amount)),
+                new dev.superseller.veltryx.model.Bounty(target, targetName, total));
+        notifyChange(payer);
+        return true;
+    }
+
+    /** Pay a PvP killer once, atomically clearing the escrowed bounty. */
+    public synchronized BigInteger claimBounty(UUID target, UUID killer, String killerName) {
+        if (killer == null || killer.equals(target)) return BigInteger.ZERO;
+        var bounty = store.bounty(target);
+        if (bounty == null) return BigInteger.ZERO;
+        BigInteger balance = store.getBalanceExact(killer);
+        store.setAccountAndBounty(new Account(killer, killerName, balance.add(bounty.amount())),
+                new dev.superseller.veltryx.model.Bounty(target, bounty.targetName(), BigInteger.ZERO));
+        notifyChange(killer);
+        return bounty.amount();
+    }
+
     @Override public List<Account> top(int limit) { return store.top(limit); }
     @Override public String format(long cents) { return config.currencySymbol() + Money.formatNumber(cents); }
     @Override public String formatExact(BigInteger cents) { return config.currencySymbol() + Money.formatNumber(cents); }

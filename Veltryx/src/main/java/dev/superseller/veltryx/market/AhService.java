@@ -52,7 +52,7 @@ public final class AhService {
         long now = System.currentTimeMillis();
         int active = 0;
         for (AhListing listing : store.allAhListings())
-            if (listing.seller().equals(seller.getUniqueId()) && listing.isLiveAt(now)) active++;
+            if (listing.seller().equals(seller.getUniqueId()) && (listing.isDraft() || listing.isLiveAt(now))) active++;
         if (active >= config.maxListings())
             return Result.fail("ah.too-many", Map.of("max", String.valueOf(config.maxListings())));
 
@@ -72,9 +72,10 @@ public final class AhService {
             return Result.fail("ah.hand-changed", Map.of());
         String id;
         do { id = Ids.next(); } while (find(id) != null);
+        long hours = Math.max(1L, Math.min(config.auctionHours(), 87600L));
         AhListing listing = new AhListing(id, seller.getUniqueId(), seller.getName(),
                 snapshot.getType().name(), snapshot.getAmount(), totalCents, now,
-                now + config.auctionHours() * 3_600_000L, false, data);
+                now + hours * 3_600_000L, false, data);
         // No material-wide inventory removal: only this exact hand slot is moved.
         seller.getInventory().setItemInMainHand(null);
         try { store.saveAhListing(listing); }
@@ -85,6 +86,69 @@ public final class AhService {
         }
         return Result.ok("ah.listed", Map.of("id", id, "count", String.valueOf(snapshot.getAmount()),
                 "item", displayName(snapshot.getType().name()), "money", Money.formatNumber(totalCents)));
+    }
+
+    /** Persist an exact item from a GUI slot as a private, reclaimable draft. */
+    public synchronized Result createDraft(Player seller, ItemStack stack) {
+        if (stack == null || stack.getAmount() <= 0 || stack.getType().isAir()) return Result.fail("ah.hold-item", Map.of());
+        if (stack.getType().isLegacy() || !stack.getType().isItem())
+            return Result.fail("ah.unknown-item", Map.of("item", stack.getType().name()));
+        if (stack.getAmount() > 23040) return Result.fail("ah.bad-amount", Map.of());
+        int active = 0; long now = System.currentTimeMillis();
+        for (AhListing listing : store.allAhListings()) if (listing.seller().equals(seller.getUniqueId())
+                && (listing.isDraft() || listing.isLiveAt(now))) active++;
+        if (active >= config.maxListings()) return Result.fail("ah.too-many", Map.of("max", String.valueOf(config.maxListings())));
+        try {
+            ItemStack snapshot = stack.clone();
+            String data = Base64.getEncoder().encodeToString(snapshot.serializeAsBytes());
+            ItemStack restored = ItemStack.deserializeBytes(Base64.getDecoder().decode(data));
+            if (restored.getAmount() != snapshot.getAmount() || !restored.isSimilar(snapshot))
+                return Result.fail("ah.item-error", Map.of());
+            String id; do { id = Ids.next(); } while (find(id) != null);
+            store.saveAhListing(new AhListing(id, seller.getUniqueId(), seller.getName(), snapshot.getType().name(),
+                    snapshot.getAmount(), BigInteger.ONE, 0L, 0L, false, data));
+            return Result.ok("ah.draft", Map.of("id", id));
+        } catch (RuntimeException ex) {
+            LOG.log(Level.SEVERE, "Could not save auction draft", ex);
+            return Result.fail("ah.storage-error", Map.of());
+        }
+    }
+    public synchronized Result publishDraft(Player seller, String id, BigInteger totalCents) {
+        AhListing draft = find(id);
+        if (draft == null || !draft.isDraft() || !draft.seller().equals(seller.getUniqueId())) return Result.fail("ah.gone", Map.of());
+        if (totalCents == null || totalCents.signum() <= 0) return Result.fail("ah.bad-price", Map.of());
+        long now = System.currentTimeMillis();
+        try {
+            long hours = Math.max(1L, Math.min(config.auctionHours(), 87600L));
+            AhListing published = new AhListing(draft.id(), draft.seller(), seller.getName(), draft.material(), draft.amount(),
+                    totalCents, now, now + hours * 3_600_000L, false, draft.itemData());
+            store.saveAhListing(published);
+            return Result.ok("ah.listed", Map.of("id", id, "count", String.valueOf(draft.amount()),
+                    "item", displayName(draft.material()), "money", Money.formatNumber(totalCents)));
+        } catch (RuntimeException ex) {
+            LOG.log(Level.SEVERE, "Could not publish auction draft " + id, ex);
+            return Result.fail("ah.storage-error", Map.of());
+        }
+    }
+    public record PurchaseAttempt(boolean confirmationRequired, Result result) { }
+    /**
+     * Check confirmation against the balance atomically with an immediate
+     * purchase. Lock order is always auction service, then economy service.
+     */
+    public synchronized PurchaseAttempt buyOrConfirm(Player buyer, AhListing expected,
+            dev.superseller.veltryx.settings.PreferencesStore.Preferences preference) {
+        if (expected == null || !expected.equals(find(expected.id())) || !expected.isLiveAt(System.currentTimeMillis()))
+            return new PurchaseAttempt(false, Result.fail("ah.gone", Map.of()));
+        synchronized (economy) {
+            if (preference.confirmAuction(expected.priceExactCents(), economy.getBalanceExact(buyer.getUniqueId())))
+                return new PurchaseAttempt(true, null);
+            return new PurchaseAttempt(false, buy(buyer, expected.id()));
+        }
+    }
+    /** Refuse a changed or closed listing after the buyer saw a confirmation. */
+    public synchronized Result buyExpected(Player buyer, AhListing expected) {
+        if (expected == null || !expected.equals(find(expected.id()))) return Result.fail("ah.gone", Map.of());
+        return buy(buyer, expected.id());
     }
 
     public Result listHeldItem(Player seller, long totalCents) {

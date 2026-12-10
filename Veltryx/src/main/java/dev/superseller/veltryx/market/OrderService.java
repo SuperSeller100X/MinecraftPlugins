@@ -64,6 +64,7 @@ public final class OrderService {
         if (material == null || material.isLegacy() || !material.isItem() || material == Material.AIR) {
             return Result.fail("ah.unknown-item", Map.of("item", materialName));
         }
+        if (material == Material.SPAWNER) return Result.fail("spawner.auction-only", Map.of());
         // Orders track only a material: fulfillment accepts plain items only,
         // never an identity-bearing custom spawner or other metadata.
         if (amount < 1 || amount > 23040) {
@@ -137,6 +138,7 @@ public final class OrderService {
         if (material == null) {
             return Result.fail("order.gone", Map.of());
         }
+        if (material == Material.SPAWNER) return Result.fail("spawner.auction-only", Map.of());
         int take = Math.min(order.remaining(), Math.max(1, maxAmount));
         ItemStack[] before = copyStorage(seller);
         int removed;
@@ -293,7 +295,7 @@ public final class OrderService {
     /** How many plain items can actually fill this material-only order. */
     public static int heldCount(Player player, String materialName) {
         Material material = Material.matchMaterial(materialName);
-        if (material == null || !material.isItem() || material == Material.AIR) return 0;
+        if (material == null || !material.isItem() || material == Material.AIR || material == Material.SPAWNER) return 0;
         ItemStack plain = new ItemStack(material);
         int total = 0;
         for (ItemStack stack : player.getInventory().getStorageContents()) {

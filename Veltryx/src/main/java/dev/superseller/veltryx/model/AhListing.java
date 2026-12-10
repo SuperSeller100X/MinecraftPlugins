@@ -23,6 +23,8 @@ public record AhListing(String id, UUID seller, String sellerName, String materi
     /** Legacy long view, clamped when the exact total exceeds its range. */
     public long priceCents() { return Money.legacyLong(priceExactCents); }
 
+    /** A persisted item awaiting a price; remains reclaimable after disconnect/restart. */
+    public boolean isDraft() { return listed == 0L && expires == 0L && !closed; }
     public boolean isLiveAt(long nowMillis) { return !closed && expires > nowMillis; }
 
     public AhListing withClosed(boolean value) {

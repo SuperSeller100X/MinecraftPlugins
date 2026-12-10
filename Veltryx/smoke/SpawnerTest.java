@@ -821,7 +821,7 @@ public final class SpawnerTest {
         long now = System.currentTimeMillis();
         data.orders.add(new BuyOrder("old-spawner-order", UUID.randomUUID(), "OldBuyer", "SPAWNER",
                 1, 0, 100, now, now + 60_000, false));
-        eq("material-only orders cannot strip custom spawner identity", orders.fill(player, "old-spawner-order", 1).templateKey(), "order.no-metadata");
+        eq("old spawner orders are now auction-only", orders.fill(player, "old-spawner-order", 1).templateKey(), "spawner.auction-only");
         check("rejected spawner retains its identity", items.identity(player.getInventory().getItem(35)) != null);
         player.getInventory().setItem(35, previous);
     }

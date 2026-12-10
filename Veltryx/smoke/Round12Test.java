@@ -676,6 +676,626 @@ public final class Round12Test {
         check("external night vision never removed", state.effects.get(PotionEffectType.NIGHT_VISION) == external);
         PreferencesStore prefsRestart = new PreferencesStore(dir.resolve("gui-settings.properties"), LOG); prefsRestart.load();
         check("GUI phantom setting survives restart", prefsRestart.get(state.id).phantomsDisabled());
+        testBounties(dir, world, scheduler, messages);
+        testIndependentSelling(dir, world, scheduler, messages);
+        testNewAuction(dir, world, scheduler, messages, plugin);
+    }
+
+    private static void testBounties(Path dir, TestWorld world, FakeScheduler scheduler, Messages messages) throws Exception {
+        Path folder=dir.resolve("bounty-yaml"); Files.createDirectories(folder);
+        Logger quiet=Logger.getLogger("bounty-test"); quiet.setLevel(java.util.logging.Level.OFF);
+        var store=new dev.superseller.veltryx.storage.YamlDataStore(folder.toFile(),quiet); store.load();
+        var config=new VeltryxConfig(new YamlConfiguration()); var economy=new EconomyService(store,config);
+        var service=new dev.superseller.veltryx.bounty.BountyService(store,economy);
+        PlayerState payer=new PlayerState(world.proxy,"Payer"), target=new PlayerState(world.proxy,"Target"), killer=new PlayerState(world.proxy,"Killer");
+        Bukkit.testOnlinePlayers=List.of(payer.proxy,target.proxy,killer.proxy);
+        economy.setBalanceExact(payer.id,payer.name,new BigInteger("100000000000000000000000"));
+        BigInteger initial=economy.getBalanceExact(payer.id), huge=new BigInteger("100000000000000000000");
+        check("bounty accepts exact money",service.add(payer.id,payer.name,target.id,target.name,huge));
+        check("bounty stacks additional contributions",service.add(payer.id,payer.name,target.id,target.name,BigInteger.valueOf(123)));
+        eq("bounty debits contributor",economy.getBalanceExact(payer.id),initial.subtract(huge).subtract(BigInteger.valueOf(123)));
+        eq("bounty tracks exact combined escrow",service.get(target.id).amount(),huge.add(BigInteger.valueOf(123)));
+        check("over-budget bounty rejected",!service.add(payer.id,payer.name,target.id,target.name,initial));
+        check("zero bounty rejected",!service.add(payer.id,payer.name,target.id,target.name,BigInteger.ZERO));
+        var gui=new dev.superseller.veltryx.bounty.BountyGui(service);
+        var cmd=new dev.superseller.veltryx.bounty.BountyCommand(service,gui,messages);
+        org.bukkit.command.Command command=new org.bukkit.command.Command(){};
+        cmd.onCommand(payer.proxy,command,"bounty",new String[0]); scheduler.drain();
+        eq("bounty GUI shows a player head",payer.open.getItem(0).getType(),Material.PLAYER_HEAD);
+        check("bounty GUI shows target name",text(payer.open.getItem(0).getItemMeta().displayName()).contains("Target"));
+        check("bounty GUI shows full reward",loreContains(payer.open.getItem(0),Money.formatNumber(huge.add(BigInteger.valueOf(123)))));
+        Click blocked=new Click(payer.open,payer.open,payer.proxy,0,false,false);gui.onClick(blocked);check("bounty heads cannot be taken",blocked.cancelled);
+        cmd.onCommand(payer.proxy,command,"bounty",new String[]{"Target"});
+        check("bounty query uses the configured message",!payer.messages.get(payer.messages.size()-1).contains("Missing message"));
+        eq("bounty add tab completion",cmd.onTabComplete(payer.proxy,command,"bounty",new String[]{"Target","a"}),List.of("add"));
+        cmd.onCommand(payer.proxy,command,"bounty",new String[]{"Target","add","1.50"});
+        BigInteger total=huge.add(BigInteger.valueOf(273));
+        eq("bounty add command uses dollars",service.get(target.id).amount(),total);
+        BigInteger beforeFailure=economy.getBalanceExact(payer.id);
+        Path obstruction=folder.resolve("economy.yml.tmp"); Files.createDirectory(obstruction);
+        boolean rejected=false; try { service.add(payer.id,payer.name,target.id,target.name,BigInteger.TEN); }
+        catch(IllegalStateException expected){rejected=true;}
+        check("failed bounty write is reported",rejected);
+        eq("failed bounty write rolls back payer",economy.getBalanceExact(payer.id),beforeFailure);
+        eq("failed bounty write rolls back target",service.get(target.id).amount(),total);
+        Files.delete(obstruction);
+        store.close();
+        store=new dev.superseller.veltryx.storage.YamlDataStore(folder.toFile(),quiet);store.load();
+        economy=new EconomyService(store,config);service=new dev.superseller.veltryx.bounty.BountyService(store,economy);
+        eq("bounty survives YAML restart",service.get(target.id).amount(),total);
+        var listener=new dev.superseller.veltryx.bounty.BountyListener(service,messages);
+        listener.onDeath(new Death(target.proxy));
+        eq("non-player death keeps bounty",service.get(target.id).amount(),total);
+        target.killer=target.proxy;listener.onDeath(new Death(target.proxy));
+        eq("self kill cannot claim bounty",service.get(target.id).amount(),total);
+        target.killer=killer.proxy;
+        listener.onDeath(new Death(target.proxy,null));
+        eq("environmental death after recent PvP does not pay",service.get(target.id).amount(),total);
+        Death cancelledDeath=new Death(target.proxy);cancelledDeath.setCancelled(true);listener.onDeath(cancelledDeath);
+        eq("cancelled death does not pay",service.get(target.id).amount(),total);
+        listener.onDeath(new Death(target.proxy));scheduler.drain();
+        eq("player killer receives full bounty",economy.getBalanceExact(killer.id),total);
+        eq("claimed bounty cleared",service.get(target.id),null);
+        listener.onDeath(new Death(target.proxy));scheduler.drain();
+        eq("death event replay cannot pay twice",economy.getBalanceExact(killer.id),total);
+        store.close();
+        var reopened=new dev.superseller.veltryx.storage.YamlDataStore(folder.toFile(),quiet);reopened.load();
+        eq("cleared bounty stays cleared after restart",reopened.bounty(target.id),null);
+        eq("killer payout survives restart",reopened.getBalanceExact(killer.id),total);
+        var raceEconomy=new EconomyService(reopened,config); var race=new dev.superseller.veltryx.bounty.BountyService(reopened,raceEconomy);
+        check("another bounty can be added after claim",race.add(payer.id,payer.name,target.id,target.name,BigInteger.valueOf(777)));
+        UUID other=UUID.randomUUID();var pool=java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var first=pool.submit(() -> race.claim(target.id,killer.id,killer.name));
+            var second=pool.submit(() -> race.claim(target.id,other,"Other"));
+            eq("concurrent bounty claims pay exactly once",first.get().add(second.get()),BigInteger.valueOf(777));
+        } finally {pool.shutdownNow();reopened.close();}
+    }
+
+    private static void testIndependentSelling(Path dir, TestWorld world, FakeScheduler scheduler, Messages messages) throws Exception {
+        var prices=new SellPrices(RES.resolve("sell-prices.yml"));
+        check("sell catalogue loads",prices.size()>1700);
+        var explicit = new YamlConfiguration();
+        explicit.loadFromString(Files.readString(RES.resolve("sell-prices.yml")));
+        var materialPrices = explicit.getConfigurationSection("prices");
+        long checkedMaterials = 0;
+        for (String material : Files.readAllLines(Path.of("tools/materials-26.3.txt"))) {
+            if (material.isBlank() || material.startsWith("#")) continue;
+            checkedMaterials++;
+            check("bundled Paper material has its own explicit positive price: " + material,
+                    materialPrices.getKeys(false).contains(material) && Money.parse(materialPrices.getString(material, null)) > 0);
+        }
+        eq("complete pinned Paper material fixture", checkedMaterials, 1814L);
+        for(Material material:Material.values()) if(material.isItem()&&!material.isLegacy()&&!material.isAir())
+            check("sell catalogue has positive explicit price for "+material,prices.cents(material)>0);
+        PlayerState player=new PlayerState(world.proxy,"SellerNew");BalanceData balances=new BalanceData();
+        EconomyService economy=new EconomyService(balances.proxy,new VeltryxConfig(new YamlConfiguration()));
+        SellService service=new SellService(economy,prices);
+        ItemStack diamond=new ItemStack(Material.DIAMOND,3), stone=new ItemStack(Material.STONE,2);
+        ItemStack filled=new ItemStack(Material.BUNDLE); BundleMeta bm=(BundleMeta)filled.getItemMeta();
+        bm.displayName(new StubComponent("My named bag"));bm.addItem(diamond);bm.addItem(stone);filled.setItemMeta(bm);
+        ItemStack emptyBag=new ItemStack(Material.BUNDLE); ItemStack iron=new ItemStack(Material.IRON_INGOT,4);
+        ItemStack spawner=new ItemStack(Material.SPAWNER);ItemStack custom=new ItemStack(Material.DIAMOND_SWORD);
+        ItemMeta customMeta=custom.getItemMeta();customMeta.getPersistentDataContainer().set(NamespacedKey.minecraft("plugin_item"),PersistentDataType.STRING,"custom");custom.setItemMeta(customMeta);
+        check("spawners cannot be sold to server",SellService.auctionOnly(spawner));
+        check("plugin items cannot be sold to server",SellService.auctionOnly(custom));
+        ItemStack renamed=new ItemStack(Material.DIAMOND_SWORD);ItemMeta renamedMeta=renamed.getItemMeta();
+        renamedMeta.displayName(new StubComponent("Renamed sword"));renamed.setItemMeta(renamedMeta);
+        ItemStack loreItem=new ItemStack(Material.DIAMOND);ItemMeta loreMeta=loreItem.getItemMeta();
+        loreMeta.lore(List.of(new StubComponent("Special relic")));loreItem.setItemMeta(loreMeta);
+        check("named items are auction-only",SellService.auctionOnly(renamed));
+        check("lore-bearing items are auction-only",SellService.auctionOnly(loreItem));
+        ItemStack fixedName=new ItemStack(Material.DIAMOND);ItemMeta fixedMeta=fixedName.getItemMeta();
+        fixedMeta.itemName(new StubComponent("Fixed item name"));fixedName.setItemMeta(fixedMeta);
+        check("fixed item-name components are auction-only",SellService.auctionOnly(fixedName));
+        ItemStack attributeItem=new ItemStack(Material.DIAMOND_SWORD);var attributeMeta=(org.bukkit.inventory.meta.StubItemMeta)attributeItem.getItemMeta();
+        attributeMeta.testSetCustomAttributes(true);attributeItem.setItemMeta(attributeMeta);
+        ItemStack unbreakable=new ItemStack(Material.DIAMOND_SWORD);ItemMeta ub=unbreakable.getItemMeta();ub.setUnbreakable(true);unbreakable.setItemMeta(ub);
+        check("untagged custom attribute items are auction-only",SellService.auctionOnly(attributeItem));
+        check("unbreakable custom items are auction-only",SellService.auctionOnly(unbreakable));
+        eq("named items cannot be valued for direct sale",service.unit(renamed),0L);
+        eq("lore items cannot be valued for direct sale",service.unit(loreItem),0L);
+        BigInteger expected=BigInteger.valueOf(service.unit(diamond)*3L+service.unit(stone)*2L+service.unit(emptyBag)+service.unit(iron)*4L);
+        var result=service.sell(player.proxy,List.of(filled,emptyBag,iron,spawner,custom));
+        check("sell mixed tray succeeds",result.ok());eq("sell sums every eligible item",result.earned(),expected);
+        eq("sell pays exact sum",economy.getBalanceExact(player.id),expected);
+        eq("filled bundle consumed from tray",filled.getAmount(),0);
+        eq("empty bundle sells as an item",emptyBag.getAmount(),0);
+        eq("direct deposited stack consumed",iron.getAmount(),0);
+        eq("protected spawner stays in tray",spawner.getAmount(),1);
+        eq("protected custom item stays in tray",custom.getAmount(),1);
+        ItemStack returned=player.inventory.last(Material.BUNDLE);
+        check("filled bundle returned empty",returned!=null && !((BundleMeta)returned.getItemMeta()).hasItems());
+        eq("returned bundle retains name",text(returned.getItemMeta().displayName()),"My named bag");
+        ItemStack emptyTrident=new ItemStack(Material.TRIDENT);Damageable dm=(Damageable)emptyTrident.getItemMeta();
+        dm.setMaxDamage(100);dm.setDamage(50);dm.addEnchant(Enchantment.RIPTIDE,2,true);emptyTrident.setItemMeta(dm);
+        eq("sell applies enchantments and wear to base",service.unit(emptyTrident),ItemValue.valueCents(prices.cents(Material.TRIDENT),0,emptyTrident));
+        dm.setDamage(100);emptyTrident.setItemMeta(dm);check("fully worn item still sells for at least one cent",service.unit(emptyTrident)>=1);
+        ItemStack shulker=new ItemStack(Material.SHULKER_BOX); BlockStateMeta sm=(BlockStateMeta)shulker.getItemMeta();
+        sm.displayName(new StubComponent("Keep this box"));TestContainerState chest=new TestContainerState();
+        chest.inventory.setItem(0,new ItemStack(Material.DIAMOND,5));chest.inventory.setItem(1,custom.clone());sm.setBlockState(chest);shulker.setItemMeta(sm);
+        BigInteger diamondTotal=BigInteger.valueOf(service.unit(new ItemStack(Material.DIAMOND))*5L);
+        result=service.sell(player.proxy,List.of(shulker));
+        check("filled block container sells contents",result.ok());eq("shulker contents value, not shell",result.earned(),diamondTotal);
+        ItemStack returnedBox=player.inventory.last(Material.SHULKER_BOX);
+        check("shulker returned empty",returnedBox!=null && ((InventoryHolder)((BlockStateMeta)returnedBox.getItemMeta()).getBlockState()).getInventory().getItem(0)==null);
+        eq("returned shulker retains name",text(returnedBox.getItemMeta().displayName()),"Keep this box");
+        ItemStack protectedInside=((InventoryHolder)((BlockStateMeta)returnedBox.getItemMeta()).getBlockState()).getInventory().getItem(1);
+        check("protected item remains inside returned container",protectedInside!=null && protectedInside.isSimilar(custom));
+        eq("original snapshot not edited during planning",chest.inventory.getItem(0).getAmount(),5);
+        ItemStack mixedBag=new ItemStack(Material.BUNDLE);BundleMeta mixedMeta=(BundleMeta)mixedBag.getItemMeta();
+        mixedMeta.addItem(new ItemStack(Material.STONE,2));mixedMeta.addItem(renamed.clone());mixedBag.setItemMeta(mixedMeta);
+        result=service.sell(player.proxy,List.of(mixedBag));
+        check("named items do not prevent other bundle contents from selling",result.ok());
+        ItemStack returnedMixed=player.inventory.last(Material.BUNDLE);
+        var remainingInBundle=((BundleMeta)returnedMixed.getItemMeta()).getItems();
+        check("unsold named item stays inside returned bundle",remainingInBundle.size()==1 && remainingInBundle.get(0).isSimilar(renamed));
+        ItemStack nestedBox=new ItemStack(Material.SHULKER_BOX);BlockStateMeta nestedMeta=(BlockStateMeta)nestedBox.getItemMeta();
+        TestContainerState nestedContents=new TestContainerState();nestedContents.inventory.setItem(4,new ItemStack(Material.DIAMOND,2));
+        nestedContents.inventory.setItem(8,loreItem.clone());nestedMeta.setBlockState(nestedContents);nestedBox.setItemMeta(nestedMeta);
+        ItemStack outerBox=new ItemStack(Material.SHULKER_BOX);BlockStateMeta outerMeta=(BlockStateMeta)outerBox.getItemMeta();
+        TestContainerState outerContents=new TestContainerState();outerContents.inventory.setItem(2,nestedBox);outerMeta.setBlockState(outerContents);outerBox.setItemMeta(outerMeta);
+        result=service.sell(player.proxy,List.of(outerBox));check("nested container contents are sold",result.ok());
+        ItemStack returnedOuter=player.inventory.last(Material.SHULKER_BOX);
+        ItemStack returnedNested=((InventoryHolder)((BlockStateMeta)returnedOuter.getItemMeta()).getBlockState()).getInventory().getItem(2);
+        Inventory nestedInventory=((InventoryHolder)((BlockStateMeta)returnedNested.getItemMeta()).getBlockState()).getInventory();
+        check("nested shell remains in outer container",returnedNested!=null && nestedInventory.getItem(4)==null);
+        check("nested protected item retains its slot and metadata",nestedInventory.getItem(8).isSimilar(loreItem));
+        ItemStack emptyNamed=new ItemStack(Material.BUNDLE);ItemMeta en=emptyNamed.getItemMeta();en.displayName(new StubComponent("Named empty bag"));emptyNamed.setItemMeta(en);
+        eq("named empty container cannot be sold",service.sell(player.proxy,List.of(emptyNamed)).failKey(),"sell.nothing-sellable");
+        ItemStack tileBox=new ItemStack(Material.SHULKER_BOX);BlockStateMeta tileMeta=(BlockStateMeta)tileBox.getItemMeta();
+        TestTileContainerState tileContents=new TestTileContainerState();tileContents.inventory.setItem(3,new ItemStack(Material.DIAMOND,4));
+        tileMeta.setBlockState(tileContents);tileBox.setItemMeta(tileMeta);
+        result=service.sell(player.proxy,List.of(tileBox));check("tile container uses detached inventory snapshot",result.ok());
+        ItemStack returnedTile=player.inventory.last(Material.SHULKER_BOX);
+        var tileSnapshot=(TestTileContainerState)((BlockStateMeta)returnedTile.getItemMeta()).getBlockState();
+        check("returned tile snapshot has sold slot cleared",tileSnapshot.inventory.getItem(3)==null);
+        eq("original tile snapshot remains unchanged during planning",tileContents.inventory.getItem(3).getAmount(),4);
+        ItemStack taggedBox=new ItemStack(Material.SHULKER_BOX);BlockStateMeta taggedMeta=(BlockStateMeta)taggedBox.getItemMeta();
+        TestTileContainerState taggedContents=new TestTileContainerState();taggedContents.inventory.setItem(0,new ItemStack(Material.DIAMOND,2));
+        taggedContents.data.set(NamespacedKey.minecraft("custom_tile"),PersistentDataType.STRING,"identity");
+        taggedMeta.setBlockState(taggedContents);taggedBox.setItemMeta(taggedMeta);
+        eq("plugin-tagged block-state identity cannot be sold",service.sell(player.proxy,List.of(taggedBox)).failKey(),"sell.nothing-sellable");
+        check("plugin-tagged container contents remain untouched",taggedBox.getAmount()==1
+                && ((TestTileContainerState)((BlockStateMeta)taggedBox.getItemMeta()).getBlockState()).inventory.getItem(0).getAmount()==2);
+        ItemStack opaque=new ItemStack(Material.SHULKER_BOX);BlockStateMeta opaqueMeta=(BlockStateMeta)opaque.getItemMeta();
+        opaqueMeta.setBlockState(new TestOpaqueState());opaque.setItemMeta(opaqueMeta);
+        eq("opaque block-entity data is not destroyed",service.sell(player.proxy,List.of(opaque)).failKey(),"sell.nothing-sellable");
+        ItemStack lootBox=new ItemStack(Material.SHULKER_BOX);BlockStateMeta lootMeta=(BlockStateMeta)lootBox.getItemMeta();
+        lootMeta.setBlockState(new TestLootContainerState());lootBox.setItemMeta(lootMeta);
+        eq("deferred-loot container cannot be sold as an empty box",service.sell(player.proxy,List.of(lootBox)).failKey(),"sell.nothing-sellable");
+        check("deferred-loot container is returned untouched",lootBox.getAmount()==1
+                && ((BlockStateMeta)lootBox.getItemMeta()).getBlockState() instanceof org.bukkit.loot.Lootable);
+        ItemStack lossyBox=new ItemStack(Material.SHULKER_BOX);
+        var lossyMeta=(org.bukkit.inventory.meta.StubBlockStateMeta)lossyBox.getItemMeta();
+        TestContainerState lossyContents=new TestContainerState();lossyContents.inventory.setItem(0,new ItemStack(Material.DIAMOND,2));
+        lossyMeta.setBlockState(lossyContents);lossyMeta.testOpaqueData("unknown-server-tag");lossyBox.setItemMeta(lossyMeta);
+        eq("lossy block-state round trip refuses sale",service.sell(player.proxy,List.of(lossyBox)).failKey(),"sell.nothing-sellable");
+        check("unknown raw block data and contents remain unchanged",lossyBox.getAmount()==1
+                && "unknown-server-tag".equals(((org.bukkit.inventory.meta.StubBlockStateMeta)lossyBox.getItemMeta()).testOpaqueData())
+                && ((TestContainerState)((BlockStateMeta)lossyBox.getItemMeta()).getBlockState()).inventory.getItem(0).getAmount()==2);
+        ItemStack guarded=new ItemStack(Material.BUNDLE);BundleMeta gm=(BundleMeta)guarded.getItemMeta();gm.addItem(new ItemStack(Material.DIAMOND,2));guarded.setItemMeta(gm);
+        BigInteger before=economy.getBalanceExact(player.id);player.inventory.capacity=0;
+        result=service.sell(player.proxy,List.of(guarded));eq("no room returns nothing and does not sell",result.failKey(),"shop.no-space");
+        check("no-space leaves bundle filled",((BundleMeta)guarded.getItemMeta()).hasItems() && guarded.getAmount()==1);
+        eq("no-space pays nothing",economy.getBalanceExact(player.id),before);player.inventory.capacity=Integer.MAX_VALUE;
+        balances.failNextBalance=true;
+        Logger log=Logger.getLogger(SellService.class.getName());var level=log.getLevel();log.setLevel(java.util.logging.Level.OFF);
+        try { result=service.sell(player.proxy,List.of(guarded)); } finally {log.setLevel(level);}
+        eq("failed balance write reports sell error",result.failKey(),"shop.transaction-error");
+        check("failed balance write preserves filled bundle",guarded.getAmount()==1 && ((BundleMeta)guarded.getItemMeta()).hasItems());
+        eq("failed credit leaves balance unchanged",economy.getBalanceExact(player.id),before);
+        int bagsBefore=player.inventory.count(Material.BUNDLE);player.inventory.failAddAfterInsert=true;
+        log.setLevel(java.util.logging.Level.OFF);
+        try { result=service.sell(player.proxy,List.of(guarded)); } finally {log.setLevel(level);}
+        eq("partial container return reports transaction error",result.failKey(),"shop.transaction-error");
+        check("partial container return is rolled back",player.inventory.count(Material.BUNDLE)==bagsBefore
+                && guarded.getAmount()==1 && ((BundleMeta)guarded.getItemMeta()).hasItems());
+        eq("partial return does not pay",economy.getBalanceExact(player.id),before);
+        player.inventory.setItem(15,new ItemStack(Material.DIAMOND,3));
+        SellGui gui=new SellGui(service,messages);gui.open(player.proxy);scheduler.drain();
+        Click shift=new Click(player.open,player.inventory,player.proxy,15,false,true);gui.onClick(shift);
+        check("sell GUI intercepts shift deposit",shift.cancelled && player.inventory.getItem(15)==null);
+        Click sell=new Click(player.open,player.open,player.proxy,49,false,false);gui.onClick(sell);
+        eq("sell GUI pays deposited items to server",economy.getBalanceExact(player.id),before.add(BigInteger.valueOf(service.unit(new ItemStack(Material.DIAMOND))*3)));
+        BigInteger after=economy.getBalanceExact(player.id);gui.onClick(sell);eq("repeated confirm does not pay twice",economy.getBalanceExact(player.id),after);
+        Path customFile=dir.resolve("sell-custom.yml");Files.copy(RES.resolve("sell-prices.yml"),customFile);
+        SellPrices reloaded=new SellPrices(customFile);long old=reloaded.cents(Material.DIAMOND);
+        Files.writeString(customFile,"not valid yaml\n");Logger priceLog=Logger.getLogger(SellPrices.class.getName());var oldLevel=priceLog.getLevel();priceLog.setLevel(java.util.logging.Level.OFF);
+        try{reloaded.reload();}finally{priceLog.setLevel(oldLevel);}
+        eq("malformed sell price reload retains last good list",reloaded.cents(Material.DIAMOND),old);
+        Files.writeString(customFile,"prices:\n  DIAMOND: \"4.00\"\n  STONE: \"0\"\n");
+        oldLevel=priceLog.getLevel();priceLog.setLevel(java.util.logging.Level.OFF);
+        try { reloaded.reload(); } finally { priceLog.setLevel(oldLevel); }
+        eq("explicit configured price loaded",reloaded.cents(Material.DIAMOND),400L);
+        eq("zero explicitly disables a material",reloaded.cents(Material.STONE),0L);
+        eq("missing material never receives a fallback",reloaded.cents(Material.IRON_INGOT),0L);
+        var partialService=new SellService(economy,reloaded);
+        ItemStack missing=new ItemStack(Material.IRON_INGOT,2);
+        eq("missing-price item cannot sell",partialService.sell(player.proxy,List.of(missing)).failKey(),"sell.nothing-sellable");
+        eq("missing-price item remains intact",missing.getAmount(),2);
+        Files.writeString(customFile,"prices:\n  DIAMOND: \"4.00\"\n  STONE: \"2.00\"\n");
+        oldLevel=priceLog.getLevel();priceLog.setLevel(java.util.logging.Level.OFF);
+        try {
+            reloaded.reload();
+            ItemStack trigger=new ItemStack(Material.DIAMOND) {
+                boolean reloadedDuringClone;
+                @Override public ItemStack clone() {
+                    if (!reloadedDuringClone) {
+                        reloadedDuringClone=true;
+                        try { Files.writeString(customFile,"prices:\n  DIAMOND: \"10.00\"\n  STONE: \"20.00\"\n"); }
+                        catch (java.io.IOException ex) { throw new java.io.UncheckedIOException(ex); }
+                        reloaded.reload();
+                    }
+                    return super.clone();
+                }
+            };
+            var snapshotSale=partialService.sell(player.proxy,List.of(trigger,new ItemStack(Material.STONE)));
+            eq("one sale uses a single price snapshot across reload",snapshotSale.earned(),BigInteger.valueOf(600));
+            var followingSale=partialService.sell(player.proxy,List.of(new ItemStack(Material.DIAMOND),new ItemStack(Material.STONE)));
+            eq("following sale uses newly loaded prices",followingSale.earned(),BigInteger.valueOf(3000));
+        } finally { priceLog.setLevel(oldLevel); }
+    }
+
+    private static void testNewAuction(Path dir, TestWorld world, FakeScheduler scheduler, Messages messages, FakePlugin plugin) throws Exception {
+        world.fakeBlock=true;int worldWrites=world.blockWrites;
+        PlayerState seller=new PlayerState(world.proxy,"NewSeller"), buyer=new PlayerState(world.proxy,"NewBuyer"), rival=new PlayerState(world.proxy,"Rival");
+        Bukkit.testOnlinePlayers=List.of(seller.proxy,buyer.proxy,rival.proxy);
+        BalanceData data=new BalanceData();var config=new VeltryxConfig(new YamlConfiguration());
+        EconomyService economy=new EconomyService(data.proxy,config);AhService service=new AhService(data.proxy,economy,messages,config);
+        var prefs=new PreferencesStore(dir.resolve("auction-preferences.properties"),LOG);
+        var sign=new dev.superseller.veltryx.util.VirtualSignPrompt();
+        var gui=new dev.superseller.veltryx.market.AuctionGui(service,economy,messages,prefs,sign);
+        economy.setBalanceExact(buyer.id,buyer.name,BigInteger.valueOf(1000000));economy.setBalanceExact(rival.id,rival.name,BigInteger.valueOf(1000000));
+        check("default auction confirmation is on",prefs.get(buyer.id).confirmAuction(BigInteger.ONE,BigInteger.TEN));
+        var percent=prefs.get(buyer.id).withAuction(PreferencesStore.ConfirmationMode.PERCENT,25);prefs.set(buyer.id,percent);
+        check("percent threshold includes exact boundary",percent.confirmAuction(BigInteger.valueOf(250),BigInteger.valueOf(1000)));
+        check("percent threshold ignores cheaper listing",!percent.confirmAuction(BigInteger.valueOf(249),BigInteger.valueOf(1000)));
+        PreferencesStore restartedPrefs=new PreferencesStore(dir.resolve("auction-preferences.properties"),LOG);restartedPrefs.load();
+        eq("auction preference survives restart",restartedPrefs.get(buyer.id),percent);
+        prefs.set(buyer.id,PreferencesStore.Preferences.DEFAULT);
+        int[] stale={0};sign.ask(seller.proxy,"test",text -> stale[0]++,() -> stale[0]++);sign.cancelPending(seller.proxy);scheduler.drain();
+        check("cancelled queued virtual sign never opens",!seller.signOpened && stale[0]==0);
+        ItemStack special=new ItemStack(Material.DIAMOND,7);ItemMeta meta=special.getItemMeta();
+        meta.displayName(new StubComponent("Unique relic"));meta.lore(List.of(new StubComponent("Keep all data")));
+        meta.addEnchant(Enchantment.SHARPNESS,4,true);meta.getPersistentDataContainer().set(NamespacedKey.minecraft("unique"),PersistentDataType.STRING,"abc");special.setItemMeta(meta);
+        ItemStack expected=special.clone();seller.inventory.setItem(0,special);
+        gui.open(seller.proxy,false,0);scheduler.drain();
+        check("auction browser starts with empty listing grid",seller.open.getItem(0)==null);
+        eq("auction browser has your-listings chest",seller.open.getItem(51).getType(),Material.CHEST);
+        auctionClick(gui,seller,scheduler,51,false,false);
+        eq("your listings uses double chest",seller.open.getSize(),54);
+        Click deposit=new Click(seller.open,seller.inventory,seller.proxy,0,false,true);gui.onClick(deposit);scheduler.drain();
+        check("shift-click auctions the selected stack",deposit.cancelled && seller.inventory.getItem(0)==null);
+        check("price entry opens virtual sign",seller.signOpened);
+        eq("sign never modifies world blocks",world.blockWrites,worldWrites);
+        AhListing draft=service.listingsOf(seller.id).get(0);check("pending item is a persisted private draft",draft.isDraft() && service.liveListings(System.currentTimeMillis()).isEmpty());
+        check("draft contains all original metadata",service.listingItem(draft).isSimilar(expected));
+        var wrong=signEvent(seller,10,"5k");sign.onSign(wrong);check("unrelated sign ignored",!wrong.isCancelled());
+        var response=signEvent(seller,0,"5k");sign.onSign(response);sign.onSign(response);check("virtual sign packet intercepted",response.isCancelled());scheduler.drain();
+        AhListing listing=service.liveListings(System.currentTimeMillis()).get(0);
+        eq("sign price is entire stack",listing.priceExactCents(),Money.parseExact("5k"));
+        eq("sign response publishes only one listing",service.liveListings(System.currentTimeMillis()).size(),1);
+        check("published listing keeps full metadata",service.listingItem(listing).isSimilar(expected));
+        gui.open(buyer.proxy,false,0);scheduler.drain();
+        check("listing shows custom item name",text(buyer.open.getItem(0).getItemMeta().displayName()).contains("Unique relic"));
+        BigInteger balance=economy.getBalanceExact(buyer.id);
+        auctionClick(gui,buyer,scheduler,0,false,false);
+        eq("confirmation opens when setting ON",buyer.open.getSize(),27);
+        eq("opening confirmation charges nothing",economy.getBalanceExact(buyer.id),balance);
+        auctionClick(gui,buyer,scheduler,11,false,false);
+        eq("confirmed purchase debits once",economy.getBalanceExact(buyer.id),balance.subtract(Money.parseExact("5k")));
+        check("buyer receives exact item and metadata",buyer.inventory.last(Material.DIAMOND).isSimilar(expected));
+        eq("seller receives total price",economy.getBalanceExact(seller.id),Money.parseExact("5k"));
+        seller.inventory.setItemInMainHand(new ItemStack(Material.STONE,2));String stone=service.listHeldItem(seller.proxy,BigInteger.valueOf(100)).values().get("id");
+        gui.open(buyer.proxy,false,0);scheduler.drain();auctionClick(gui,buyer,scheduler,0,false,false);
+        check("stale confirmation initially displayed",buyer.open.getSize()==27);
+        check("other buyer can buy original listing",service.buy(rival.proxy,stone).ok());
+        balance=economy.getBalanceExact(buyer.id);auctionClick(gui,buyer,scheduler,11,false,false);
+        eq("stale confirmation never charges",economy.getBalanceExact(buyer.id),balance);
+        seller.inventory.setItemInMainHand(new ItemStack(Material.DIAMOND,1));service.listHeldItem(seller.proxy,BigInteger.valueOf(500));
+        seller.inventory.setItemInMainHand(new ItemStack(Material.IRON_INGOT,1));service.listHeldItem(seller.proxy,BigInteger.valueOf(100));
+        seller.inventory.setItemInMainHand(new ItemStack(Material.STONE,1));service.listHeldItem(seller.proxy,BigInteger.valueOf(300));
+        gui.open(buyer.proxy,false,0);scheduler.drain();
+        eq("auction sorts A to Z",buyer.open.getItem(0).getType(),Material.DIAMOND);
+        auctionClick(gui,buyer,scheduler,49,false,false);eq("auction sorts Z to A",buyer.open.getItem(0).getType(),Material.STONE);
+        auctionClick(gui,buyer,scheduler,49,false,false);eq("auction sorts low price first",buyer.open.getItem(0).getType(),Material.IRON_INGOT);
+        auctionClick(gui,buyer,scheduler,49,false,false);eq("auction sorts high price first",buyer.open.getItem(0).getType(),Material.DIAMOND);
+        auctionClick(gui,buyer,scheduler,47,false,false);sign.onSign(signEvent(buyer,0,"iron"));scheduler.drain();
+        eq("auction search filters items",buyer.open.getItem(0).getType(),Material.IRON_INGOT);
+        check("auction search excludes nonmatches",buyer.open.getItem(1)==null);
+        prefs.set(buyer.id,prefs.get(buyer.id).withAuction(PreferencesStore.ConfirmationMode.OFF,25));
+        balance=economy.getBalanceExact(buyer.id);auctionClick(gui,buyer,scheduler,0,false,false);
+        eq("confirmation OFF buys immediately",economy.getBalanceExact(buyer.id),balance.subtract(BigInteger.valueOf(100)));
+        ItemStack fixedName=new ItemStack(Material.EMERALD);ItemMeta fixedMeta=fixedName.getItemMeta();
+        fixedMeta.itemName(new StubComponent("Arcane relic"));fixedName.setItemMeta(fixedMeta);
+        seller.inventory.setItemInMainHand(fixedName);var fixedListing=service.listHeldItem(seller.proxy,BigInteger.valueOf(700));
+        check("auction serializes fixed item names",fixedListing.ok()
+                && service.listingItem(data.listings.get(fixedListing.values().get("id"))).getItemMeta().hasItemName());
+        gui.open(buyer.proxy,false,0);scheduler.drain();
+        eq("A to Z sorts by fixed item name",buyer.open.getItem(0).getType(),Material.EMERALD);
+        auctionClick(gui,buyer,scheduler,47,false,false);sign.onSign(signEvent(buyer,0,"arcane"));scheduler.drain();
+        eq("auction search finds fixed item name",buyer.open.getItem(0).getType(),Material.EMERALD);
+        check("fixed-name search excludes other listings",buyer.open.getItem(1)==null);
+        // Cursor deposit and blank-sign cancel return the exact item instead of listing it.
+        gui.open(seller.proxy,true,0);scheduler.drain();ItemStack cursor=new ItemStack(Material.EMERALD,3);seller.cursor=cursor;
+        int empty=0;while(empty<45 && seller.open.getItem(empty)!=null)empty++;
+        Click put=new Click(seller.open,seller.open,seller.proxy,empty,false,false);put.cursor=cursor;gui.onClick(put);scheduler.drain();
+        check("cursor item is escrowed in your-listings slot",put.cancelled && seller.cursor==null);
+        sign.onSign(signEvent(seller,0,""));scheduler.drain();
+        check("blank sign cancels and returns draft",seller.inventory.count(Material.EMERALD)==3);
+        PlayerState blockedSeller=new PlayerState(world.proxy,"BlockedSeller");
+        gui.open(blockedSeller.proxy,true,0);scheduler.drain();
+        ItemStack blockedItem=new ItemStack(Material.DIAMOND,2);blockedSeller.cursor=blockedItem;
+        Click blockedDeposit=new Click(blockedSeller.open,blockedSeller.open,blockedSeller.proxy,0,false,false);
+        blockedDeposit.cursor=blockedItem;gui.onClick(blockedDeposit);scheduler.drain();
+        var blockedPrice=signEvent(blockedSeller,0,"1234");blockedPrice.setCancelled(true);sign.onSign(blockedPrice);scheduler.drain();
+        check("externally cancelled price never publishes",service.listingsOf(blockedSeller.id).isEmpty());
+        check("externally cancelled price returns exact draft",blockedSeller.inventory.count(Material.DIAMOND)==2);
+        eq("virtual sign handling never changes server blocks",world.blockWrites,worldWrites);
+        // Expired records are reclaimable but do not count towards the active-listing limit.
+        PlayerState many=new PlayerState(world.proxy,"FullPageSeller");
+        for(int i=0;i<45;i++) {
+            String id="full-page-"+i;
+            data.listings.put(id,new AhListing(id,many.id,many.name,"STONE",1,100L,1L,2L,false));
+        }
+        gui.open(many.proxy,true,0);scheduler.drain();
+        eq("exactly full listings page offers next page",many.open.getItem(53).getType(),Material.ARROW);
+        auctionClick(gui,many,scheduler,53,false,false);
+        check("next page has an empty deposit slot",many.open.getItem(0)==null);
+        ItemStack extra=new ItemStack(Material.DIAMOND,1);many.cursor=extra;
+        Click extraDeposit=new Click(many.open,many.open,many.proxy,0,false,false);extraDeposit.cursor=extra;
+        gui.onClick(extraDeposit);scheduler.drain();
+        check("empty page accepts a new draft",extraDeposit.cancelled && many.cursor==null
+                && service.listingsOf(many.id).stream().anyMatch(AhListing::isDraft));
+        sign.onSign(signEvent(many,0,"1.50"));scheduler.drain();
+        check("new page deposit publishes",service.listingsOf(many.id).stream().anyMatch(a -> a.isLiveAt(System.currentTimeMillis())));
+        testVirtualSignSafety(world,scheduler,sign);
+        testAuctionPercentGui(dir,world,scheduler,messages,plugin);
+        testAuctionLocking(world,messages);
+        world.fakeBlock=false;
+    }
+    private static void testVirtualSignSafety(TestWorld world, FakeScheduler scheduler,
+            dev.superseller.veltryx.util.VirtualSignPrompt sign) {
+        PlayerState player=new PlayerState(world.proxy,"SignRace");
+        int writes=world.blockWrites;int[] oldCallbacks={0},newCallbacks={0};
+        TestTileState tile=new TestTileState();world.blockState=tile;
+        sign.ask(player.proxy,"old",input -> oldCallbacks[0]++,() -> oldCallbacks[0]++);scheduler.drain();
+        var oldPosition=player.signPosition;
+        sign.ask(player.proxy,"new",input -> newCallbacks[0]++,() -> newCallbacks[0]++);scheduler.drain();
+        var newPosition=player.signPosition;
+        check("successive virtual sign sessions use different positions",oldPosition.blockX()!=newPosition.blockX()
+                || oldPosition.blockY()!=newPosition.blockY() || oldPosition.blockZ()!=newPosition.blockZ());
+        check("retiring sign restores original block entity data",player.tileUpdates==1 && player.lastTileUpdate==tile);
+        var late=new io.papermc.paper.event.packet.UncheckedSignChangeEvent(player.proxy,
+                io.papermc.paper.math.Position.block(oldPosition.blockX(),oldPosition.blockY(),oldPosition.blockZ()),
+                org.bukkit.block.sign.Side.FRONT,List.of(Component.text("old reply")));
+        sign.onSign(late);scheduler.drain();
+        check("delayed old sign packet is cancelled",late.isCancelled());
+        eq("delayed old packet cannot complete new prompt",newCallbacks[0],0);
+        eq("cancelled old session does not invoke its callback",oldCallbacks[0],0);
+        var current=signEvent(player,0,"new reply");sign.onSign(current);scheduler.drain();
+        check("current sign packet is cancelled and processed",current.isCancelled());
+        eq("only current sign callback runs",newCallbacks[0],1);
+        eq("block entity is restored after completion",player.tileUpdates,2);
+        var duplicate=signEvent(player,0,"duplicate");sign.onSign(duplicate);scheduler.drain();
+        check("late duplicate packet cannot reach a real sign",duplicate.isCancelled());
+        eq("late duplicate cannot repeat callback",newCallbacks[0],1);
+        sign.ask(player.proxy,"inventory",input -> newCallbacks[0]++,() -> newCallbacks[0]++);scheduler.drain();
+        sign.onInventoryOpen(new org.bukkit.event.inventory.InventoryOpenEvent() {
+            @Override public HumanEntity getPlayer(){return player.proxy;}
+        });
+        var superseded=signEvent(player,0,"superseded");sign.onSign(superseded);scheduler.drain();
+        check("opening another inventory retires pending virtual sign",superseded.isCancelled() && newCallbacks[0]==1);
+
+        int[] accepted={0}, cancelled={0};
+        sign.ask(player.proxy,"sides",input -> accepted[0]++,() -> cancelled[0]++);scheduler.drain();
+        var at=player.signPosition;
+        var back=new io.papermc.paper.event.packet.UncheckedSignChangeEvent(player.proxy,
+                io.papermc.paper.math.Position.block(at.blockX(),at.blockY(),at.blockZ()),
+                org.bukkit.block.sign.Side.BACK,List.of(Component.text("wrong side")));
+        sign.onSign(back);scheduler.drain();
+        check("wrong-side sign packet is intercepted",back.isCancelled());
+        check("wrong-side sign packet never completes the prompt",accepted[0]==0 && cancelled[0]==0);
+        sign.onSign(signEvent(player,0,"right side"));scheduler.drain();
+        check("valid front-side reply still works",accepted[0]==1 && cancelled[0]==0);
+
+        sign.ask(player.proxy,"external cancellation",input -> accepted[0]++,() -> cancelled[0]++);scheduler.drain();
+        var blocked=signEvent(player,0,"must not apply");blocked.setCancelled(true);sign.onSign(blocked);scheduler.drain();
+        check("previously cancelled sign input is never accepted",accepted[0]==1 && cancelled[0]==1);
+        check("cancelled packet still restores tile data",player.lastTileUpdate==tile);
+
+        // At a chunk corner there are only 48 nearby positions in the loaded
+        // chunk, across three heights. Exhaust them and fail closed rather than
+        // allowing a delayed packet to become a new price or setting.
+        PlayerState corner=new PlayerState(world.proxy,"SignCorner");
+        corner.locationOverride=new Location(world.proxy,96,64,192);
+        var burst=new dev.superseller.veltryx.util.VirtualSignPrompt();
+        Set<String> used=new HashSet<>(); int[] burstCancelled={0},burstAccepted={0};
+        io.papermc.paper.math.Position firstPosition=null;
+        for(int i=0;i<48;i++) {
+            burst.ask(corner.proxy,"burst",input -> burstAccepted[0]++,() -> burstCancelled[0]++);scheduler.drain();
+            var p=corner.signPosition;
+            if(firstPosition==null) firstPosition=p;
+            check("burst prompt stays in player's loaded chunk",(p.blockX()>>4)==6 && (p.blockZ()>>4)==12);
+            check("burst prompt never reuses a retired position",used.add(p.blockX()+":"+p.blockY()+":"+p.blockZ()));
+        }
+        corner.signOpened=false;
+        burst.ask(corner.proxy,"overflow",input -> burstAccepted[0]++,() -> burstCancelled[0]++);scheduler.drain();
+        check("exhausted virtual-sign pool refuses reuse",!corner.signOpened && burstCancelled[0]==1);
+        var delayed=new io.papermc.paper.event.packet.UncheckedSignChangeEvent(corner.proxy,
+                io.papermc.paper.math.Position.block(firstPosition.blockX(),firstPosition.blockY(),firstPosition.blockZ()),
+                org.bukkit.block.sign.Side.FRONT,List.of(Component.text("old price")));
+        burst.onSign(delayed);scheduler.drain();
+        check("retired burst packet cannot complete another prompt",delayed.isCancelled() && burstAccepted[0]==0);
+
+        PlayerState traveler=new PlayerState(world.proxy,"DimensionTraveler");
+        var worldChange=new dev.superseller.veltryx.util.VirtualSignPrompt();int[] travelAccepted={0};
+        worldChange.ask(traveler.proxy,"old world",input -> travelAccepted[0]++,() -> {});scheduler.drain();
+        var oldWorldPos=traveler.signPosition;
+        TestWorld destination=new TestWorld();destination.fakeBlock=true;
+        traveler.worldOverride=destination.proxy;
+        var oldWorldPacket=new io.papermc.paper.event.packet.UncheckedSignChangeEvent(traveler.proxy,
+                io.papermc.paper.math.Position.block(oldWorldPos.blockX(),oldWorldPos.blockY(),oldWorldPos.blockZ()),
+                org.bukkit.block.sign.Side.FRONT,List.of(Component.text("stale world")));
+        worldChange.onSign(oldWorldPacket);scheduler.drain();
+        check("old-world packet cannot modify a same-coordinate sign in the new world",oldWorldPacket.isCancelled() && travelAccepted[0]==0);
+        worldChange.cancelPending(traveler.proxy);
+        worldChange.ask(traveler.proxy,"new world",input -> travelAccepted[0]++,() -> {});scheduler.drain();
+        var newWorldPos=traveler.signPosition;
+        check("new-world prompt does not reuse retired coordinates",oldWorldPos.blockX()!=newWorldPos.blockX()
+                || oldWorldPos.blockY()!=newWorldPos.blockY() || oldWorldPos.blockZ()!=newWorldPos.blockZ());
+        worldChange.onSign(oldWorldPacket);scheduler.drain();
+        check("old-world reply cannot complete new-world prompt",travelAccepted[0]==0);
+        worldChange.onSign(signEvent(traveler,0,"new world reply"));scheduler.drain();
+        eq("new-world prompt still accepts its own reply",travelAccepted[0],1);
+
+        PlayerState unloaded=new PlayerState(world.proxy,"UnloadedChunk");
+        var failClosed=new dev.superseller.veltryx.util.VirtualSignPrompt();int[] unloadedCancelled={0};
+        world.chunkLoaded=false;
+        failClosed.ask(unloaded.proxy,"unloaded",input -> {},() -> unloadedCancelled[0]++);scheduler.drain();
+        check("unloaded chunk never opens a virtual sign",!unloaded.signOpened && unloadedCancelled[0]==1);
+        world.chunkLoaded=true;
+        PlayerState vanishedChunk=new PlayerState(world.proxy,"UnloadedAfterOpen");
+        var unloadedRestore=new dev.superseller.veltryx.util.VirtualSignPrompt();
+        unloadedRestore.ask(vanishedChunk.proxy,"restore",input -> {},() -> {});scheduler.drain();
+        int readsBeforeUnload=world.blockReads,updatesBeforeUnload=vanishedChunk.tileUpdates;
+        world.chunkLoaded=false;unloadedRestore.cancelPending(vanishedChunk.proxy);scheduler.drain();
+        check("restoration never loads an unloaded chunk",world.blockReads==readsBeforeUnload
+                && vanishedChunk.tileUpdates==updatesBeforeUnload);
+        world.chunkLoaded=true;
+
+        PlayerState moving=new PlayerState(world.proxy,"RegionMove");
+        var crossRegion=new dev.superseller.veltryx.util.VirtualSignPrompt();
+        crossRegion.ask(moving.proxy,"region",input -> {},() -> {});scheduler.drain();
+        int oldReads=world.blockReads,oldUpdates=moving.tileUpdates;
+        try {
+            Bukkit.testRegionOwnership=(x,z) -> false;Bukkit.testEntityOwnership=entity -> false;
+            crossRegion.cancelPending(moving.proxy);
+            eq("cross-region restore does not read another region inline",world.blockReads,oldReads);
+            check("cross-region restore schedules block read",!scheduler.tasks.isEmpty());
+            Bukkit.testRegionOwnership=(x,z) -> true;scheduler.tasks.removeFirst().run();
+            eq("cross-region restore reads in location task",world.blockReads,oldReads+1);
+            eq("cross-region restore does not message entity on block region",moving.tileUpdates,oldUpdates);
+            Bukkit.testEntityOwnership=entity -> true;scheduler.drain();
+            eq("cross-region restore returns tile update on player task",moving.tileUpdates,oldUpdates+1);
+        } finally { Bukkit.testRegionOwnership=null;Bukkit.testEntityOwnership=null; }
+        eq("no sign prompt changes a world block",world.blockWrites,writes);
+        world.blockState=null;
+    }
+    private static final class TestTileContainerState implements io.papermc.paper.block.TileStateInventoryHolder,
+            org.bukkit.block.TestSnapshotCopy {
+        final TestPdc data=new TestPdc(); final TestInventory inventory=new TestInventory(this,27);
+        public PersistentDataContainer getPersistentDataContainer(){return data;}
+        public org.bukkit.block.Block getBlock(){return null;}
+        public boolean update(boolean force,boolean physics){return true;}
+        public Inventory getInventory(){throw new IllegalStateException("live inventory must not be read");}
+        public Inventory getSnapshotInventory(){return inventory;}
+        public org.bukkit.block.BlockState testCopy(){
+            TestTileContainerState copy=new TestTileContainerState();copy.data.map.putAll(data.map);
+            for(int i=0;i<inventory.getSize();i++) if(inventory.getItem(i)!=null) copy.inventory.setItem(i,inventory.getItem(i).clone());
+            return copy;
+        }
+    }
+    private static final class TestLootContainerState implements org.bukkit.block.BlockState,
+            org.bukkit.block.TestSnapshotCopy, InventoryHolder, org.bukkit.loot.Lootable {
+        public org.bukkit.loot.LootTable getLootTable(){return (random, context) -> List.of();}
+        public org.bukkit.block.Block getBlock(){return null;}
+        public boolean update(boolean force,boolean physics){return true;}
+        public Inventory getInventory(){throw new IllegalStateException("deferred loot must not be opened");}
+        public org.bukkit.block.BlockState testCopy(){return new TestLootContainerState();}
+    }
+    private static final class TestOpaqueState implements org.bukkit.block.BlockState, org.bukkit.block.TestSnapshotCopy {
+        public org.bukkit.block.Block getBlock(){return null;} public boolean update(boolean force,boolean physics){return true;}
+        public org.bukkit.block.BlockState testCopy(){return new TestOpaqueState();}
+    }
+    private static final class TestTileState implements org.bukkit.block.TileState {
+        final TestPdc data=new TestPdc();
+        public PersistentDataContainer getPersistentDataContainer(){return data;}
+        public org.bukkit.block.Block getBlock(){return null;}
+        public boolean update(boolean force,boolean physics){return true;}
+    }
+    private static void testAuctionPercentGui(Path dir, TestWorld world, FakeScheduler scheduler, Messages messages, FakePlugin plugin) {
+        PlayerState seller=new PlayerState(world.proxy,"PercentSeller"), buyer=new PlayerState(world.proxy,"PercentBuyer");
+        BalanceData data=new BalanceData();var config=new VeltryxConfig(new YamlConfiguration());
+        var economy=new EconomyService(data.proxy,config);var service=new AhService(data.proxy,economy,messages,config);
+        var prefs=new PreferencesStore(dir.resolve("percent-gui.properties"),LOG);
+        var sign=new dev.superseller.veltryx.util.VirtualSignPrompt();
+        var settings=new SettingsGui(prefs,new SettingsListener(prefs,plugin),messages,sign);
+        settings.open(buyer.proxy);scheduler.drain();
+        Click blockedSetting=new Click(buyer.open,buyer.open,buyer.proxy,22,false,false);blockedSetting.cancelled=true;
+        settings.onClick(blockedSetting);scheduler.drain();
+        eq("cancelled settings click does not change preference",prefs.get(buyer.id).auctionConfirmation(),PreferencesStore.ConfirmationMode.ON);
+        buyer.allowSettings=false;settings.onClick(new Click(buyer.open,buyer.open,buyer.proxy,22,false,false));scheduler.drain();
+        eq("revoked settings permission prevents changes",prefs.get(buyer.id).auctionConfirmation(),PreferencesStore.ConfirmationMode.ON);
+        buyer.allowSettings=true;
+        settings.onClick(new Click(buyer.open,buyer.open,buyer.proxy,22,false,false));scheduler.drain();
+        eq("settings cycles confirmation on to off",prefs.get(buyer.id).auctionConfirmation(),PreferencesStore.ConfirmationMode.OFF);
+        settings.onClick(new Click(buyer.open,buyer.open,buyer.proxy,22,false,false));scheduler.drain();
+        check("settings opens virtual sign to enter percentage",buyer.signOpened);
+        sign.onSign(signEvent(buyer,0,"25"));scheduler.drain();
+        eq("settings stores percentage mode",prefs.get(buyer.id).auctionConfirmation(),PreferencesStore.ConfirmationMode.PERCENT);
+        eq("settings stores entered percentage",prefs.get(buyer.id).auctionPercent(),25);
+        settings.onClick(new Click(buyer.open,buyer.open,buyer.proxy,22,true,false));scheduler.drain();
+        sign.onSign(signEvent(buyer,0,"101"));scheduler.drain();
+        eq("invalid percentage does not change preference",prefs.get(buyer.id).auctionPercent(),25);
+        var gui=new dev.superseller.veltryx.market.AuctionGui(service,economy,messages,prefs,sign);
+        economy.setBalanceExact(buyer.id,buyer.name,BigInteger.valueOf(1000));
+        seller.inventory.setItemInMainHand(new ItemStack(Material.STONE));service.listHeldItem(seller.proxy,BigInteger.valueOf(249));
+        gui.open(buyer.proxy,false,0);scheduler.drain();auctionClick(gui,buyer,scheduler,0,false,false);
+        eq("percentage mode buys below threshold without confirmation",economy.getBalanceExact(buyer.id),BigInteger.valueOf(751));
+        economy.setBalanceExact(buyer.id,buyer.name,BigInteger.valueOf(2000));
+        seller.inventory.setItemInMainHand(new ItemStack(Material.DIAMOND));service.listHeldItem(seller.proxy,BigInteger.valueOf(250));
+        gui.open(buyer.proxy,false,0);scheduler.drain();
+        economy.setBalanceExact(buyer.id,buyer.name,BigInteger.valueOf(1000));
+        auctionClick(gui,buyer,scheduler,0,false,false);
+        eq("percentage mode checks current balance at exact boundary",buyer.open.getSize(),27);
+        eq("percentage confirmation has not charged buyer",economy.getBalanceExact(buyer.id),BigInteger.valueOf(1000));
+        auctionClick(gui,buyer,scheduler,11,false,false);
+        eq("percentage confirmed purchase is charged once",economy.getBalanceExact(buyer.id),BigInteger.valueOf(750));
+    }
+
+    private static void testAuctionLocking(TestWorld world, Messages messages) throws Exception {
+        PlayerState seller=new PlayerState(world.proxy,"LockSeller"), buyer=new PlayerState(world.proxy,"LockBuyer");
+        BalanceData data=new BalanceData();var config=new VeltryxConfig(new YamlConfiguration());
+        var economy=new EconomyService(data.proxy,config);var market=new AhService(data.proxy,economy,messages,config);
+        var preference=PreferencesStore.Preferences.DEFAULT.withAuction(PreferencesStore.ConfirmationMode.PERCENT,25);
+        var oldOnline=Bukkit.testOnlinePlayers;Bukkit.testOnlinePlayers=List.of();
+        var pool=java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            for(int i=0;i<12;i++) {
+                economy.setBalanceExact(buyer.id,buyer.name,BigInteger.valueOf(1000));
+                economy.setBalanceExact(seller.id,seller.name,BigInteger.ZERO);
+                seller.inventory.setItemInMainHand(new ItemStack(Material.DIAMOND));
+                var made=market.listHeldItem(seller.proxy,BigInteger.valueOf(250));
+                AhListing expected=data.listings.get(made.values().get("id"));
+                var start=new java.util.concurrent.CountDownLatch(1);
+                var attempt=pool.submit(() -> { start.await();return market.buyOrConfirm(buyer.proxy,expected,preference); });
+                var deposit=pool.submit(() -> { start.await();return economy.depositExact(buyer.id,buyer.name,BigInteger.valueOf(1000)); });
+                start.countDown();
+                var decision=attempt.get(5,java.util.concurrent.TimeUnit.SECONDS);
+                deposit.get(5,java.util.concurrent.TimeUnit.SECONDS);
+                if (decision.confirmationRequired()) {
+                    check("concurrent balance change cannot bypass required confirmation",market.liveListings(System.currentTimeMillis()).contains(expected)
+                            && economy.getBalanceExact(buyer.id).equals(BigInteger.valueOf(2000)));
+                    check("unconfirmed concurrent listing remains reclaimable",market.reclaim(seller.proxy,expected.id()).ok());
+                } else {
+                    check("concurrent balance change makes an atomic immediate purchase",decision.result().ok()
+                            && economy.getBalanceExact(buyer.id).equals(BigInteger.valueOf(1750)));
+                    eq("concurrent immediate purchase pays seller once",economy.getBalanceExact(seller.id),BigInteger.valueOf(250));
+                }
+            }
+        } finally { pool.shutdownNow(); Bukkit.testOnlinePlayers=oldOnline; }
+    }
+
+    private static void auctionClick(dev.superseller.veltryx.market.AuctionGui gui, PlayerState state, FakeScheduler scheduler,
+                                     int slot, boolean right, boolean shift) {
+        Click click=new Click(state.open,state.open,state.proxy,slot,right,shift);gui.onClick(click);scheduler.drain();
+    }
+    private static io.papermc.paper.event.packet.UncheckedSignChangeEvent signEvent(PlayerState state,int dx,String text) {
+        var p=state.signPosition;
+        return new io.papermc.paper.event.packet.UncheckedSignChangeEvent(state.proxy,
+                io.papermc.paper.math.Position.block(p.blockX()+dx,p.blockY(),p.blockZ()),org.bukkit.block.sign.Side.FRONT,List.of(Component.text(text)));
     }
 
     private static ItemStack potionItem(Material material, PotionType type) {
@@ -1110,30 +1730,27 @@ public final class Round12Test {
         org.bukkit.command.Command orders = new org.bukkit.command.Command(){@Override public String getName(){return "orders";}};
         command.onCommand(buyer.proxy, orders, "orders", new String[0]); scheduler.drain();
         click(gui, buyer, scheduler, 51, false, false); click(gui, buyer, scheduler, 4, false, false);
-        List<Material> choices = Arrays.stream(Material.values()).filter(m -> !m.isLegacy() && m.isItem() && m != Material.AIR)
-                .sorted(Comparator.comparing(Material::name)).toList();
-        int index = choices.indexOf(Material.SPAWNER);
-        check("order picker includes spawner among all item materials", index >= 0);
+        List<Material> choices = Arrays.stream(Material.values()).filter(m -> !m.isLegacy() && m.isItem()
+                && m != Material.AIR && m != Material.SPAWNER).sorted(Comparator.comparing(Material::name)).toList();
+        check("spawners excluded from order picker",!choices.contains(Material.SPAWNER));
+        int index = choices.indexOf(Material.WHEAT);
         for (int i = 0; i < index / 45; i++) click(gui, buyer, scheduler, 53, false, false);
-        eq("order picker displays selected late-page material", buyer.open.getItem(index % 45).getType(), Material.SPAWNER);
+        eq("order picker displays selected late-page item", buyer.open.getItem(index % 45).getType(), Material.WHEAT);
         click(gui, buyer, scheduler, index % 45, false, false);
-        eq("order creation selects the chosen material", buyer.open.getItem(4).getType(), Material.SPAWNER);
+        eq("order creation selects ordinary item", buyer.open.getItem(4).getType(), Material.WHEAT);
         click(gui, buyer, scheduler, 49, false, false);
         BuyOrder order = data.orders.values().iterator().next();
-        eq("plain spawner order can be created", order.material(), "SPAWNER");
+        eq("ordinary order remains available", order.material(), "WHEAT");
+        eq("new spawner order is refused", service.create(buyer.proxy,"SPAWNER",1,100).templateKey(),"spawner.auction-only");
         var factory = new dev.superseller.veltryx.spawner.SpawnerItems(new FakePlugin(Path.of(".")));
         var identity = new dev.superseller.veltryx.spawner.SpawnerItems.Identity(UUID.randomUUID(), dev.superseller.veltryx.spawner.SpawnerType.COW);
-        ItemStack custom = factory.create(identity);
-        seller.inventory.setItem(0, custom);
-        eq("custom spawner is not counted for a plain material order", OrderService.heldCount(seller.proxy, "SPAWNER"), 0);
-        eq("custom spawner cannot be stripped by an order", service.fill(seller.proxy, order.id(), 1).templateKey(), "order.no-metadata");
-        eq("rejected custom spawner keeps identity", factory.identity(seller.inventory.getItem(0)), identity);
-        seller.inventory.setItem(1, new ItemStack(Material.SPAWNER, 1));
-        eq("eligible plain spawner is counted", OrderService.heldCount(seller.proxy, "SPAWNER"), 1);
-        check("plain spawner fills while custom spawner remains", service.fill(seller.proxy, order.id(), 1).ok());
-        eq("plain fill does not consume custom identity", factory.identity(seller.inventory.getItem(0)), identity);
-        check("plain spawner is claimable", service.claim(buyer.proxy, order.id()).ok());
-        check("plain claim does not create custom identity", factory.identity(buyer.inventory.last(Material.SPAWNER)) == null);
+        ItemStack custom = factory.create(identity); seller.inventory.setItem(0, custom);
+        BuyOrder legacy = new BuyOrder("legacy-spawner",buyer.id,buyer.name,"SPAWNER",2,0,100,1,System.currentTimeMillis()+100000,false);
+        data.orders.put(legacy.id(),legacy);
+        eq("old spawner order cannot be filled",service.fill(seller.proxy,legacy.id(),1).templateKey(),"spawner.auction-only");
+        eq("custom spawner is not counted",OrderService.heldCount(seller.proxy,"SPAWNER"),0);
+        eq("rejected spawner keeps identity",factory.identity(seller.inventory.getItem(0)),identity);
+        check("old spawner order can still be cancelled",service.cancel(buyer.proxy,legacy.id()).ok());
         scheduler.drain();
     }
 
@@ -1324,10 +1941,15 @@ public final class Round12Test {
         } finally {shopLog.setLevel(oldLevel);}
     }
 
-    private static final class TestContainerState implements org.bukkit.block.BlockState, InventoryHolder {
+    private static final class TestContainerState implements org.bukkit.block.BlockState, org.bukkit.block.TestSnapshotCopy, InventoryHolder {
         final TestInventory inventory=new TestInventory(this,27);
         public org.bukkit.block.Block getBlock(){return null;}public boolean update(boolean force,boolean physics){return true;}
         public Inventory getInventory(){return inventory;}
+        public org.bukkit.block.BlockState testCopy() {
+            TestContainerState copy=new TestContainerState();
+            for(int i=0;i<inventory.getSize();i++) if(inventory.getItem(i)!=null) copy.inventory.setItem(i,inventory.getItem(i).clone());
+            return copy;
+        }
     }
 
     private static void testHomeSlots(Path dir, TestWorld world, FakeScheduler scheduler, Messages messages) throws Exception {
@@ -2305,6 +2927,7 @@ public final class Round12Test {
         public <T,Z> void set(NamespacedKey k, PersistentDataType<T,Z> t, Z v) { map.put(k,v); }
         @SuppressWarnings("unchecked") public <T,Z> Z get(NamespacedKey k, PersistentDataType<T,Z> t) { return (Z)map.get(k); }
         @SuppressWarnings("unchecked") public <T,Z> T getOrDefault(NamespacedKey k, PersistentDataType<T,Z> t, T def) { return (T)map.getOrDefault(k,def); }
+        public java.util.Set<NamespacedKey> getKeys() { return java.util.Set.copyOf(map.keySet()); }
         public void remove(NamespacedKey k) { map.remove(k); }
         public <T,Z> boolean has(NamespacedKey k, PersistentDataType<T,Z> t) { return map.containsKey(k); }
         public boolean has(NamespacedKey k) { return map.containsKey(k); }
@@ -2313,10 +2936,11 @@ public final class Round12Test {
         final UUID id=UUID.randomUUID(); final TestInventory inventory=new TestInventory(null, 36); final TestPdc pdc=new TestPdc();
         final Map<PotionEffectType,PotionEffect> effects=new HashMap<>(); final World world; final Player proxy; final String name;
         Inventory open; TestAnvilView anvil; ItemStack cursor; Scoreboard board; Player killer;
+        io.papermc.paper.math.Position signPosition; org.bukkit.block.TileState lastTileUpdate; int tileUpdates;
         final List<String> messages=new ArrayList<>();
-        boolean allowHome=true, allowShop=true, allowSell=true, allowShard=true, allowAh=true, allowOrder=true, signOpened, inWater, inRain, teleportSuccess=true, online=true;
+        boolean allowHome=true, allowShop=true, allowSell=true, allowShard=true, allowAh=true, allowOrder=true, allowSettings=true, signOpened, inWater, inRain, teleportSuccess=true, online=true;
         boolean active, sneaking, vehicle, onGround, externalCooldown, dead;
-        Location locationOverride; final Set<org.bukkit.permissions.PermissionAttachmentInfo> permissions = new HashSet<>();
+        Location locationOverride; World worldOverride; final Set<org.bukkit.permissions.PermissionAttachmentInfo> permissions = new HashSet<>();
         EquipmentSlot activeHand, damagedHand; ItemStack activeItem; GameMode gameMode=GameMode.SURVIVAL;
         org.bukkit.util.Vector velocity=new org.bukkit.util.Vector(0,0,0);
         int blockChanges, riptides, durabilityUses, sounds, chargeStarts, velocityChanges, itemUses, spinTicks;
@@ -2329,17 +2953,18 @@ public final class Round12Test {
         public Object invoke(Object o, Method m, Object[] a) {
             return switch(m.getName()) {
                 case "getUniqueId" -> id; case "getName" -> name; case "isOnline" -> online;
-                case "hasPermission" -> switch ((String)a[0]) { case "veltryx.home" -> allowHome; case "veltryx.shop" -> allowShop; case "veltryx.sell" -> allowSell; case "veltryx.shards" -> allowShard; case "veltryx.ah" -> allowAh; case "veltryx.order" -> allowOrder; default -> true; };
+                case "hasPermission" -> switch ((String)a[0]) { case "veltryx.home" -> allowHome; case "veltryx.shop" -> allowShop; case "veltryx.sell" -> allowSell; case "veltryx.shards" -> allowShard; case "veltryx.ah" -> allowAh; case "veltryx.order" -> allowOrder; case "veltryx.settings" -> allowSettings; default -> true; };
                 case "sendMessage" -> { if(a!=null && a.length>0) messages.add(a[0] instanceof StubComponent c ? c.content : String.valueOf(a[0])); yield null; }
                 case "getKiller" -> killer; case "setScoreboard" -> { board=(Scoreboard)a[0]; yield null; }
                 case "getScoreboard" -> board; case "getGameMode" -> gameMode;
                 case "playSound" -> { sounds++; lastSound=(String)a[1]; yield null; }
                 case "setItemOnCursor" -> { cursor=(ItemStack)a[0]; yield null; }
-                case "openVirtualSign" -> { signOpened=true; yield null; }
+                case "openVirtualSign" -> { signOpened=true; signPosition=(io.papermc.paper.math.Position)a[0]; yield null; }
                 case "sendBlockChange" -> { blockChanges++; yield null; }
-                case "getInventory" -> inventory; case "getWorld" -> world;
+                case "sendBlockUpdate" -> { tileUpdates++; lastTileUpdate=(org.bukkit.block.TileState)a[1]; yield null; }
+                case "getInventory" -> inventory; case "getWorld" -> worldOverride == null ? world : worldOverride;
                 case "getEffectivePermissions" -> permissions;
-                case "getLocation" -> locationOverride != null ? locationOverride : new Location(world,100,64,200) { @Override public org.bukkit.util.Vector getDirection(){return new org.bukkit.util.Vector(0,0,1);} };
+                case "getLocation" -> locationOverride != null ? locationOverride : new Location(worldOverride == null ? world : worldOverride,100,64,200) { @Override public org.bukkit.util.Vector getDirection(){return new org.bukkit.util.Vector(0,0,1);} };
                 case "getVelocity" -> velocity.clone();
                 case "setVelocity" -> { velocity=((org.bukkit.util.Vector)a[0]).clone(); velocityChanges++; yield null; }
                 case "isInWater" -> inWater; case "isInRain" -> inRain;
@@ -2410,7 +3035,11 @@ public final class Round12Test {
         }
     }
     private static final class Death extends org.bukkit.event.entity.PlayerDeathEvent {
-        final Player player; Death(Player p) { player=p; } @Override public Player getEntity() { return player; }
+        final Player player; final org.bukkit.entity.Entity cause;
+        Death(Player p) { this(p, p.getKiller()); }
+        Death(Player p, org.bukkit.entity.Entity cause) { player=p; this.cause=cause; }
+        @Override public Player getEntity() { return player; }
+        @Override public org.bukkit.damage.DamageSource getDamageSource() { return () -> cause; }
     }
     private static final class TestBoard implements Scoreboard {
         TestObjective objective; final Map<String,TestObjective> objectives=new HashMap<>(); int teamCalls;
@@ -2448,6 +3077,10 @@ public final class Round12Test {
         @Override public HumanEntity getWhoClicked() { return player; } @Override public int getSlot() { return slot; }
         @Override public boolean isRightClick() { return right; } @Override public boolean isShiftClick() { return shift; }
         @Override public ClickType getClick() { return shift ? (right ? ClickType.SHIFT_RIGHT : ClickType.SHIFT_LEFT) : (right ? ClickType.RIGHT : ClickType.LEFT); }
+        @Override public InventoryView getView() { return new InventoryView() {
+            public Inventory getTopInventory(){return top;} public Inventory getBottomInventory(){return player.getInventory();}
+            public ItemStack getCursor(){return cursor;} public void setCursor(ItemStack item){cursor=item;player.setItemOnCursor(item);}
+        }; }
         @Override public void setCancelled(boolean b) { cancelled=b; } @Override public boolean isCancelled() { return cancelled; }
     }
     private static final class Close extends InventoryCloseEvent {
@@ -2531,23 +3164,26 @@ public final class Round12Test {
     private static final class TestMap implements MapView { int x,z; Scale scale; public void setScale(Scale s){scale=s;} public void setCenterX(int x){this.x=x;} public void setCenterZ(int z){this.z=z;} }
     private static final class TestWorld implements InvocationHandler {
         final World proxy=(World)Proxy.newProxyInstance(World.class.getClassLoader(),new Class<?>[]{World.class},this);
-        boolean findStructure=true, findUnexplored, fakeBlock, unlimitedDrop; int breaks, riptideSounds; Material blockType=Material.STONE; UUID dropOwner; ItemStack dropped;
+        boolean findStructure=true, findUnexplored, fakeBlock, unlimitedDrop, chunkLoaded=true; int breaks, riptideSounds, blockWrites, blockReads; Material blockType=Material.STONE; UUID dropOwner; ItemStack dropped;
         String lastRiptideSound; SoundCategory lastRiptideCategory;
-        final List<String> searched=new ArrayList<>(); TestMap lastMap;
+        final List<String> searched=new ArrayList<>(); TestMap lastMap; org.bukkit.block.BlockState blockState;
         final org.bukkit.block.data.BlockData blockData = new org.bukkit.block.data.BlockData() { public org.bukkit.block.data.BlockData clone(){return this;} };
         final org.bukkit.block.Block block = (org.bukkit.block.Block)Proxy.newProxyInstance(org.bukkit.block.Block.class.getClassLoader(),new Class<?>[]{org.bukkit.block.Block.class},
                 (o,m,a) -> switch(m.getName()) {
-                    case "getBlockData" -> blockData; case "getType" -> blockType; case "getWorld" -> proxy;
+                    case "getBlockData" -> blockData; case "getType" -> blockType; case "getWorld" -> proxy; case "getState" -> blockState;
                     case "getX" -> 100; case "getY" -> 64; case "getZ" -> 200;
                     case "getLocation" -> new Location(proxy, 100, 64, 200);
                     case "breakNaturally" -> { breaks++; yield true; }
+                    case "setType" -> { blockWrites++; yield null; }
                     default -> defaultValue(m.getReturnType());
                 });
         public Object invoke(Object o,Method m,Object[] a) {
             if(m.getName().equals("equals")) return o == a[0];
             if(m.getName().equals("hashCode")) return System.identityHashCode(o);
-            if(m.getName().equals("getBlockAt")) return fakeBlock ? block : null;
-            if(m.getName().equals("isChunkLoaded")) return true;
+            if(m.getName().equals("getBlockAt")) { blockReads++; return fakeBlock ? block : null; }
+            if(m.getName().equals("isChunkLoaded")) return chunkLoaded;
+            if(m.getName().equals("getMinHeight")) return -64;
+            if(m.getName().equals("getMaxHeight")) return 320;
             if(m.getName().equals("getName")) return "world";
             if(m.getName().equals("getSpawnLocation")) return new Location(proxy, 0, 80, 0);
             if(m.getName().equals("dropItemNaturally")) {

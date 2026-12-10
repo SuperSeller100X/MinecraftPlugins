@@ -31,6 +31,7 @@ public interface Player extends HumanEntity, OfflinePlayer, org.bukkit.command.C
     org.bukkit.inventory.InventoryView openInventory(Inventory inventory);
     CompletableFuture<Boolean> teleportAsync(Location location);
     void sendBlockChange(Location location, org.bukkit.block.data.BlockData block);
+    default void sendBlockUpdate(Location location, org.bukkit.block.TileState state) {}
     void hidePlayer(Plugin plugin, Player player);
     void showPlayer(Plugin plugin, Player player);
 }

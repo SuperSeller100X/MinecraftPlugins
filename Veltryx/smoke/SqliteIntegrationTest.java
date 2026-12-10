@@ -26,11 +26,53 @@ public final class SqliteIntegrationTest {
     public static void main(String[] args) throws Exception {
         Class.forName("org.sqlite.JDBC");
         Path dir=Files.createTempDirectory("veltryx-sqlite-integration-");
-        try { run(dir.resolve("old.db")); }
+        try { run(dir.resolve("old.db")); testBountyTransactions(dir.resolve("bounty.db")); }
         finally {try(var paths=Files.walk(dir)){paths.sorted(Comparator.reverseOrder()).forEach(p -> {try {Files.deleteIfExists(p);}catch(Exception ignored){}});}}
         System.out.println("SQLite integration: "+passed+" passed, "+failed+" failed.");
         if(failed>0)System.exit(1);
     }
+    private static void testBountyTransactions(Path file) throws Exception {
+        String url="jdbc:sqlite:"+file.toAbsolutePath();
+        Logger log=Logger.getLogger("sqlite-bounty-test");log.setLevel(java.util.logging.Level.OFF);
+        UUID payer=UUID.randomUUID(),victim=UUID.randomUUID(),killer=UUID.randomUUID();
+        BigInteger balance=new BigInteger("987654321098765432109876543210"), amount=new BigInteger("123456789012345678901234");
+        var config=new VeltryxConfig(new YamlConfiguration());
+        var store=new SqliteDataStore(file.toFile(),log);store.load();var economy=new EconomyService(store,config);
+        economy.setBalanceExact(payer,"Payer",balance);
+        try(Connection db=DriverManager.getConnection(url);Statement st=db.createStatement()) {
+            st.execute("CREATE TRIGGER deny_bounty BEFORE INSERT ON vel_bounties BEGIN SELECT RAISE(ABORT, 'blocked'); END");
+        }
+        boolean failed=false;try{economy.addBounty(payer,"Payer",victim,"Victim",amount);}catch(IllegalStateException expected){failed=true;}
+        check("SQLite failed bounty insert reported",failed);
+        eq("SQLite failed bounty insert rolls back account cache",economy.getBalanceExact(payer),balance);
+        eq("SQLite failed bounty insert leaves no bounty",store.bounty(victim),null);
+        var disk=new SqliteDataStore(file.toFile(),log);disk.load();
+        eq("SQLite failed bounty insert rolls back account on disk",disk.getBalanceExact(payer),balance);
+        eq("SQLite failed bounty insert leaves disk empty",disk.bounty(victim),null);disk.close();
+        try(Connection db=DriverManager.getConnection(url);Statement st=db.createStatement()){st.execute("DROP TRIGGER deny_bounty");}
+        check("SQLite bounty escrow succeeds",economy.addBounty(payer,"Payer",victim,"Victim",amount));
+        eq("SQLite bounty escrow debits exact cents",economy.getBalanceExact(payer),balance.subtract(amount));store.close();
+        store=new SqliteDataStore(file.toFile(),log);store.load();economy=new EconomyService(store,config);
+        eq("SQLite bounty survives restart",store.bounty(victim).amount(),amount);
+        try(Connection db=DriverManager.getConnection(url);Statement st=db.createStatement()) {
+            st.execute("CREATE TRIGGER deny_claim BEFORE DELETE ON vel_bounties BEGIN SELECT RAISE(ABORT, 'blocked'); END");
+        }
+        failed=false;try{economy.claimBounty(victim,killer,"Killer");}catch(IllegalStateException expected){failed=true;}
+        check("SQLite failed payout reported",failed);
+        eq("SQLite failed payout does not credit killer",economy.getBalanceExact(killer),BigInteger.ZERO);
+        eq("SQLite failed payout retains bounty cache",store.bounty(victim).amount(),amount);
+        disk=new SqliteDataStore(file.toFile(),log);disk.load();
+        eq("SQLite failed payout rolls back killer on disk",disk.getBalanceExact(killer),BigInteger.ZERO);
+        eq("SQLite failed payout retains bounty on disk",disk.bounty(victim).amount(),amount);disk.close();
+        try(Connection db=DriverManager.getConnection(url);Statement st=db.createStatement()){st.execute("DROP TRIGGER deny_claim");}
+        eq("SQLite pays full bounty",economy.claimBounty(victim,killer,"Killer"),amount);
+        eq("SQLite replay cannot pay twice",economy.claimBounty(victim,killer,"Killer"),BigInteger.ZERO);store.close();
+        disk=new SqliteDataStore(file.toFile(),log);disk.load();
+        eq("SQLite claim remains cleared",disk.bounty(victim),null);
+        eq("SQLite killer payout persists",disk.getBalanceExact(killer),amount);
+        eq("SQLite payer debit persists",disk.getBalanceExact(payer),balance.subtract(amount));disk.close();
+    }
+
     private static void run(Path file) throws Exception {
         String url="jdbc:sqlite:"+file.toAbsolutePath();
         UUID a=UUID.randomUUID(), b=UUID.randomUUID();
@@ -148,6 +190,9 @@ public final class SqliteIntegrationTest {
         var created=market.listHeldItem(seller,tradeTotal);check("SQLite marketplace lists held item",created.ok());
         String tradeId=created.values().get("id");
         check("SQLite marketplace clears only held stack",sellerInventory.getItemInMainHand()==null);
+        var pendingItem=new org.bukkit.inventory.ItemStack(org.bukkit.Material.DIAMOND,2);
+        var pendingMeta=pendingItem.getItemMeta();pendingMeta.displayName(new net.kyori.adventure.text.StubComponent("Pending item"));pendingItem.setItemMeta(pendingMeta);
+        var pending=market.createDraft(seller,pendingItem);check("SQLite creates reclaimable draft",pending.ok());String draftId=pending.values().get("id");
         store.close();
         SqliteDataStore restarted=new SqliteDataStore(file.toFile(),log); restarted.load();
         eq("SQLite home capacity survives restart",restarted.purchasedHomeSlots(a),2);
@@ -165,6 +210,11 @@ public final class SqliteIntegrationTest {
         eq("SQLite partial order escrow survives restart",order(restarted,"big-order").refundCents(),largeOrder.refundCents());
         var restartedEconomy=new EconomyService(restarted,config);
         var restartedMarket=new AhService(restarted,restartedEconomy,messages,config);
+        check("SQLite auction draft survives restart",listing(restarted,draftId).isDraft());
+        check("SQLite draft retains item data",restartedMarket.listingItem(listing(restarted,draftId)).isSimilar(pendingItem));
+        check("SQLite draft can be reclaimed after restart",restartedMarket.reclaim(seller,draftId).ok());
+        check("SQLite draft returns original item",sellerInventory.getItem(0).isSimilar(pendingItem));
+        sellerInventory.setItem(0,null);
         check("SQLite listing is still live after restart",!listing(restarted,tradeId).closed());
         check("SQLite marketplace buys listing after restart",restartedMarket.buy(buyer,tradeId).ok());
         var received=buyerInventory.getItem(0);

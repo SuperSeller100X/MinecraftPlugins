@@ -14,8 +14,8 @@ import org.bukkit.inventory.meta.Damageable;
  *       for much more than a plain one).</li>
  *   <li><b>Lost durability lowers the price</b>: the value scales with the
  *       remaining durability (a broken tool is worth almost nothing).</li>
- *   <li>The result is always strictly below the shop buy price, so a
- *       buy-enchant-sell loop can never print money.</li>
+ *   <li>If a caller supplies a shop buy price, the result is capped below it.
+ *       The independent /sell tray supplies no buy-price cap.</li>
  * </ul>
  *
  * Pure math (plus tiny Bukkit reads) so the smoke suite can verify it.

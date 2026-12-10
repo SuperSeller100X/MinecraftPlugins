@@ -18,7 +18,7 @@ public final class Players {
             return online;
         }
         OfflinePlayer offline = Bukkit.getOfflinePlayer(name);
-        return offline.hasPlayedBefore() || offline.isOnline() ? offline : null;
+        return offline != null && (offline.hasPlayedBefore() || offline.isOnline()) ? offline : null;
     }
 
     /** Best-known display name for an offline player. */

@@ -5,8 +5,8 @@
 Veltryx powers your server with one plugin: a custom **economy**, a serious
 **anti-cheat** (with anti-xray), a **custom ban system** (`/offend`, the
 DonutSMP-style one-hit ban), the **`/sus` investigation GUI** and a full
-**staff toolbox**, survival shop, player settings, homes, shard tools, and
-custom spawners.
+**staff toolbox**, player markets, bounties, player settings, homes, shard
+tools, and custom spawners.
 
 - Version: **vx-0.0.7-beta** · targets Paper API 26.3 and Java 25 ·
   `folia-supported: true`. The descriptor declares `api-version: 26.2`, but
@@ -34,90 +34,54 @@ restarts and shared by every future Veltryx module through the public
   multipliers are respectively **10³/10⁶/10⁹/10¹²/10¹⁵/10¹⁸/10²¹/10²⁴**.
   Balances and transfers use exact arbitrary-precision cents; untrusted amount
   inputs are limited to 160 characters and sub-cent results round half up.
-  Auction listings and buy orders also use exact, uncapped total prices; shop
-  catalogue prices retain their own bounds.
+  Auction listings, buy orders and bounties also use exact totals; individual
+  server sell prices have their own bounds.
 
-### 🛒 Shop, selling & QuickShop (`/shop`, `/sell`, `/quickshop`)
+### 🛒 Selling to the server (`/sell`)
 
-- The 26.3 catalogue has **1,530 survival-obtainable item types** in 11
-  configured categories, with positive default buy and sell prices. The
-  **Storage** view collects available chests, bundles, shulker boxes and other
-  storage items without creating duplicate prices. Elytra, the dragon egg,
-  operator-only and other unobtainable items are excluded; materials unknown
-  to the running server are filtered out.
-- `/shop` opens the category menu. The compass opens an anvil search field;
-  type a query and click its result. `/shop search <query>` also works. Search
-  accepts names or material IDs, words in any order, `*` for all items,
-  category filters such as `cat:tools`, and base-price filters such as
-  `buy<=50` and `sell>=1`. For example, `/shop search cat:tools sword diamond`.
-  Variant prices can differ from the base prices used by the filters. Submit
-  blank input to browse everything, or `cancel` to return to the menu. Exact
-  old default prompt messages update in memory; owners with customized search
-  prompts should revise any instructions that still refer to chat or signs.
-- Category pages display four rows of seven. In categories and search
-  results, **left-click to buy** or **right-click to sell**. Choose a quantity from 1 to 64, review the total, and click the
-  paper to confirm. `+1`, `+16` and `+32` adjust it (right-click to subtract);
-  the chest selects 64. Shop sales use matching **storage** items, not armor
-  or offhand. The preview displays the exact payout and up to eight selected
-  stack portions; changed items or prices invalidate the quote. Purchases also
-  reject a stale displayed price. The yellow shulker opens the separate tray.
-- `/sell` opens a **45-slot deposit tray**. Click a gray placeholder or
-  shift-click an item from inventory to add it, then click the green pane to
-  sell **only the deposited items**. An empty tray never scans your inventory.
-  Unsellable items, including filled bundles and container items, stay in the
-  tray; closing it returns them to inventory (overflow drops are owner-locked
-  and do not despawn). Empty containers before selling them. Payouts appear in
-  chat and the action bar. Close the tray before a plugin reload or stop; its
-  contents are not persisted through a crash.
-- Potion, splash, lingering and tipped-arrow forms share an effect picker;
-  choose ordinary, extended/redstone or upgraded/glowstone effects as
-  applicable. It shows the server's effect strength and duration, including
-  the normal lingering and arrow duration scales; splash duration is a direct
-  hit maximum and decreases with distance. Enchanted books require an
-  enchantment and level. Targeted `/shop` sales match the selected form and
-  variant: potions with additional custom effects or altered duration scales,
-  and books with multiple stored enchantments, are not selected by that
-  picker. They can still be placed deliberately in `/sell`, valued from their
-  base potion type or total enchantment levels.
-- Sale valuation uses the same catalogue, including stored book enchantments:
-  each enchantment level adds up to 12% of base value before safety caps, and
-  lost durability reduces it. Written books are supplied with a title, author
-  and page; ordinary filled maps cover the buyer's world. Named explorer maps
-  locate and mark the indicated structure or refund the purchase if none is
-  found. Structure lookup can take time.
-- Each player has **45 initially empty QuickShop slots**. Click a slot, search
-  (`*` browses all), select an item and any variant, choose an amount, then
-  save. Left-click the saved slot to buy that amount, right-click to edit, or
-  shift-right-click to clear. Saved slots use the **current** price, not a
-  cached price; if it changes while the menu is open, the purchase is refused
-  and the refreshed total must be reviewed. The old `quickshop.items` list is
-  retained for upgrades but is no longer used.
-- Ordinary prices are editable in `shop.yml`. Potion and tipped-arrow buy
-  prices instead use modeled brewing ingredients (three bottles per brew and
-  eight arrows per lingering potion); book buys use the enchantment and level
-  tiers in `ChoiceCatalog`. Their generic `buy` entry enables the material but
-  does not set each variant price. Potion/arrow sell prices use the modeled
-  ingredients and are scaled down when their effective configured base sell
-  is below the default. A zero sell disables trading except that the exact
-  **old buy-only defaults** are migrated in memory to the new positive sells.
-  An intentional zero indistinguishable from an old default will also migrate;
-  change that old default buy value as well if you need to keep it disabled.
-- Default prices reflect rarity; for example, deepslate emerald ore is
-  $64,000 to buy and $32,000 to sell, equal to four stacks of 64 enchanted
-  golden apples at their respective $250/$125 prices. On upgrade, 47 exact
-  unchanged old price pairs receive the rarity preset **in memory**. Edited
-  pairs remain yours, subject to safety caps. Set
-  `rarity-upgrade-defaults: false` in `shop.yml` to opt out of that preset
-  migration.
-- Base sales and enchantment bonuses are capped against the cheapest modeled
-  acquisition/recipe or blank-copy cost. The model covers 1,900+ expanded
-  recipes and selected conversions, Fortune and container returns, but **not
-  every trade, farm, datapack, plugin or game mechanic**. Server owners should
-  audit their economy. Custom very low prices may reduce effective sells to
-  zero. On-disk values remain unchanged by these runtime caps. Malformed or
-  unusable shop reloads are logged and leave the last valid catalogue active;
-  invalid entries and duplicate materials across categories are reported and
-  skipped.
+- `/sell` opens a **45-slot deposit tray**. Place or shift-click items into
+  the tray and click the green pane to sell **only the deposited items**. It
+  never scans the rest of your inventory. Unsold items are returned when you
+  close the tray; close it before reload or shutdown because tray contents
+  are not crash-persistent.
+- `plugins/Veltryx/sell-prices.yml` is the editable **material-to-base-price
+  list** in dollars per item. The bundled list covers every non-legacy item
+  material in the target Paper version, including non-survival items. A zero
+  price disables sale of that material. A missing material is unsellable and
+  never receives a generic fallback. A malformed or out-of-range price rejects
+  the reload and keeps the last valid list; if no valid list has loaded, sales
+  are disabled. Fix the file and run `/veltryx reload`. New materials from
+  future server versions must be priced explicitly. Defaults are starter
+  values, not a guarantee of a balanced economy; audit them for your server.
+- The payout is the sum of individual stack prices. Enchantments increase
+  their configured base; durability loss decreases it. Containers with items
+  inside are **returned** with the sellable contents removed; nested
+  containers are returned too, and protected or unpriced contents stay
+  inside. Empty containers themselves can be sold. If there is insufficient
+  room for all returned containers, the sale does not proceed. Unopened
+  loot-table containers must be opened first; their unknown contents are not
+  sold as if empty.
+- Spawners, shard tools, renamed or lore-bearing items, and items with plugin
+  tags, custom models, attributes or unbreakable data are not sold to the
+  server; list them in `/ah` instead. Named filled containers may still sell
+  eligible contents because the container itself is returned. Containers with
+  plugin identities or unknown block-entity data are left untouched. No
+  generic test can identify every untagged third-party custom item, so audit
+  other plugins' items before enabling sales. Sale credit and player inventory
+  are separate writes, so an abrupt crash between them can require review.
+- `/shop`, `/store`, `/quickshop` and `/qs` have been removed. The **shard
+  shop and spawner shop remain** available via `/shard shop` and `/shard spawners`.
+
+### 🎯 Bounties (`/bounty`)
+
+- `/bounty` opens the paginated player-head board; `/bounty <player>` checks
+  a target; `/bounty <player> add <amount>` adds money from your balance to
+  that player's bounty. Amounts are exact cents and multiple contributions add
+  together. The target must be known to the server and may be offline.
+- When a player is killed by another player, the killer receives the full
+  bounty and the bounty is cleared. Environmental, mob and self deaths, and
+  cancelled death events, leave it in place. Account and bounty changes are
+  persisted together in YAML or a SQLite transaction.
 
 ### ⚙️ Personal settings (`/settings`)
 
@@ -128,6 +92,12 @@ Paper's natural-spawn selection; **other players, spawners, and other spawn
 mechanisms can still produce mobs nearby**. Phantom spawning is also blocked
 while natural mobs are disabled. Night vision avoids overwriting an existing
 external effect and removes the effect when the plugin owns it.
+
+Auction purchase confirmation cycles between **on**, **off**, and
+**percentage**. Percentage mode opens a client-only sign for a whole-number
+threshold from 1 to 100: confirmation appears when the listing total is at
+least that percentage of the buyer's **current balance**. Existing preferences
+upgrade to confirmation on by default.
 
 ### 📊 Stats display
 
@@ -144,13 +114,21 @@ each viewer; test compatibility with other scoreboard/team plugins.
 
 ### 🏷️ Auction house & orders (`/ah`, `/order`, `/orders`)
 
-- **`/ah`** opens the auction listing browser. Click **List the item in your
-  hand**, type the **total price for the whole main-hand stack** in chat, or
-  use **`/ah sell <total-price>`**. Only that held stack is removed; other
-  inventory and offhand stacks are untouched. Enchantments, names, lore,
-  damage and other item data are saved with the listing and delivered to the
-  buyer or returned on reclaim. **`/ah mine`** shows your listings, including
-  expired items to reclaim. Defaults are 20 active listings and 48 hours.
+- **`/ah`** opens a sparse listing browser. Search item names or material IDs,
+  cycle sorting by name A–Z/Z–A or price low–high/high–low, and click the chest
+  for a paginated double-chest **Your listings** view. Place an inventory item
+  or cursor stack into an empty listing slot and enter the **total stack
+  price** in the client-only sign editor. No real sign block is placed. If a
+  prompt cannot open, wait or move and try again; an unreclaimed draft remains
+  in Your listings. Pending drafts persist across restarts. Click an active or expired listing to
+  reclaim it; click a draft to enter its price or shift-click it to reclaim.
+  `/ah mine` opens your listings; `/ah sell <price>` remains a shortcut for listing the held stack. Defaults are 20 listings and
+  48 hours; pending drafts count toward the limit.
+- Listings store serialized item data, including names, lore, enchants,
+  components and NBT, rather than recreating the item from its material. The
+  original is delivered on purchase or reclaim; preview labels do not change
+  the stored item. Buyers are prompted according to `/settings` and stale
+  listings are rechecked at purchase.
 - **`/order`** (and `/orders`) opens the buy-order browser. Click **Create an
   order**, then the item icon to browse all item materials recognized by the
   server, or choose a material from your inventory. Set the quantity and click
@@ -172,10 +150,11 @@ each viewer; test compatibility with other scoreboard/team plugins.
   unfilled remainder. Claims persist across logout, restart, cancellation and
   expiry; full inventories collect partially. Orders track **only a material**
   and accept **plain items only**: custom, enchanted, damaged or other
-  metadata-bearing variants cannot fill them. This includes custom spawners
-  and ordinary potions with effect data; use `/ah` for those items. Eligible
-  plain stacks are used without consuming other variants.
-- `/ah` can list an actual identity-bearing spawner because the held stack is
+  metadata-bearing variants cannot fill them. Spawner orders are not allowed;
+  old spawner orders cannot be filled but can be cancelled. Ordinary potions
+  with effect data and custom items belong in `/ah`. Eligible plain stacks are
+  used without consuming other variants.
+- `/ah` can list an actual identity-bearing spawner because the original stack is
   serialized intact. Its contents remain in the separate spawner storage;
   back up that storage together with the market. Old material-only spawner
   auction records still fail closed and require administrator review rather
@@ -455,10 +434,10 @@ between players (`/shard pay`) or given by staff (`/shard give`).
   tool prevents the break. Explosions do not destroy these spawners. If
   placement cannot be completed after the block-place event, the affected
   spawner is returned at that location as a non-expiring, owner-only drop.
-- Identity-bearing spawner items can be listed from the hand in `/ah`, which
-  retains their metadata and quantity. Their loot remains in `spawners/`, so
-  back it up together with market and player data. Material-only buy orders
-  accept only plain spawners and never consume custom identity-bearing ones.
+- Identity-bearing spawner items can be listed in `/ah`, which retains their
+  metadata and quantity. Their loot remains in `spawners/`, so back it up
+  together with market and player data. Spawner buy orders cannot be created
+  or filled; existing orders can still be cancelled.
   Old material-only spawner auction records require administrator review.
   World blocks, player inventories and spawner records are separate writes,
   not a crash-atomic transaction; an abrupt crash or rollback failure during
@@ -493,10 +472,9 @@ between players (`/shard pay`) or given by staff (`/shard give`).
 | Command | Permission | Default |
 |---|---|---|
 | `/eco` (`/bal`, `/balance`, `/money`) | `veltryx.eco.balance` / `.pay` / `.top` / `.admin` | true / op |
-| `/shop` (`/store`) [category] | `veltryx.shop` | true |
+| `/bounty` [player [add amount]] | `veltryx.bounty` | true |
 | `/sell` | `veltryx.sell` | true |
 | `/shard` (`/shardtools`, `/st`) <balance\|pay\|top\|shop\|spawners\|toggle\|info> | `veltryx.shards` (give/set: `veltryx.shards.admin`) | true / op |
-| `/quickshop` (`/qs`) | `veltryx.shop` | true |
 | `/home` (`/h`) · `/homes` (`/hs`) · `/sethome` (`/sh`) · `/delhome` (`/dh`) · `/buyhome` (`/bh`) | `veltryx.home` | true |
 | `/settings` | `veltryx.settings` | true |
 | `/rtp` [overworld\|nether\|end] | `veltryx.rtp` | true |
@@ -531,10 +509,10 @@ Every command has tab completion.
 `config.yml` (reload with `/veltryx reload`) — the important knobs:
 
 > **Configuration upgrades:** On start and reload the plugin tries to add new
-> default keys to existing `config.yml`, `messages.yml`, and `shop.yml` while
-> keeping existing values. Some shop layouts, such as quoted keys or inline
-> `items` maps, need a manual merge instead; check the server log. The runtime
-> message loader also falls back to bundled templates for missing keys, without
+> default keys to existing `config.yml` and `messages.yml` while keeping
+> existing values. `sell-prices.yml` is separately editable; missing bundled
+> defaults may be merged in, but no generic price is invented for unknown materials. The runtime message loader also
+> falls back to bundled templates for missing keys, without
 > replacing custom translations. Invalid YAML is reported in the server log;
 > fix it to restore custom values.
 
@@ -573,8 +551,9 @@ inject formatting).
   `homes.yml` and other data files in the plugin folder. Great for most servers.
 - `sqlite` — one `veltryx.db` file (driver is shaded into the Maven jar).
   Recommended for large servers and networks.
-- `player-preferences.properties` and `quickshop-slots.properties` — persistent
-  per-player settings and QuickShop slots, regardless of economy storage mode.
+- `player-preferences.properties` — persistent per-player settings, including
+  auction confirmation, regardless of economy storage mode. Legacy
+  `quickshop-slots.properties` is no longer used.
 - `spawners/<uuid>.properties` — each purchased identity's type, parent link,
   location, mode and 900 loot slots; written through separately from YAML/SQLite.
   Back up the **entire directory together with world and player data**,
@@ -583,8 +562,8 @@ inject formatting).
   inspect the log and restore the complete backup. Large stacks can increase
   disk I/O and CPU use.
 
-Economy account updates write through: YAML uses an atomic file replacement
-where supported; SQLite uses transactions. Existing long-cent YAML/SQLite
+Economy account and bounty updates write through: YAML uses an atomic file
+replacement where supported; SQLite uses transactions. Existing long-cent YAML/SQLite
 balances are migrated automatically to exact decimal strings. **Back up data
 before upgrading and do not downgrade after using the new market format or
 creating balances beyond the old 64-bit limit**: old versions cannot read full
@@ -601,7 +580,7 @@ VeltryxEconomy.get().ifPresent(eco -> {
 });
 ```
 
-The built-in shop uses this economy service. Legacy `long` balance reads and
+The server sell tray, bounties and player markets use this economy service. Legacy `long` balance reads and
 return values clamp at `Long.MAX_VALUE`; use the `*Exact` methods for the full
 balance. Legacy long deposits/withdrawals still operate on the exact balance,
 while an explicit legacy `setBalance` replaces it with the supplied value.

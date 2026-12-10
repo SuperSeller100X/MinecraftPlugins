@@ -12,12 +12,8 @@ commands:
     description: Economy — balance, pay, top and admin money management.
     usage: /<command> [balance|pay|top|give|take|set|reset|help] [player] [amount]
     aliases: [balance, bal, money]
-  shop:
-    description: Buy survival items at fair prices.
-    usage: /<command> [category]
-    aliases: [store]
   sell:
-    description: Sell items from your inventory for money (a bit below shop price).
+    description: Sell deposited items to the server at their sell prices.
     usage: /<command>
   offend:
     description: Ban a player with a category ban (xray/esp = 30 days, hacking = permanent).
@@ -92,6 +88,9 @@ commands:
     description: Veltryx administration — reload, version and info.
     usage: /<command> [reload|version|info]
     aliases: [vx]
+  bounty:
+    description: View and add player bounties.
+    usage: /<command> [player [add <amount>]]
   ah:
     description: Player auction house — buy and sell items from other players.
     usage: /<command> [sell <total-price>|mine]
@@ -139,12 +138,8 @@ commands:
     description: Shard currency and shops — buy shard equipment and custom spawners.
     usage: /<command> <balance|pay|top|shop|spawners|toggle|info>
     aliases: [shardtools, st]
-  quickshop:
-    description: Quick-buy panel — 45 configurable item and amount slots.
-    usage: /<command>
-    aliases: [qs]
   settings:
-    description: Configure your natural spawns, phantoms and night vision.
+    description: Configure personal spawning, night vision and auction confirmations.
     usage: /<command>
   rtp:
     description: Random teleport — pick Overworld, Nether or End, find a safe block, teleport after 3 seconds.
@@ -156,9 +151,9 @@ permissions:
     default: op
     children:
       veltryx.eco.*: true
-      veltryx.shop: true
       veltryx.sell: true
       veltryx.ah: true
+      veltryx.bounty: true
       veltryx.order: true
       veltryx.home: true
       veltryx.tpa: true
@@ -189,10 +184,13 @@ permissions:
       veltryx.eco.top: true
       veltryx.eco.admin: true
   veltryx.shop:
-    description: Use the /shop GUI to buy items.
-    default: true
+    description: Legacy permission retained for compatibility; no server shop command is registered.
+    default: false
   veltryx.sell:
     description: Use the /sell GUI to sell items.
+    default: true
+  veltryx.bounty:
+    description: View and add player bounties.
     default: true
   veltryx.ah:
     description: Use the /ah auction house (buy and list items).

@@ -1,6 +1,7 @@
 package dev.superseller.veltryx.storage;
 
 import dev.superseller.veltryx.model.Account;
+import dev.superseller.veltryx.model.Bounty;
 import dev.superseller.veltryx.model.AhListing;
 import dev.superseller.veltryx.model.BuyOrder;
 import dev.superseller.veltryx.model.HomeLocation;
@@ -43,6 +44,7 @@ public final class YamlDataStore implements DataStore {
     private volatile boolean loaded;
 
     private final ConcurrentMap<UUID, Account> accounts = new ConcurrentHashMap<>();
+    private final ConcurrentMap<UUID, Bounty> bounties = new ConcurrentHashMap<>();
     private final ConcurrentMap<UUID, Profile> profiles = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, BanEntry> bans = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, MuteEntry> mutes = new ConcurrentHashMap<>();
@@ -81,6 +83,19 @@ public final class YamlDataStore implements DataStore {
             accounts.put(uuid, new Account(uuid,
                     section.getString("name", "?"),
                     parseBalance(section.getString("balance", "0"))));
+        }
+
+        bounties.clear();
+        ConfigurationSection bountySection = economy.getConfigurationSection("_bounties");
+        if (bountySection == null && economy.getKeys(false).contains("_bounties"))
+            throw new IllegalStateException("Invalid bounty section in economy.yml");
+        if (bountySection != null) for (String key : bountySection.getKeys(false)) {
+            UUID target = parseUuid(key);
+            ConfigurationSection entry = bountySection.getConfigurationSection(key);
+            if (target == null || entry == null) throw new IllegalStateException("Invalid bounty " + key);
+            BigInteger amount = parseBalance(entry.getString("amount", ""));
+            if (amount.signum() <= 0) throw new IllegalStateException("Invalid bounty amount " + key);
+            bounties.put(target, new Bounty(target, entry.getString("name", "?"), amount));
         }
 
         profiles.clear();
@@ -631,6 +646,23 @@ public final class YamlDataStore implements DataStore {
             }
         }
     }
+    @Override public Bounty bounty(UUID target) { return bounties.get(target); }
+    @Override public List<Bounty> allBounties() { return List.copyOf(bounties.values()); }
+    @Override public void setAccountAndBounty(Account account, Bounty bounty) {
+        if (!loaded) throw new IllegalStateException("YAML storage has not loaded successfully");
+        synchronized (economyLock) {
+            Account oldAccount = accounts.put(account.uuid(), account);
+            Bounty oldBounty = bounties.get(bounty.target());
+            if (bounty.amount().signum() == 0) bounties.remove(bounty.target());
+            else bounties.put(bounty.target(), bounty);
+            try { saveAccounts(); }
+            catch (RuntimeException ex) {
+                if (oldAccount == null) accounts.remove(account.uuid()); else accounts.put(account.uuid(), oldAccount);
+                if (oldBounty == null) bounties.remove(bounty.target()); else bounties.put(bounty.target(), oldBounty);
+                throw ex;
+            }
+        }
+    }
     @Override public List<Account> top(int limit) {
         List<Account> sorted = new ArrayList<>(accounts.values());
         sorted.sort(Comparator.comparing(Account::balanceExact).reversed());
@@ -655,6 +687,11 @@ public final class YamlDataStore implements DataStore {
             economy.set(path + ".name", account.name());
             // A quoted decimal string remains exact even beyond YAML's integer range.
             economy.set(path + ".balance", account.balanceExact().toString());
+        }
+        for (Bounty bounty : bounties.values()) {
+            String path = "_bounties." + bounty.target();
+            economy.set(path + ".name", bounty.targetName());
+            economy.set(path + ".amount", bounty.amount().toString());
         }
         try {
             Files.createDirectories(folder.toPath());

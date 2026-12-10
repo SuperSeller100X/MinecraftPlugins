@@ -57,6 +57,15 @@ public interface DataStore {
         for (Account account : accounts) setBalanceExact(account.uuid(), account.name(), account.balanceExact());
     }
 
+    /** Active bounty on a target, or null. */
+    dev.superseller.veltryx.model.Bounty bounty(UUID target);
+
+    /** Snapshot of all active bounties. */
+    List<dev.superseller.veltryx.model.Bounty> allBounties();
+
+    /** Atomically replace an account and bounty (zero amount removes the bounty). */
+    void setAccountAndBounty(Account account, dev.superseller.veltryx.model.Bounty bounty);
+
     /** Top accounts by balance, highest first. */
     List<Account> top(int limit);
 

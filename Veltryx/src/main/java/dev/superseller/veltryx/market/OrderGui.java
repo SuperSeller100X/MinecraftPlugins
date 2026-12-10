@@ -68,7 +68,7 @@ public final class OrderGui implements Listener {
     }
 
     private static boolean orderable(Material material) {
-        return material != null && !material.isLegacy() && material.isItem() && material != Material.AIR;
+        return material != null && !material.isLegacy() && material.isItem() && material != Material.AIR && material != Material.SPAWNER;
     }
 
     /** Opens the creation screen from the order browser. */

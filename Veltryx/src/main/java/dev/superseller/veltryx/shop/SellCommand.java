@@ -9,7 +9,7 @@ import org.bukkit.command.TabCompleter;
 import org.bukkit.entity.Player;
 
 /**
- * {@code /sell} — opens the sell GUI for the player's inventory.
+ * {@code /sell} — opens the deposit tray; no other inventory items are sold.
  */
 public final class SellCommand implements CommandExecutor, TabCompleter {
 

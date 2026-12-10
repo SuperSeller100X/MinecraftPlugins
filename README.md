@@ -301,16 +301,17 @@ the `/sus` investigation GUI and a full admin toolbox, all in one plugin. Versio
 balances, and YAML **or** SQLite storage.
 
 - `/eco` (`/bal`, `/balance`, `/money`) — `balance` · `pay <player> <amount>` · `top` · admin `give|take|set|reset`
-- **`/shop` (`/store`) + `/sell`** — 1,530 curated 26.3 survival items,
-  excluding elytra, the dragon egg and unobtainable/operator items. Search by
-  name, category or base price; left-click to buy and right-click to sell with
-  a quantity and exact preview. Choose potion/arrow effects and forms or book
-  enchantments and levels. `/sell` sells only items placed in its deposit tray.
-  Pricing uses `shop.yml` and modeled recipe caps; no model covers every trade,
-  farm or plugin. See the module README for variant pricing and upgrades.
-- **`/settings`** — per-player, persistent natural-mob and phantom spawning
-  preferences and night vision. Other players and spawners can still spawn
-  mobs nearby when a player opts out of natural spawning.
+- **`/sell`** — sell only items placed in the tray using explicit, editable
+  per-material base prices in `sell-prices.yml`. Filled containers are returned
+  after selling eligible contents. Spawners and other custom items are
+  auction-only. `/shop`, `/store`, `/quickshop` and `/qs` are removed; the
+  separate shard and spawner shops remain.
+- **`/bounty`** — browse player-head bounties, check a player or add money to
+  their bounty. A player killer receives it; environmental and mob deaths do
+  not clear it.
+- **`/settings`** — persistent natural-mob and phantom spawning, night vision,
+  and auction purchase confirmation (on, off or a percentage of current balance).
+  Other players and spawners can still spawn mobs nearby when a player opts out.
 - `/ban <player> [duration] <reason>` — general custom bans (permanent when no duration;
   shadows vanilla `/ban`, never touches Minecraft's ban list) · `/offend <player> <reason>` —
   `xray/esp` = 30-day ban, `hacking` (fly, speed, killaura, …) = permanent,
@@ -339,14 +340,11 @@ balances, and YAML **or** SQLite storage.
   they cannot cause false bans.
 - `/sus [player]` — suspicion GUI: players sorted by suspicion score, per-check violation
   levels, stored flag evidence, one-click teleport / freeze / kick / offend-xray / offend-hacking
-- `/ah` browses auction listings and lists the exact main-hand stack for a
-  typed **total** price · `/order` browses buy orders, with GUI creation, total
-  escrow and buyer collection (see the module README before upgrading) · `/home`/`/sethome`/`/homes` (3 free then +$2.5k each,
-  max 45) with **per-home rename and any-item icons** · `/tpa`/`/tpahere`/`/tp`
-  with per-counterpart cooldowns
-- **`/sell` values enchants and wear**: enchantments raise the price
-  (+12% per enchant level), lost durability lowers it (scales with remaining
-  durability) — always strictly below the shop buy price
+- `/ah` browses searchable, sortable listings; the double-chest Your listings
+  screen accepts items and a sign-entered total price, preserving their data.
+  `/order` browses buy orders with total escrow and buyer collection (see the
+  module README before upgrading). `/home`/`/sethome`/`/homes` and
+  `/tpa`/`/tpahere`/`/tp` provide homes and teleport requests.
 - **Shards (`/shard`)** — a second currency earned **1 shard per minute** of
   play (*"you earned 1 shard for playing the server"*). The shard shop sells
   the **Shard Spear** (native Lunge III, 90% less Lunge exhaustion),
@@ -366,16 +364,13 @@ balances, and YAML **or** SQLite storage.
   the no-player-killer loot table; rolls that do not fit are discarded, and
   normal non-light spawn requirements still apply. Back up `spawners/` with world,
   player and market data. Actual spawner items can be listed in `/ah` with their
-  identity intact; material-only orders do not consume custom spawners.
+  identity intact; spawner orders cannot be created or filled.
   Protection plugins need to guard interactions and the `SpawnerSpawnEvent`;
   integrations that only check `CreatureSpawnEvent`
   cannot stop virtual loot. See the module README for details.
 - **`/rtp` random teleport** — world picker (Overworld / Nether / End),
   **10 million block radius**, async **safe-block search** (never lava,
   fire, the void or the nether roof) and a **3 second countdown**
-- **QuickShop & search** — `/quickshop` (`/qs`) has 45 independently
-  configurable per-player item/amount slots; search with a private sign editor,
-  select a variant, then save. Prices are looked up again at purchase time.
 - **Stats display** — cash, shards, deaths, kills and playtime with hidden
   ordering numbers, prompt balance/stat updates and a configurable refresh
   interval. Other players optionally see only money below names; no stats are

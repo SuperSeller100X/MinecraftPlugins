@@ -110,8 +110,27 @@ public class ItemStack implements Cloneable {
             } else out.writeBoolean(false);
             out.writeBoolean(m.hasMaxDamage());
             if (m.hasMaxDamage()) out.writeInt(m.getMaxDamage());
+            if (m instanceof org.bukkit.inventory.meta.StubBundleMeta bundle) {
+                out.writeBoolean(true); var items=bundle.getItems(); out.writeInt(items.size());
+                for(var item:items) writeStack(out,item);
+            } else out.writeBoolean(false);
+            if (m instanceof org.bukkit.inventory.meta.StubBlockStateMeta block && block.hasBlockState()
+                    && block.getBlockState() instanceof org.bukkit.inventory.InventoryHolder holder) {
+                out.writeBoolean(true); var contents=holder.getInventory().getContents(); out.writeInt(contents.length);
+                for(var item:contents) {out.writeBoolean(item!=null);if(item!=null)writeStack(out,item);}
+            } else out.writeBoolean(false);
+            out.writeBoolean(m.isUnbreakable()); out.writeBoolean(m.hasAttributeModifiers());
+            out.writeBoolean(m.hasItemName());
+            if (m.hasItemName()) { StubComponent c=(StubComponent)m.itemName(); out.writeUTF(c.content); out.writeBoolean(c.italicDisabled); }
             out.flush(); return bytes.toByteArray();
         } catch(IOException e){throw new IllegalStateException(e);}
+    }
+    private static void writeStack(DataOutputStream out, ItemStack item) throws IOException {
+        byte[] encoded=item.serializeAsBytes();out.writeInt(encoded.length);out.write(encoded);
+    }
+    private static ItemStack readStack(DataInputStream in) throws IOException {
+        int length=in.readInt();if(length<0||length>1_000_000)throw new IOException("invalid stack size");
+        byte[] encoded=in.readNBytes(length);if(encoded.length!=length)throw new EOFException();return deserializeBytes(encoded);
     }
     private static void writeEnchants(DataOutputStream out, Map<org.bukkit.enchantments.Enchantment,Integer> values) throws IOException {
         out.writeInt(values.size());
@@ -160,6 +179,19 @@ public class ItemStack implements Cloneable {
                 }
                 if(in.available()>0 && in.readBoolean())
                     stack.setData(io.papermc.paper.datacomponent.DataComponentTypes.MAX_DAMAGE, in.readInt());
+                if(in.available()>0 && in.readBoolean()) {
+                    int size=in.readInt();java.util.List<ItemStack> items=new java.util.ArrayList<>();
+                    for(int i=0;i<size;i++)items.add(readStack(in));
+                    if(m instanceof org.bukkit.inventory.meta.StubBundleMeta bundle)bundle.setItems(items);
+                }
+                if(in.available()>0 && in.readBoolean()) {
+                    int size=in.readInt();var state=new org.bukkit.block.StubContainerState(size);
+                    for(int i=0;i<size;i++)if(in.readBoolean())state.getInventory().setItem(i,readStack(in));
+                    if(m instanceof org.bukkit.inventory.meta.StubBlockStateMeta block)block.setBlockState(state);
+                }
+                if(in.available()>0) m.setUnbreakable(in.readBoolean());
+                if(in.available()>0) m.testSetCustomAttributes(in.readBoolean());
+                if(in.available()>0 && in.readBoolean()) { StubComponent c=new StubComponent(in.readUTF()); c.italicDisabled=in.readBoolean(); m.itemName(c); }
             }
             return stack;
         } catch(IOException e){throw new IllegalArgumentException(e);}

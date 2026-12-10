@@ -184,7 +184,7 @@ ah.storage-error: "<red>The auction could not be saved safely. Contact an admini
 ah.unknown-item: "<red>Unknown item <white>{item}</white>.</red>"
 ah.bad-amount: "<red>Amount must be between 1 and 23040.</red>"
 ah.bad-price: "<red>The total price must be at least <green>$</green><white>0.01</white>.</red>"
-ah.too-many: "<red>You already have <white>{max}</white> active listings.</red>"
+ah.too-many: "<red>You already have <white>{max}</white> listings or pending drafts.</red>"
 ah.not-enough: "<red>You do not have <white>{count}x {item}</white>.</red>"
 ah.listed: "<green>Listed <white>{count}x {item}</white> for <green>$</green><white>{money}</white>. <gray>(id <white>{id}</white>)</gray></green>"
 ah.gone: "<red>This listing is no longer available.</red>"
@@ -331,3 +331,19 @@ spawner.picked-up: "<green>Your <aqua>{type} spawner</aqua> and its stored loot 
 spawner.mode: "<green>Spawner mode is now <gold>{mode}</gold>.</green>"
 spawner.market-disabled: "<red>A material-only spawner listing cannot preserve its identity. Hold the actual spawner and list it with /ah.</red>"
 spawner.placement-refund: "<red>Spawner placement could not finish. Your spawner was returned as an owner-only item at that location.</red>"
+
+bounty.usage: "<red>Usage: /bounty [player [add amount]]</red>"
+bounty.view: "<yellow>{player}'s bounty: <green>${amount}</green></yellow>"
+bounty.added: "<green>Added ${amount} to {player}'s bounty.</green>"
+bounty.claimed-victim: "<yellow>{killer} claimed your ${amount} bounty.</yellow>"
+bounty.claimed-killer: "<green>You claimed ${amount} for defeating {player}!</green>"
+bounty.storage-error: "<red>Could not save this bounty. Your money was not charged.</red>"
+
+sell.nothing-sellable: "<yellow>No items could be sold. Named or custom items and spawners belong in /ah; unopened loot containers must be opened first.</yellow>"
+sell.unavailable: "<red>The sell price list is unavailable. Your items are safe; ask an administrator to check sell-prices.yml and the server log.</red>"
+
+settings.invalid-percent: "<red>Enter a whole percentage from 1 to 100.</red>"
+
+ah.draft: "<yellow>Your item is safely held while awaiting a price.</yellow>"
+
+spawner.auction-only: "<red>Spawners can only be sold through /ah.</red>"

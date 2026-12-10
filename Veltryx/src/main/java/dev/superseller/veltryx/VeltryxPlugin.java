@@ -13,8 +13,6 @@ import dev.superseller.veltryx.economy.EconomyService;
 import dev.superseller.veltryx.home.HomeCommand;
 import dev.superseller.veltryx.home.HomeService;
 import dev.superseller.veltryx.home.HomesGui;
-import dev.superseller.veltryx.market.AhCommand;
-import dev.superseller.veltryx.market.AhGui;
 import dev.superseller.veltryx.market.AhService;
 import dev.superseller.veltryx.market.OrderCommand;
 import dev.superseller.veltryx.market.OrderGui;
@@ -31,9 +29,6 @@ import dev.superseller.veltryx.punish.WarnCommand;
 import dev.superseller.veltryx.punish.WarnService;
 import dev.superseller.veltryx.shop.SellCommand;
 import dev.superseller.veltryx.shop.SellGui;
-import dev.superseller.veltryx.shop.ShopCommand;
-import dev.superseller.veltryx.shop.ShopGui;
-import dev.superseller.veltryx.shop.ShopService;
 import dev.superseller.veltryx.staff.ChatListener;
 import dev.superseller.veltryx.staff.FreezeService;
 import dev.superseller.veltryx.staff.LookupCommand;
@@ -84,16 +79,18 @@ public final class VeltryxPlugin extends JavaPlugin {
     private ChatListener chatListener;
     private SusGui susGui;
     private OffendGui offendGui;
-    private ShopService shopService;
+    private dev.superseller.veltryx.shop.SellPrices sellPrices;
+    private dev.superseller.veltryx.bounty.BountyService bountyService;
+    private dev.superseller.veltryx.bounty.BountyGui bountyGui;
+    private dev.superseller.veltryx.util.VirtualSignPrompt virtualSign;
     private HomeService homeService;
     private HomesGui homesGui;
     private TpaService tpaService;
     private AhService ahService;
-    private AhGui ahGui;
+    private dev.superseller.veltryx.market.AuctionGui auctionGui;
     private dev.superseller.veltryx.market.MarketPricePrompt marketPricePrompt;
     private OrderService orderService;
     private OrderGui orderGui;
-    private ShopGui shopGui;
     private SellGui sellGui;
     private dev.superseller.veltryx.shards.ShardService shardService;
     private dev.superseller.veltryx.stats.StatsService statsService;
@@ -105,7 +102,6 @@ public final class VeltryxPlugin extends JavaPlugin {
     private dev.superseller.veltryx.spawner.SpawnerShopGui spawnerShopGui;
     private dev.superseller.veltryx.spawner.SpawnerLootGui spawnerLootGui;
     private dev.superseller.veltryx.spawner.SpawnerListener spawnerListener;
-    private dev.superseller.veltryx.shop.ShopExtrasGui shopExtrasGui;
     private dev.superseller.veltryx.rtp.RtpService rtpService;
     private dev.superseller.veltryx.rtp.RtpGui rtpGui;
     private dev.superseller.veltryx.settings.PreferencesStore preferences;
@@ -145,16 +141,16 @@ public final class VeltryxPlugin extends JavaPlugin {
             offendGui = new OffendGui(config, messages, bans, anticheat);
             susGui = new SusGui(anticheat, bans, freeze, config, messages, offendGui);
             offendGui.attach(susGui);
-            shopService = new ShopService(economy, getDataFolder().toPath().resolve("shop.yml"));
-            shopGui = new ShopGui(shopService, messages);
-            sellGui = new SellGui(shopService, messages);
-            shopGui.attachSellOpener(sellGui::open);
+            sellPrices = new dev.superseller.veltryx.shop.SellPrices(getDataFolder().toPath().resolve("sell-prices.yml"));
+            sellGui = new SellGui(new dev.superseller.veltryx.shop.SellService(economy, sellPrices), messages);
+            bountyService = new dev.superseller.veltryx.bounty.BountyService(store, economy);
+            bountyGui = new dev.superseller.veltryx.bounty.BountyGui(bountyService);
+            virtualSign = new dev.superseller.veltryx.util.VirtualSignPrompt();
             homeService = new HomeService(store, economy, messages, config);
             homesGui = new HomesGui(homeService, economy, messages, config);
             tpaService = new TpaService();
             marketPricePrompt = new dev.superseller.veltryx.market.MarketPricePrompt(messages);
             ahService = new AhService(store, economy, messages, config);
-            ahGui = new AhGui(ahService, economy, messages, marketPricePrompt);
             orderService = new OrderService(store, economy, messages, config);
             orderGui = new OrderGui(orderService, economy, messages, marketPricePrompt);
             shardCatalog = new dev.superseller.veltryx.shards.ShardCatalog();
@@ -173,18 +169,14 @@ public final class VeltryxPlugin extends JavaPlugin {
             shardShopGui.attachSpawnerOpener(spawnerShopGui::open);
             shardExpiry = new dev.superseller.veltryx.shards.ShardExpiryService(
                     shardItems, shardCatalog, messages);
-            shopExtrasGui = new dev.superseller.veltryx.shop.ShopExtrasGui(shopService, messages,
-                    getDataFolder().toPath().resolve("quickshop-slots.properties"), getLogger());
-            shopExtrasGui.attachShopGui(shopGui);
-            shopGui.attachExtras(shopExtrasGui);
-            shopExtrasGui.attachPromptCancellation(player -> {
+            virtualSign.attachPromptCancellation(player -> {
                 homesGui.cancelPendingRename(player); marketPricePrompt.cancelPending(player);
             });
             homesGui.attachPromptCancellation(player -> {
-                shopExtrasGui.cancelPendingSearch(player); marketPricePrompt.cancelPending(player);
+                virtualSign.cancelPending(player); marketPricePrompt.cancelPending(player);
             });
             marketPricePrompt.attachPromptCancellation(player -> {
-                homesGui.cancelPendingRename(player); shopExtrasGui.cancelPendingSearch(player);
+                homesGui.cancelPendingRename(player); virtualSign.cancelPending(player);
             });
             rtpService = new dev.superseller.veltryx.rtp.RtpService(config, messages);
             rtpGui = new dev.superseller.veltryx.rtp.RtpGui(rtpService);
@@ -192,7 +184,8 @@ public final class VeltryxPlugin extends JavaPlugin {
                     getDataFolder().toPath().resolve("player-preferences.properties"), getLogger());
             preferences.load();
             settingsListener = new dev.superseller.veltryx.settings.SettingsListener(preferences, this);
-            settingsGui = new dev.superseller.veltryx.settings.SettingsGui(preferences, settingsListener, messages);
+            settingsGui = new dev.superseller.veltryx.settings.SettingsGui(preferences, settingsListener, messages, virtualSign);
+            auctionGui = new dev.superseller.veltryx.market.AuctionGui(ahService, economy, messages, preferences, virtualSign);
             statsService = new dev.superseller.veltryx.stats.StatsService(store);
             if (config.scoreboardEnabled()) {
                 scoreboardService = new dev.superseller.veltryx.stats.ScoreboardService(
@@ -250,7 +243,7 @@ public final class VeltryxPlugin extends JavaPlugin {
     public void syncResources() {
         mergeResource("config.yml");
         mergeResource("messages.yml");
-        mergeResource("shop.yml");
+        mergeResource("sell-prices.yml");
     }
 
     private void mergeResource(String name) {
@@ -302,7 +295,6 @@ public final class VeltryxPlugin extends JavaPlugin {
     public void onDisable() {
         EconomyRegistry.unregister();
         if (preferences != null) preferences.save();
-        if (shopExtrasGui != null) shopExtrasGui.save();
         if (store != null) {
             store.save();
             store.close();
@@ -312,9 +304,7 @@ public final class VeltryxPlugin extends JavaPlugin {
     /** Reloads config, messages and the anti-cheat plans (/veltryx reload). */
     public void reloadEverything() {
         syncResources();
-        if (shopService != null) {
-            shopService.reload();
-        }
+        if (sellPrices != null) sellPrices.reload();
         reloadConfig();
         config.reload(getConfig());
         messages.reload();
@@ -337,13 +327,12 @@ public final class VeltryxPlugin extends JavaPlugin {
     private void registerCommands(ReportService reports) {
         EcoCommand ecoCommand = new EcoCommand(economy, messages, config);
         bind("eco", ecoCommand, ecoCommand);
-        ShopCommand shopCommand = new ShopCommand(shopGui, shopService, messages);
-        shopCommand.attachExtras(shopExtrasGui);
-        bind("shop", shopCommand, shopCommand);
         SellCommand sellCommand = new SellCommand(sellGui, messages);
         bind("sell", sellCommand, sellCommand);
-        AhCommand ahCommand = new AhCommand(ahGui, ahService, messages);
-        bind("ah", ahCommand, ahCommand);
+        var auctionCommand = new dev.superseller.veltryx.market.AuctionCommand(auctionGui, ahService, messages, virtualSign);
+        bind("ah", auctionCommand, auctionCommand);
+        var bountyCommand = new dev.superseller.veltryx.bounty.BountyCommand(bountyService, bountyGui, messages);
+        bind("bounty", bountyCommand, bountyCommand);
         OrderCommand orderCommand = new OrderCommand(orderGui, orderService, messages);
         bind("order", orderCommand, orderCommand);
         bind("orders", orderCommand, orderCommand);
@@ -353,9 +342,6 @@ public final class VeltryxPlugin extends JavaPlugin {
         bind("homes", homeCommand, homeCommand);
         bind("delhome", homeCommand, homeCommand);
         bind("buyhome", homeCommand, homeCommand);
-        dev.superseller.veltryx.shop.QuickShopCommand quickShopCommand =
-                new dev.superseller.veltryx.shop.QuickShopCommand(shopExtrasGui, messages);
-        bind("quickshop", quickShopCommand, quickShopCommand);
         bind("settings", settingsGui, settingsGui);
         dev.superseller.veltryx.rtp.RtpCommand rtpCommand =
                 new dev.superseller.veltryx.rtp.RtpCommand(rtpGui, rtpService, messages);
@@ -409,17 +395,18 @@ public final class VeltryxPlugin extends JavaPlugin {
         register(new EconomyListener(store, economy, messages));
         register(new AntiCheatListener(anticheat, config, obfuscator));
         register(bans);
-        register(shopExtrasGui);
+        register(virtualSign);
+        register(bountyGui);
+        register(new dev.superseller.veltryx.bounty.BountyListener(bountyService, messages));
         register(marketPricePrompt); // private price input runs before chat moderation
         register(chatListener);
         register(vanish);
         register(freeze);
         register(susGui);
         register(offendGui);
-        register(shopGui);
         register(sellGui);
         register(homesGui);
-        register(ahGui);
+        register(auctionGui);
         register(orderGui);
         register(shardShopGui);
         register(shardExpiry);
