@@ -7,6 +7,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
+import java.util.function.Consumer;
 import org.bukkit.Bukkit;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.command.Command;
@@ -19,10 +21,16 @@ import org.bukkit.entity.Player;
 public final class RankCommand implements CommandExecutor, TabCompleter {
     private final RankStore ranks;
     private final Messages messages;
+    private final Consumer<UUID> onChange;
 
     public RankCommand(RankStore ranks, Messages messages) {
+        this(ranks, messages, id -> { });
+    }
+
+    public RankCommand(RankStore ranks, Messages messages, Consumer<UUID> onChange) {
         this.ranks = ranks;
         this.messages = messages;
+        this.onChange = onChange;
     }
 
     @Override
@@ -71,6 +79,7 @@ public final class RankCommand implements CommandExecutor, TabCompleter {
             return true;
         }
         RankStore.Result result = ranks.set(target.getUniqueId(), rank, duration);
+        if (result == RankStore.Result.SAVED) onChange.accept(target.getUniqueId());
         if (result == RankStore.Result.INVALID_DURATION) {
             messages.send(sender, "rank.invalid-duration");
         } else if (result == RankStore.Result.UNAVAILABLE) {

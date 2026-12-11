@@ -9,6 +9,8 @@ import org.bukkit.command.CommandSender;
 public interface Player extends HumanEntity, OfflinePlayer, CommandSender {
     EntityScheduler getScheduler();
     java.util.Locale locale();
+    net.kyori.adventure.text.Component playerListName();
+    boolean canSee(org.bukkit.entity.Entity entity);
     void openBook(net.kyori.adventure.inventory.Book book);
     void showBossBar(BossBar bar);
     void hideBossBar(BossBar bar);

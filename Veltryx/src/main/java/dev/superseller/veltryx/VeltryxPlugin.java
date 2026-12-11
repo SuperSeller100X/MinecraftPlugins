@@ -30,6 +30,7 @@ import dev.superseller.veltryx.punish.OffendCommand;
 import dev.superseller.veltryx.punish.WarnCommand;
 import dev.superseller.veltryx.punish.WarnService;
 import dev.superseller.veltryx.rank.RankCommand;
+import dev.superseller.veltryx.rank.RankDisplayService;
 import dev.superseller.veltryx.rank.RankStore;
 import dev.superseller.veltryx.rules.RuleAgreementStore;
 import dev.superseller.veltryx.rules.RulesCommand;
@@ -88,6 +89,7 @@ public final class VeltryxPlugin extends JavaPlugin {
     private CountdownService countdowns;
     private RulesService rules;
     private RankStore ranks;
+    private RankDisplayService rankDisplay;
     private SusGui susGui;
     private OffendGui offendGui;
     private dev.superseller.veltryx.shop.SellPrices sellPrices;
@@ -146,6 +148,7 @@ public final class VeltryxPlugin extends JavaPlugin {
             stage = "ranks";
             ranks = new RankStore(getDataFolder().toPath().resolve("ranks.properties"), getLogger());
             ranks.load();
+            rankDisplay = new RankDisplayService(ranks, getLogger());
 
             stage = "services";
             economy = new EconomyService(store, config);
@@ -233,6 +236,7 @@ public final class VeltryxPlugin extends JavaPlugin {
 
             stage = "listeners";
             registerListeners(reports);
+            rankDisplay.start();
             // This also gates players already online when the plugin is enabled or reloaded.
             rules.promptOnlinePlayers();
             stage = "countdown timer";
@@ -326,6 +330,7 @@ public final class VeltryxPlugin extends JavaPlugin {
     @Override
     public void onDisable() {
         if (rules != null) rules.shutdown();
+        if (rankDisplay != null) rankDisplay.shutdown();
         if (ranks != null) ranks.close();
         if (countdowns != null) countdowns.shutdown();
         EconomyRegistry.unregister();
@@ -360,7 +365,7 @@ public final class VeltryxPlugin extends JavaPlugin {
     }
 
     private void registerCommands(ReportService reports) {
-        RankCommand rankCommand = new RankCommand(ranks, messages);
+        RankCommand rankCommand = new RankCommand(ranks, messages, rankDisplay::rankChanged);
         bind("rank", rankCommand, rankCommand);
         RulesCommand rulesCommand = new RulesCommand(rules, messages);
         bind("rules", rulesCommand, rulesCommand);
@@ -435,6 +440,7 @@ public final class VeltryxPlugin extends JavaPlugin {
     private void registerListeners(ReportService reports) {
         // Register first at LOWEST so other Veltryx listeners see cancelled actions.
         register(new RulesListener(rules));
+        register(rankDisplay);
         register(new EconomyListener(store, economy, messages));
         register(new AntiCheatListener(anticheat, config, obfuscator));
         register(bans);

@@ -78,7 +78,8 @@ public final class PaperRankApiTest {
         RankStore store = new RankStore(dir.resolve("ranks.properties"), LOG, clock::get);
         store.load();
         Messages messages = realMessages();
-        RankCommand command = new RankCommand(store, messages);
+        List<UUID> rankChanges = new ArrayList<>();
+        RankCommand command = new RankCommand(store, messages, rankChanges::add);
         PlayerState op = new PlayerState("Operator", true, false);
         PlayerState player = new PlayerState("Alice", false, true);
         PlayerState other = new PlayerState("Bob", false, false);
@@ -116,9 +117,11 @@ public final class PaperRankApiTest {
         eq("unassigned non-op sees Player", player.last(), "Your rank: Player");
         run(command, op, "set", "Alice", "Owner");
         eq("op may assign despite lacking extra permissions", store.view(player.id).rank(), Rank.OWNER);
+        eq("successful assignment refreshes that target", rankChanges, List.of(player.id));
         eq("real command confirmation", op.last(), "Set Alice's rank to Owner.");
         run(command, player, "set", "Bob", "Admin");
         eq("non-op Owner cannot assign", store.view(other.id).rank(), Rank.PLAYER);
+        eq("denied assignment does not trigger a display refresh", rankChanges, List.of(player.id));
         check("non-op sees permission denial", player.last().contains("permission"));
         check("assignment never changes operator status or attachments", player.mutatorCalls == 0 && !player.player.isOp());
 

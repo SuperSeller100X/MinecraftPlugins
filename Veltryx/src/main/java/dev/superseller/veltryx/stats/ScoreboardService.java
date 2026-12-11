@@ -3,6 +3,8 @@ package dev.superseller.veltryx.stats;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.logging.Logger;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -32,6 +34,7 @@ public final class ScoreboardService implements Listener {
     private final boolean nametags;
     private final Map<UUID, Scoreboard> boards = new ConcurrentHashMap<>();
     private final Map<UUID, String[]> lastRows = new ConcurrentHashMap<>();
+    private final AtomicBoolean unavailable = new AtomicBoolean();
 
     public ScoreboardService(StatsService stats, EconomyService economy, ShardService shards,
                              long updateSeconds, boolean nametags) {
@@ -42,8 +45,9 @@ public final class ScoreboardService implements Listener {
 
     /** All board mutations run on the viewer's entity scheduler. */
     public void refreshAll() {
+        if (unavailable.get()) return;
         for (Player viewer : Bukkit.getOnlinePlayers()) {
-            PlatformScheduler.runForPlayer(viewer, () -> {
+            runForViewer(viewer, () -> {
                 refreshSidebar(viewer);
                 if (!nametags) return;
                 Scoreboard board = boardFor(viewer);
@@ -56,13 +60,14 @@ public final class ScoreboardService implements Listener {
         }
     }
     public void refreshChanged(UUID id) {
+        if (unavailable.get()) return;
         Player target = Bukkit.getPlayer(id);
         if (target == null || !target.isOnline()) return;
         String name = target.getName();
         for (Player viewer : Bukkit.getOnlinePlayers()) {
             boolean own = viewer.getUniqueId().equals(id);
             if (!nametags && !own) continue;
-            PlatformScheduler.runForPlayer(viewer, () -> {
+            runForViewer(viewer, () -> {
                 if (own) refreshSidebar(viewer);
                 else if (target.isOnline()) updateMoney(boardFor(viewer), id, name);
             });
@@ -73,15 +78,30 @@ public final class ScoreboardService implements Listener {
         UUID id = event.getPlayer().getUniqueId();
         String name = event.getPlayer().getName();
         boards.remove(id); lastRows.remove(id);
-        if (!nametags) return;
+        if (!nametags || unavailable.get()) return;
         for (Player viewer : Bukkit.getOnlinePlayers()) {
             if (viewer.getUniqueId().equals(id)) continue;
-            PlatformScheduler.runForPlayer(viewer, () -> {
+            runForViewer(viewer, () -> {
                 Scoreboard board = boards.get(viewer.getUniqueId());
                 Objective objective = board == null ? null : board.getObjective(MONEY);
                 if (objective != null) objective.getScore(name).resetScore();
             });
         }
+    }
+    private void runForViewer(Player viewer, Runnable work) {
+        PlatformScheduler.runForPlayer(viewer, () -> {
+            if (unavailable.get()) return;
+            try {
+                work.run();
+            } catch (UnsupportedOperationException ex) {
+                // Folia 26.3 deliberately disables Bukkit scoreboard creation.
+                // Avoid an exception on every tick; rank packets remain independent.
+                if (unavailable.compareAndSet(false, true)) {
+                    Logger.getLogger("Veltryx").warning("This server does not support Bukkit scoreboards; "
+                            + "the stats sidebar and money below names are disabled. Rank labels are unaffected.");
+                }
+            }
+        });
     }
     private void refreshSidebar(Player player) {
         Scoreboard board = boardFor(player);

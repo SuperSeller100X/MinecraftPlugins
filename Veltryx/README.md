@@ -71,10 +71,22 @@ tools, and custom spawners.
   rank. A new assignment replaces the old one. Setting **Player** removes the
   assignment immediately, even if a duration is supplied. If another plugin
   owns `/rank`, use `/veltryx:rank` instead.
-- These are **labels only**: assigning a rank does not grant permissions,
-  operator status, chat prefixes or name tags. Conversely, a rank named Owner
-  cannot set ranks without actually being an operator. Use a permissions plugin
-  or server operator controls separately.
+- All five labels, including **`[Player]`**, appear above player heads, in
+  chat (for example `[Player] <Alex> hello`), and in the Tab player list.
+  Assignment updates online displays; temporary ranks revert to Player on
+  expiry (the head/Tab refresh normally takes about a second). These
+  displays are independent of `scoreboard.enabled` and `scoreboard.nametag`.
+- These are **labels only**: assigning a rank does not grant permissions or
+  operator status. A rank named Owner cannot set ranks without actually being
+  an operator. Use a permissions plugin or server operator controls separately.
+- Head labels use client-only scoreboard teams and Tab uses per-viewer player
+  info packets, not server-side team or permission changes. Minecraft allows
+  one team per player: another plugin managing teams/name tags or Tab/chat
+  formatting can override or duplicate labels. Avoid competing team/Tab/chat
+  plugins or configure them to cooperate. Veltryx preserves the existing Tab
+  name as the base, respects hidden players, and removes its client-only labels
+  on disable. The packet bridge targets Mojang-mapped Paper/Purpur/Folia 26.3;
+  if the internals change, a startup error identifies the missing support.
 - Ranks are saved by UUID in `plugins/Veltryx/ranks.properties`, independently
   of the YAML/SQLite economy store; include this file in backups and edit or
   restore it only while the plugin is stopped. Writes are synchronous and
@@ -258,7 +270,10 @@ Existing configured values are preserved on upgrade, so change an older
 controls whether **other players' money only** is displayed below their names.
 No stat suffix is added to names in the tab list, and a viewer's own score is
 not added to their below-name board. Veltryx uses a separate scoreboard for
-each viewer; test compatibility with other scoreboard/team plugins.
+each viewer; test compatibility with other scoreboard/team plugins. Folia
+26.3 currently disables Bukkit's scoreboard API: if it rejects the stats
+board, Veltryx logs a warning and disables the sidebar and money below names
+instead of repeatedly failing. Rank labels remain available independently.
 
 ### 🏷️ Auction house & orders (`/ah`, `/order`, `/orders`)
 
@@ -819,8 +834,8 @@ JAVA_BIN=/path/to/java25 PAPER_YAML_CLASSPATH='/path/paper-api.jar:/path/depende
 
 This exercises the API's YAML parser and file synchronization, not a live
 server. To also compile the plugin against a supplied Paper API and test the
-countdown, rules and rank descriptors, commands, RTP click events, Adventure
-books and text/bossbar objects, provide the API and all compile/runtime
+countdown, rules and rank descriptors, commands, chat/Tab components, RTP click
+events, Adventure books and text/bossbar objects, provide the API and all compile/runtime
 dependency jars as an explicit classpath:
 
 ```bash

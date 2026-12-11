@@ -23,6 +23,7 @@ ECJ="${ECJ:-libs/ecj.jar}"
 OUT="target/offline-classes"
 SMOKE_OUT="target/smoke-classes"
 FOLIA_SMOKE_OUT="target/folia-smoke-classes"
+PACKET_SMOKE_OUT="target/packet-smoke-classes"
 PAPER_API_OUT="target/paper-api-classes"
 PAPER_SMOKE_OUT="target/paper-smoke-classes"
 
@@ -37,8 +38,8 @@ if [[ ! -f "$ECJ" ]]; then
 fi
 
 echo "==> compiling plugin sources (release 25)"
-rm -rf "$OUT" "$SMOKE_OUT" "$FOLIA_SMOKE_OUT" "$PAPER_API_OUT" "$PAPER_SMOKE_OUT"
-mkdir -p "$OUT" "$SMOKE_OUT" "$FOLIA_SMOKE_OUT"
+rm -rf "$OUT" "$SMOKE_OUT" "$FOLIA_SMOKE_OUT" "$PACKET_SMOKE_OUT" "$PAPER_API_OUT" "$PAPER_SMOKE_OUT"
+mkdir -p "$OUT" "$SMOKE_OUT" "$FOLIA_SMOKE_OUT" "$PACKET_SMOKE_OUT"
 find stub-api/src src/main/java -name '*.java' >target/sources.txt
 "$JAVA_BIN" -jar "$ECJ" -nowarn --release 25 -encoding UTF-8 -d "$OUT" @target/sources.txt
 
@@ -54,7 +55,14 @@ find smoke -name '*.java' >target/smoke-sources.txt
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.CountdownTest
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.RulesTest
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.RankTest
+"$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.rank.RankDisplayTest
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.RtpGuiTest
+# The packet bridge uses a separate 26.3-shaped NMS runtime double. These
+# classes are test-only and never bundled into the plugin jar.
+find packet-smoke -name '*.java' >target/packet-smoke-sources.txt
+"$JAVA_BIN" -jar "$ECJ" -nowarn --release 25 -encoding UTF-8 \
+  -cp "$OUT" -d "$PACKET_SMOKE_OUT" @target/packet-smoke-sources.txt
+"$JAVA_BIN" -cp "$PACKET_SMOKE_OUT:$OUT:src/main/resources" dev.superseller.veltryx.rank.RankPacketBridgeTest
 # Isolated scheduler doubles expose Paper's Folia methods without changing the
 # classic-Bukkit doubles used by the rest of the offline suite.
 find folia-smoke -name '*.java' >target/folia-smoke-sources.txt
@@ -63,6 +71,7 @@ find folia-smoke -name '*.java' >target/folia-smoke-sources.txt
 "$JAVA_BIN" -cp "$FOLIA_SMOKE_OUT:$OUT:src/main/resources" dev.superseller.veltryx.smoke.FoliaCountdownTest
 "$JAVA_BIN" -cp "$FOLIA_SMOKE_OUT:$OUT:src/main/resources" dev.superseller.veltryx.smoke.FoliaRulesTest
 "$JAVA_BIN" -cp "$FOLIA_SMOKE_OUT:$OUT:src/main/resources" dev.superseller.veltryx.smoke.FoliaRankTest
+"$JAVA_BIN" -cp "$FOLIA_SMOKE_OUT:$OUT:src/main/resources" dev.superseller.veltryx.rank.FoliaRankDisplayTest
 # Optional real JDBC integration: use a locally supplied xerial driver jar.
 if [[ -n "${SQLITE_JDBC_JAR:-}" ]]; then
   "$JAVA_BIN" --enable-native-access=ALL-UNNAMED -cp "$OUT:$SMOKE_OUT:src/main/resources:$SQLITE_JDBC_JAR" dev.superseller.veltryx.smoke.SqliteIntegrationTest
@@ -91,6 +100,8 @@ if [[ -n "${PAPER_API_CLASSPATH:-}" ]]; then
     dev.superseller.veltryx.smoke.PaperRulesEventsTest
   "$JAVA_BIN" -cp "$PAPER_API_CLASSPATH:$PAPER_API_OUT:$PAPER_SMOKE_OUT:src/main/resources" \
     dev.superseller.veltryx.smoke.PaperRankApiTest
+  "$JAVA_BIN" -cp "$PAPER_API_CLASSPATH:$PAPER_API_OUT:$PAPER_SMOKE_OUT:src/main/resources" \
+    dev.superseller.veltryx.rank.PaperRankDisplayTest
   "$JAVA_BIN" -cp "$PAPER_API_CLASSPATH:$PAPER_API_OUT:$PAPER_SMOKE_OUT:src/main/resources" \
     dev.superseller.veltryx.smoke.PaperRtpGuiTest
 fi

@@ -3494,6 +3494,28 @@ public final class Round12Test {
         command.onCommand(alice.proxy,dummy,"eco",new String[]{"reset","Bob"}); scheduler.drain();
         eq("admin reset needs no amount",economy.getBalanceExact(bob.id),java.math.BigInteger.ZERO);
         economy.setBalanceExact(alice.id,"Alice",prior); scheduler.drain();
+
+        // Folia 26.3 rejects Bukkit scoreboard creation. One warning and a
+        // disabled stats board are preferable to exceptions every second.
+        ScoreboardManager previousManager = Bukkit.testScoreboardManager;
+        java.util.concurrent.atomic.AtomicInteger unsupportedCalls = new java.util.concurrent.atomic.AtomicInteger();
+        Bukkit.testScoreboardManager = new ScoreboardManager() {
+            public Scoreboard getMainScoreboard() { return null; }
+            public Scoreboard getNewScoreboard() { unsupportedCalls.incrementAndGet(); throw new UnsupportedOperationException(); }
+        };
+        Logger scoreboardLog = Logger.getLogger("Veltryx");
+        java.util.logging.Level previousLevel = scoreboardLog.getLevel();
+        scoreboardLog.setLevel(java.util.logging.Level.OFF);
+        try {
+            ScoreboardService unsupported = new ScoreboardService(stats, economy, shards, 1, true);
+            unsupported.refreshAll(); scheduler.drain();
+            eq("unsupported Bukkit scoreboard is attempted only once", unsupportedCalls.get(), 1);
+            unsupported.refreshAll(); unsupported.refreshChanged(alice.id); scheduler.drain();
+            eq("unsupported scoreboard stops scheduling retries", unsupportedCalls.get(), 1);
+        } finally {
+            scoreboardLog.setLevel(previousLevel);
+            Bukkit.testScoreboardManager = previousManager;
+        }
     }
 
     private static void click(Object listener, PlayerState state, FakeScheduler scheduler, int slot, boolean right, boolean shift) {

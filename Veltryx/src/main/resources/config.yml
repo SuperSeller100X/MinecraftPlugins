@@ -24,7 +24,9 @@ economy:
 
 # The stats display: a scoreboard on the right side of the screen with
 # cash, shards, deaths, kills and playtime. Other players see only cash
-# below a player's name; no stats are added to the tab list.
+# below a player's name; no stats are added to the tab list. Rank labels
+# are independent of these settings. Folia 26.3 does not support this
+# Bukkit scoreboard; rank labels continue to work there.
 scoreboard:
   enabled: true
   nametag: true

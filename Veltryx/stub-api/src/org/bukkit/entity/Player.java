@@ -18,6 +18,7 @@ public interface Player extends HumanEntity, OfflinePlayer, org.bukkit.command.C
     void kick(Component reason);
     void sendActionBar(Component message);
     default java.util.Locale locale() { return java.util.Locale.ENGLISH; }
+    default Component playerListName() { return Component.text(getName()); }
     default void openBook(net.kyori.adventure.inventory.Book book) {}
     default void showBossBar(net.kyori.adventure.bossbar.BossBar bar) {}
     default void hideBossBar(net.kyori.adventure.bossbar.BossBar bar) {}
