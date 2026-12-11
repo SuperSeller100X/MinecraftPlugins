@@ -7,6 +7,8 @@ import dev.superseller.veltryx.market.OrderService;
 import dev.superseller.veltryx.economy.EconomyService;
 import dev.superseller.veltryx.model.BuyOrder;
 import dev.superseller.veltryx.model.AhListing;
+import dev.superseller.veltryx.shop.SellPrices;
+import dev.superseller.veltryx.shop.SellService;
 import dev.superseller.veltryx.storage.SqliteDataStore;
 import dev.superseller.veltryx.util.Money;
 import java.math.BigInteger;
@@ -16,9 +18,12 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.Statement;
 import java.util.Comparator;
+import java.util.List;
 import java.util.UUID;
 import java.util.logging.Logger;
+import org.bukkit.Material;
 import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.inventory.ItemStack;
 
 /** Optional integration test: run with an actual SQLite JDBC driver on the classpath. */
 public final class SqliteIntegrationTest {
@@ -26,7 +31,11 @@ public final class SqliteIntegrationTest {
     public static void main(String[] args) throws Exception {
         Class.forName("org.sqlite.JDBC");
         Path dir=Files.createTempDirectory("veltryx-sqlite-integration-");
-        try { run(dir.resolve("old.db")); testBountyTransactions(dir.resolve("bounty.db")); }
+        try {
+            run(dir.resolve("old.db"));
+            testBountyTransactions(dir.resolve("bounty.db"));
+            testHighValueSale(dir.resolve("high-value-sale.db"));
+        }
         finally {try(var paths=Files.walk(dir)){paths.sorted(Comparator.reverseOrder()).forEach(p -> {try {Files.deleteIfExists(p);}catch(Exception ignored){}});}}
         System.out.println("SQLite integration: "+passed+" passed, "+failed+" failed.");
         if(failed>0)System.exit(1);
@@ -71,6 +80,48 @@ public final class SqliteIntegrationTest {
         eq("SQLite claim remains cleared",disk.bounty(victim),null);
         eq("SQLite killer payout persists",disk.getBalanceExact(killer),amount);
         eq("SQLite payer debit persists",disk.getBalanceExact(payer),balance.subtract(amount));disk.close();
+    }
+
+    private static void testHighValueSale(Path file) throws Exception {
+        String url="jdbc:sqlite:"+file.toAbsolutePath();
+        Logger log=Logger.getLogger("sqlite-sell-test"); log.setLevel(java.util.logging.Level.OFF);
+        SqliteDataStore store=new SqliteDataStore(file.toFile(),log); store.load();
+        EconomyService economy=new EconomyService(store,new VeltryxConfig(new YamlConfiguration()));
+        UUID seller=UUID.randomUUID();
+        var player=testPlayer(seller,"HighValueSeller",new TestInventory());
+        BigInteger opening=BigInteger.valueOf(Long.MAX_VALUE).add(BigInteger.valueOf(12_345L));
+        BigInteger payout=BigInteger.valueOf(7_500_000_000L), expected=opening.add(payout);
+        economy.setBalanceExact(seller,"HighValueSeller",opening);
+        SellService service=new SellService(economy,new SellPrices(Path.of("src/main/resources/sell-prices.yml")));
+        ItemStack wings=new ItemStack(Material.ELYTRA);
+        var sale=service.sell(player,List.of(wings));
+        check("SQLite high-value elytra sale succeeds",sale.ok());
+        eq("SQLite elytra sale pays $75 million",sale.earned(),payout);
+        eq("SQLite elytra sale consumes the item",wings.getAmount(),0);
+        eq("SQLite elytra sale credits above-long balance",economy.getBalanceExact(seller),expected);
+
+        try(Connection db=DriverManager.getConnection(url);Statement st=db.createStatement()) {
+            st.execute("CREATE TRIGGER reject_high_sale BEFORE UPDATE ON vel_accounts WHEN NEW.uuid='"+seller
+                    +"' BEGIN SELECT RAISE(ABORT, 'blocked'); END");
+        }
+        ItemStack rejected=new ItemStack(Material.ELYTRA);
+        Logger sellLog=Logger.getLogger(SellService.class.getName()); var sellLevel=sellLog.getLevel();
+        sellLog.setLevel(java.util.logging.Level.OFF);
+        SellService.Result failedSale;
+        try { failedSale=service.sell(player,List.of(rejected)); }
+        finally { sellLog.setLevel(sellLevel); }
+        eq("SQLite failed high-value credit reports an error",failedSale.failKey(),"shop.transaction-error");
+        eq("SQLite failed high-value credit preserves the item",rejected.getAmount(),1);
+        eq("SQLite failed high-value credit preserves the balance",economy.getBalanceExact(seller),expected);
+        store.close();
+        SqliteDataStore reopened=new SqliteDataStore(file.toFile(),log); reopened.load();
+        eq("SQLite high-value sale survives restart exactly",reopened.getBalanceExact(seller),expected);
+        reopened.close();
+        try(Connection db=DriverManager.getConnection(url);Statement st=db.createStatement();
+                var rows=st.executeQuery("SELECT balance_exact FROM vel_accounts WHERE uuid='"+seller+"'")) {
+            check("SQLite high-value account exists on disk",rows.next());
+            eq("SQLite stores exact high-value balance as text",rows.getString(1),expected.toString());
+        }
     }
 
     private static void run(Path file) throws Exception {
