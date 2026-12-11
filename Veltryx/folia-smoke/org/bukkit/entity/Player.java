@@ -8,6 +8,7 @@ import org.bukkit.command.CommandSender;
 /** Minimal Player with Paper's entity scheduler for the isolated Folia smoke test. */
 public interface Player extends HumanEntity, OfflinePlayer, CommandSender {
     EntityScheduler getScheduler();
+    boolean isSprinting();
     java.util.Set<Long> getSentChunkKeys();
     boolean isChunkSent(long key);
     org.bukkit.WeatherType getPlayerWeather();

@@ -4,6 +4,8 @@ public interface Component extends ComponentLike {
     static Component empty() { return new StubComponent(""); }
     Component append(Component other);
     Component decoration(net.kyori.adventure.text.format.TextDecoration decoration, boolean value);
+    default Component clickEvent(net.kyori.adventure.text.event.ClickEvent event) { return this; }
+    default net.kyori.adventure.text.event.ClickEvent clickEvent() { return null; }
     default String insertion() { return null; }
     default Component insertion(String value) { return this; }
     static Component text(String content) { return new StubComponent(content); }

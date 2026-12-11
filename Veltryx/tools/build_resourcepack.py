@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Validate and reproducibly build the combined Void Totem/Christmas Hat pack.
+"""Validate and reproducibly build the Void Totem, Hat and Candy Cane pack.
 
     python3 Veltryx/tools/import_christmas_hat.py  # only after source edits
+    python3 Veltryx/tools/import_candy_cane.py     # only after source edits
     python3 Veltryx/tools/build_resourcepack.py
     python3 Veltryx/tools/build_resourcepack.py --check
 """
@@ -38,23 +39,25 @@ def validate() -> None:
     if (PACK / "assets/minecraft/items/totem_of_undying.json").exists():
         raise ValueError("The combined pack must not override ordinary vanilla totems")
 
-    definition = load_json(PACK / "assets/veltryx/items/christmas_hat.json")
-    if definition != {"model": {"type": "minecraft:model", "model": "veltryx:item/christmas_hat"}}:
-        raise ValueError("The Christmas Hat item-model definition has changed unexpectedly")
-    expected, textures = imported_model_and_textures(
-        REPOSITORY / "assets/christmas_hat.json", REPOSITORY / "assets/christmas_hat.bbmodel")
-    actual = load_json(PACK / "assets/veltryx/models/item/christmas_hat.json")
-    if actual != expected:
-        raise ValueError("Packed hat geometry, transforms or texture references differ from the source export")
-    texture_dir = PACK / "assets/veltryx/textures/item/christmas_hat"
-    if {p.name for p in texture_dir.glob("*.png")} != {f"{key}.png" for key in textures}:
-        raise ValueError("Packed hat texture files differ from the embedded source textures")
-    for key, expected_png in textures.items():
-        actual_png = (texture_dir / f"{key}.png").read_bytes()
-        validate_png(actual_png)
-        if actual_png != expected_png:
-            raise ValueError(f"Packed hat texture {key} differs from its embedded source")
-    print(f"Validated original totem resources, hat model and {len(textures)} embedded PNGs.")
+    for model_id in ("christmas_hat", "candy_cane"):
+        definition = load_json(PACK / f"assets/veltryx/items/{model_id}.json")
+        if definition != {"model": {"type": "minecraft:model", "model": f"veltryx:item/{model_id}"}}:
+            raise ValueError(f"The {model_id} item-model definition has changed unexpectedly")
+        expected, textures = imported_model_and_textures(
+            REPOSITORY / f"assets/{model_id}.json", REPOSITORY / f"assets/{model_id}.bbmodel", model_id)
+        actual = load_json(PACK / f"assets/veltryx/models/item/{model_id}.json")
+        if actual != expected:
+            raise ValueError(f"Packed {model_id} geometry, transforms or textures differ from the source export")
+        texture_dir = PACK / f"assets/veltryx/textures/item/{model_id}"
+        if {p.name for p in texture_dir.glob("*.png")} != {f"{key}.png" for key in textures}:
+            raise ValueError(f"Packed {model_id} textures differ from the embedded source textures")
+        for key, expected_png in textures.items():
+            actual_png = (texture_dir / f"{key}.png").read_bytes()
+            validate_png(actual_png)
+            if actual_png != expected_png:
+                raise ValueError(f"Packed {model_id} texture {key} differs from its embedded source")
+        print(f"Validated {model_id} model and {len(textures)} embedded PNGs.")
+    print("Validated original Void Totem resources.")
 
 
 def archive() -> bytes:

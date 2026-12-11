@@ -310,14 +310,17 @@ balances, and YAML **or** SQLite storage.
   status. See the [rank documentation](Veltryx/README.md#-ranks-rank).
 - **`/vote`** — operators create timed or manually closed polls, displayed on
   bossbars; players vote with `/vote <id> <option>`.
+- **`/links`** — an initially empty menu configured in `plugins/Veltryx/links.yml`;
+  clicking an entry sends a clickable URL in chat.
 - **Christmas** — `/adventcalender` (`/adventcalendar`) gives daily shard
-  rewards and unlocks a bound Christmas Hat on day 24. Yesterday's door needs
-  15 minutes online today, including day 24 catch-up on December 25. December
-  also brings a configurable `/sell` bonus and client-only snowfall outside
-  vanilla deserts. See the [Christmas event documentation](Veltryx/README.md#-christmas-event-adventcalender-collectibles)
+  rewards and unlocks a bound Christmas Hat on day 24. Doors 6, 12, 18 and 24
+  also give Candy Canes. Yesterday's door needs 15 minutes online today,
+  including day 24 catch-up on December 25. December also brings a configurable
+  `/sell` bonus and client-only snowfall outside vanilla deserts. See the
+  [Christmas event documentation](Veltryx/README.md#-christmas-event-adventcalender-collectibles)
   for Berlin-time rules, storage and rendering limitations. The combined
-  [resource pack](Veltryx/resourcepack/README.md) contains both the hat and
-  Void Totem; hat appearance has not yet been visually verified.
+  [resource pack](Veltryx/resourcepack/README.md) contains the hat, candy cane
+  and Void Totem; seasonal model appearance has not yet been visually verified.
 - `/bal [player]` · `/pay <player> <amount>` · `/baltop`; `/eco` retains its
   balance, pay, top and admin commands.
 - **`/sell`** — sell only items placed in the tray using explicit, editable

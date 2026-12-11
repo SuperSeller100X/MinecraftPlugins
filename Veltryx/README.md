@@ -142,6 +142,21 @@ claims `/vote`, use `/veltryx:vote`. On Folia, close votes before hot-unloading
 and wait for the bars to disappear; otherwise marked stale bars are cleaned up
 on the next enable or reconnect.
 
+### 🔗 Server links (`/links`)
+
+`/links` opens a read-only menu. It is **empty by default**: edit
+`plugins/Veltryx/links.yml` and uncomment/adapt the example there, then run
+`/veltryx reload`. Each entry has an HTTP(S) `url` and optional `name`, item
+`icon`, and zero-based `slot` (0–53); names can use `&` color codes. Omitted
+slots are assigned automatically, and the menu grows to six rows as needed.
+Invalid edits are logged and leave the last valid menu active. The file is
+created only when missing, so reloads never overwrite your edits.
+
+Minecraft inventory clicks cannot directly launch a browser. Clicking a menu
+item closes the menu and sends a clickable chat link; click that link and
+accept the client's usual confirmation. Clients with web links disabled cannot
+open it this way. The rules agreement and `veltryx.links` permission still apply.
+
 ### 🎄 Christmas event (`/adventcalender`, `/collectibles`)
 
 - Dates use **Europe/Berlin**, independently of the server's local timezone or
@@ -159,6 +174,22 @@ on the next enable or reconnect.
   is needed. The cooldown is saved before delivery, so an exceptional delivery
   failure may still consume it. Ownership remains after death and is not
   restricted to December.
+- Doors **6, 12, 18 and 24** also give one **Candy Cane**, without replacing
+  their existing shards or hat. The bonus applies to claims made after this
+  version is installed; old claims are not re-awarded. Eating takes **4 seconds**,
+  restores **10 hunger points** (five bars), and fills saturation up to the new
+  hunger level. Even a full player can eat one. For **400 ticks** (20 seconds
+  at 20 TPS), sprinting is **20% faster**; walking is unchanged. Eating another
+  refreshes the timer. The effect ends on logout and is not persisted. Veltryx's
+  speed check accounts for the modifier; other anti-cheat plugins may need their
+  own configuration. On Folia, avoid hot-unloading during an active boost:
+  if entity cleanup cannot run, the player may need to reconnect or the server
+  to restart. Actual Folia and third-party anti-cheat behavior remain untested.
+- If the inventory is full, the candy reward remains pending: free a slot and
+  use `/adventcalender` again, even outside December. The claim, shards/hat and
+  pending candy are committed together. Reservation and Minecraft's inventory
+  save cannot be one transaction, so an exceptional delivery failure or crash
+  between them can lose the item; check logs and replace it manually if needed.
 - While Veltryx is enabled, bound items cannot be dropped, traded, sold,
   auctioned, put into containers or moved to another player through normal
   server events; valid items are retained on death. Unowned or invalid copies
@@ -186,10 +217,10 @@ on the next enable or reconnect.
   reconnect or re-enable. Other weather or biome-packet plugins can conflict.
   Paper packet behavior has been exercised headlessly; **visual appearance
   and actual Folia behavior still need testing** on your server and client.
-- Host the combined **[Void Totem + Christmas Hat resource pack](resourcepack/README.md)**
-  at an HTTPS URL and set its URL and SHA-1 in `server.properties`. The hat's
-  icon and worn placement have not yet been visually verified in a 26.3 client.
-  Players without the pack do not see the custom models.
+- Host the combined **[Void Totem + Christmas Hat + Candy Cane resource pack](resourcepack/README.md)**
+  at an HTTPS URL and set its URL and SHA-1 in `server.properties`. The hat and
+  candy models have not yet been visually verified in a 26.3 client; test the
+  hat's worn placement too. Players without the pack do not see custom models.
 
 ### 💰 Economy (`/eco`)
 
@@ -705,9 +736,9 @@ between players (`/shard pay`) or given by staff (`/shard give`).
   safe. A failed teleport refunds the totem in memory (not across a crash).
 - The Void Totem uses `shardtools:void_totem`. Host the combined
   `Veltryx/resourcepack.zip`, configure its URL and SHA-1 in
-  `server.properties`, and have players accept it to see both the Void Totem
-  and Christmas Hat models. The original `ShardTools/resourcepack.zip` alone
-  does not contain the hat.
+  `server.properties`, and have players accept it to see the Void Totem,
+  Christmas Hat and Candy Cane models. The original `ShardTools/resourcepack.zip`
+  alone does not contain the seasonal models.
 - The weapons/tools self-destruct **24 real-time hours after purchase** —
   exactly like the ShardTools plugin — and warn you before they go.
 - `/shard toggle` turns the held tool's ability on or off (each tool
@@ -813,6 +844,7 @@ between players (`/shard pay`) or given by staff (`/shard give`).
 | `/sell` | `veltryx.sell` | true |
 | `/adventcalender` (`/adventcalendar`) | `veltryx.adventcalendar` | true |
 | `/collectibles` | `veltryx.collectibles` | true |
+| `/links` | `veltryx.links` | true |
 | `/shard` (`/shardtools`, `/st`) <balance\|pay\|top\|shop\|spawners\|toggle\|info> | `veltryx.shards` (give/set: `veltryx.shards.admin`) | true / op |
 | `/home` (`/h`) · `/homes` (`/hs`) · `/sethome` (`/sh`) · `/delhome` (`/dh`) · `/buyhome` (`/bh`) | `veltryx.home` | true |
 | `/settings` | `veltryx.settings` | true |
@@ -898,8 +930,8 @@ inject formatting).
 - `player-preferences.properties` — persistent per-player settings, including
   auction confirmation, regardless of economy storage mode. Legacy
   `quickshop-slots.properties` is no longer used.
-- Advent claim masks and collectible ownership live with shard balances in
-  `shards.yml` (YAML) or `veltryx.db` (SQLite). Back them up together with
+- Advent claim masks, pending Candy Canes and collectible ownership live with
+  shard balances in `shards.yml` (YAML) or `veltryx.db` (SQLite). Back them up together with
   player data; do not downgrade without a backup. Each claim and its reward
   are committed together. YAML claims and shard transfers require atomic file
   replacement; if the filesystem cannot provide it, they fail rather than

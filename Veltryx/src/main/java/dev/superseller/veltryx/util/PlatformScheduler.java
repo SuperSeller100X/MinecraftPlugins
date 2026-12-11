@@ -31,6 +31,7 @@ public final class PlatformScheduler {
 
     private static Method entitySchedulerGet;
     private static Method entityRun;
+    private static Method entityRunDelayed;
     private static Method globalSchedulerGet;
     private static Method globalRun;
     private static Method globalRunAtFixedRate;
@@ -64,8 +65,12 @@ public final class PlatformScheduler {
                     Class.forName("io.papermc.paper.threadedregions.scheduler.EntityScheduler");
             entityRun = entityScheduler.getMethod("run",
                     org.bukkit.plugin.Plugin.class, Consumer.class, Runnable.class);
+            try {
+                entityRunDelayed = entityScheduler.getMethod("runDelayed",
+                        org.bukkit.plugin.Plugin.class, Consumer.class, Runnable.class, long.class);
+            } catch (ReflectiveOperationException absent) { entityRunDelayed = null; }
         } catch (Throwable ignored) {
-            entityRun = null;
+            entityRun = null; entityRunDelayed = null;
         }
         try {
             globalSchedulerGet = Bukkit.class.getMethod("getGlobalRegionScheduler");
@@ -221,6 +226,26 @@ public final class PlatformScheduler {
             return Bukkit.getScheduler().runTask(plugin, task) != null;
         } catch (Throwable e) {
             logger.warning("Bukkit scheduler unavailable: " + e.getMessage());
+            return false;
+        }
+    }
+
+    /** Schedule delayed entity work; never fall back to a global thread on Folia. */
+    public static boolean tryRunForPlayerLater(Player player, Runnable task, long delayTicks) {
+        if (player == null || !player.isOnline()) return false;
+        long delay = Math.max(1L, delayTicks);
+        if (entityRunDelayed != null) {
+            try {
+                return entityRunDelayed.invoke(entitySchedulerGet.invoke(player), plugin,
+                        (Consumer<Object>) ignored -> task.run(), null, delay) != null;
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError ex) {
+                logger.warning("Delayed entity scheduler unavailable: " + ex.getMessage());
+                if (regionScheduling) return false;
+            }
+        } else if (regionScheduling) return false;
+        try { return Bukkit.getScheduler().runTaskLater(plugin, task, delay) != null; }
+        catch (RuntimeException | LinkageError ex) {
+            logger.warning("Delayed Bukkit scheduler unavailable: " + ex.getMessage());
             return false;
         }
     }

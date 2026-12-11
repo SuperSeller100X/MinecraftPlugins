@@ -1,4 +1,4 @@
-# Veltryx resource pack: Void Totem + Christmas Hat
+# Veltryx resource pack: Void Totem + Christmas Hat + Candy Cane
 
 This combined pack retains the existing `ShardTools/resourcepack.zip` Void
 Totem model, texture, item definition and `pack.mcmeta` unchanged. The Void
@@ -23,16 +23,26 @@ test the inventory icon and worn view with the packs your server uses. The
 Blockbench export uses nonstandard rotation angles, so do not assume it works
 on older client versions merely because they are within the metadata range.
 
-After changing the source hat assets, regenerate and validate the pack:
+## Candy Cane
+
+The candy uses the supplied `assets/candy_cane.json` and `.bbmodel`. Its five
+geometry elements, UVs, display transforms and five referenced embedded PNGs
+are preserved. The export reuses one path for multiple different PNGs; the
+importer resolves numeric texture IDs individually and uses the first for the
+particle texture. The `veltryx:candy_cane` item model is selected by the plugin.
+Its appearance has **not yet been visually verified** in a 26.3 client.
+
+After changing either source model, regenerate and validate the pack:
 
 ```sh
 python3 Veltryx/tools/import_christmas_hat.py
+python3 Veltryx/tools/import_candy_cane.py
 python3 Veltryx/tools/build_resourcepack.py
 python3 Veltryx/tools/build_resourcepack.py --check
 ```
 
-The importer extracts the embedded PNGs and rewrites only texture locations;
-the build checks that the totem is unchanged and the hat matches its source,
+The importers extract embedded PNGs and rewrite only texture locations; the
+build checks that the totem is unchanged and both models match their sources,
 then creates a deterministic ZIP with `pack.mcmeta` at its root.
 
 ## Hosting
@@ -42,4 +52,4 @@ Host `Veltryx/resourcepack.zip` at an HTTPS URL reachable by players. Set
 SHA-1 printed by the build script. Update the hash whenever the ZIP changes.
 Players without the pack will not see the custom models. A server can offer
 one resource pack URL, so merge any other required server pack into this one
-rather than replacing the Void Totem pack with a hat-only pack.
+rather than replacing the Void Totem pack with a seasonal-only pack.

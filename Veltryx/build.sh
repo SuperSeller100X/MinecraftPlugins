@@ -62,6 +62,8 @@ find smoke -name '*.java' >target/smoke-sources.txt
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.RankTest
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.rank.RankDisplayTest
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.RtpGuiTest
+"$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.LinksCatalogTest
+"$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.CandyAndLinksTest
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.ChristmasStorageTest
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.ChristmasGameplayTest
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.SnowCodecTest
@@ -91,6 +93,7 @@ find folia-smoke -name '*.java' ! -path '*/io/papermc/paper/threadedregions/Regi
 "$JAVA_BIN" -cp "$FOLIA_MARKER_OUT:$FOLIA_SMOKE_OUT:$OUT:src/main/resources" dev.superseller.veltryx.smoke.FoliaRankTest
 "$JAVA_BIN" -cp "$FOLIA_MARKER_OUT:$FOLIA_SMOKE_OUT:$OUT:src/main/resources" dev.superseller.veltryx.rank.FoliaRankDisplayTest
 "$JAVA_BIN" -cp "$FOLIA_MARKER_OUT:$FOLIA_SMOKE_OUT:$OUT:src/main/resources" dev.superseller.veltryx.christmas.FoliaSnowTest
+"$JAVA_BIN" -cp "$FOLIA_MARKER_OUT:$FOLIA_SMOKE_OUT:$OUT:src/main/resources" dev.superseller.veltryx.christmas.FoliaCandyTest
 # Optional real JDBC integration: use a locally supplied xerial driver jar.
 if [[ -n "${SQLITE_JDBC_JAR:-}" ]]; then
   "$JAVA_BIN" --enable-native-access=ALL-UNNAMED -cp "$OUT:$SMOKE_OUT:src/main/resources:$SQLITE_JDBC_JAR" dev.superseller.veltryx.smoke.SqliteIntegrationTest
@@ -100,6 +103,7 @@ fi
 if [[ -n "${PAPER_YAML_CLASSPATH:-}" ]]; then
   "$JAVA_BIN" -cp "$PAPER_YAML_CLASSPATH:$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.PaperYamlIntegrationTest
   "$JAVA_BIN" -cp "$PAPER_YAML_CLASSPATH:$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.ChristmasStorageTest
+  "$JAVA_BIN" -cp "$PAPER_YAML_CLASSPATH:$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.LinksCatalogTest empty
 fi
 # Optional full source compile plus countdown, rules, rank and RTP integration
 # against real Paper and Adventure. ECJ needs explicit jar paths.

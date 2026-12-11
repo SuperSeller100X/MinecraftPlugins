@@ -62,6 +62,7 @@ public final class YamlDataStore implements DataStore {
     private record AdventKey(UUID owner, int year) { }
     private record CollectibleKey(UUID owner, String id) { }
     private final ConcurrentMap<AdventKey, Integer> advent = new ConcurrentHashMap<>();
+    private final ConcurrentMap<UUID, Integer> pendingCandy = new ConcurrentHashMap<>();
     private final java.util.Set<CollectibleKey> collectibles = ConcurrentHashMap.newKeySet();
     private final ConcurrentMap<UUID, long[]> stats = new ConcurrentHashMap<>();   // [kills, deaths]
 
@@ -229,10 +230,10 @@ public final class YamlDataStore implements DataStore {
             }
         }
 
-        shards.clear(); advent.clear(); collectibles.clear();
+        shards.clear(); advent.clear(); collectibles.clear(); pendingCandy.clear();
         YamlConfiguration shardFile = readShards();
         for (String uuidKey : shardFile.getKeys(false)) {
-            if (uuidKey.equals("_advent") || uuidKey.equals("_collectibles")) continue;
+            if (uuidKey.equals("_advent") || uuidKey.equals("_collectibles") || uuidKey.equals("_candy")) continue;
             UUID uuid = parseUuid(uuidKey);
             if (uuid == null || !uuid.toString().equals(uuidKey)) throw new IllegalStateException("Invalid shard owner " + uuidKey);
             try {
@@ -255,6 +256,16 @@ public final class YamlDataStore implements DataStore {
                     advent.put(new AdventKey(owner, year), mask);
                 } catch (IllegalArgumentException ex) { throw new IllegalStateException("Invalid Advent entry " + ownerKey + "/" + yearKey, ex); }
             }
+        }
+        ConfigurationSection candies = shardFile.getConfigurationSection("_candy");
+        if (candies == null && shardFile.getKeys(false).contains("_candy")) throw new IllegalStateException("Invalid pending candy section");
+        if (candies != null) for (String ownerKey : candies.getKeys(false)) {
+            UUID owner = parseUuid(ownerKey);
+            try {
+                int count = Integer.parseInt(candies.getString(ownerKey, ""));
+                if (owner == null || !owner.toString().equals(ownerKey) || count <= 0) throw new IllegalArgumentException();
+                pendingCandy.put(owner, count);
+            } catch (IllegalArgumentException ex) { throw new IllegalStateException("Invalid pending candy for " + ownerKey, ex); }
         }
         ConfigurationSection owned = shardFile.getConfigurationSection("_collectibles");
         if (owned == null && shardFile.getKeys(false).contains("_collectibles")) throw new IllegalStateException("Invalid collectibles section");
@@ -651,6 +662,10 @@ public final class YamlDataStore implements DataStore {
     }
     @Override public AdventClaim claimAdvent(UUID player, int year, int day, long reward, String collectible,
                                               java.util.function.BooleanSupplier currentDate) {
+        return claimAdvent(player, year, day, reward, collectible, false, currentDate);
+    }
+    @Override public AdventClaim claimAdvent(UUID player, int year, int day, long reward, String collectible,
+                                              boolean candyCane, java.util.function.BooleanSupplier currentDate) {
         DataStore.validateAdvent(player, year, day, reward, collectible);
         java.util.Objects.requireNonNull(currentDate, "currentDate");
         synchronized (shardLock) {
@@ -662,6 +677,9 @@ public final class YamlDataStore implements DataStore {
             Long oldShards = shards.get(player);
             long current = oldShards == null ? 0L : oldShards;
             if (reward > Long.MAX_VALUE - current) throw new IllegalStateException("Shard balance limit reached");
+            Integer oldCandy = pendingCandy.get(player);
+            if (candyCane && oldCandy != null && oldCandy == Integer.MAX_VALUE) throw new IllegalStateException("Pending candy limit reached");
+            if (candyCane) pendingCandy.put(player, oldCandy == null ? 1 : oldCandy + 1);
             CollectibleKey owned = collectible == null ? null : new CollectibleKey(player, collectible);
             boolean added = owned != null && collectibles.add(owned);
             advent.put(key, before | bit);
@@ -672,6 +690,7 @@ public final class YamlDataStore implements DataStore {
                 if (!committed) {
                     if (before == 0) advent.remove(key); else advent.put(key, before);
                     if (oldShards == null) shards.remove(player); else shards.put(player, oldShards);
+                    if (candyCane) { if (oldCandy == null) pendingCandy.remove(player); else pendingCandy.put(player, oldCandy); }
                     if (added) collectibles.remove(owned);
                 }
             }
@@ -679,7 +698,23 @@ public final class YamlDataStore implements DataStore {
         }
     }
 
-    /** Shards, day claims and ownership share one atomic replacement. */
+    @Override public int pendingCandyCanes(UUID player) {
+        synchronized (shardLock) { return pendingCandy.getOrDefault(player, 0); }
+    }
+    @Override public boolean takePendingCandyCane(UUID player) {
+        java.util.Objects.requireNonNull(player, "player");
+        synchronized (shardLock) {
+            if (!loaded) throw new IllegalStateException("Shard data is unavailable");
+            int old = pendingCandy.getOrDefault(player, 0);
+            if (old == 0) return false;
+            if (old == 1) pendingCandy.remove(player); else pendingCandy.put(player, old - 1);
+            try { saveShards(); }
+            catch (RuntimeException | Error ex) { pendingCandy.put(player, old); throw ex; }
+            return true;
+        }
+    }
+
+    /** Shards, day claims, pending candy and ownership share one atomic replacement. */
     private void saveShards() { saveShards(() -> true); }
     private boolean saveShards(java.util.function.BooleanSupplier currentDate) {
         if (!loaded) throw new IllegalStateException("Shard data has not loaded safely");
@@ -687,6 +722,7 @@ public final class YamlDataStore implements DataStore {
         shards.forEach((id, value) -> yaml.set(id.toString(), value));
         advent.forEach((key, mask) -> yaml.set("_advent." + key.owner() + "." + key.year(), mask));
         collectibles.forEach(key -> yaml.set("_collectibles." + key.owner() + "." + key.id(), true));
+        pendingCandy.forEach((owner, count) -> yaml.set("_candy." + owner, count));
         try {
             Files.createDirectories(folder.toPath());
             java.nio.file.Path temp = folder.toPath().resolve("shards.yml.tmp"), target = folder.toPath().resolve("shards.yml");

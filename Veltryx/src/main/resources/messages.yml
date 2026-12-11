@@ -418,6 +418,9 @@ ah.draft: "<yellow>Your item is safely held while awaiting a price.</yellow>"
 
 spawner.auction-only: "<red>Spawners can only be sold through /ah.</red>"
 
+# --------------------------------------------------- Links
+links.changed: "<yellow>That link changed. Reopen /links to see the current menu.</yellow>"
+
 # --------------------------------------------------- Christmas and collectibles
 advent.not-christmas: "<red>The Advent calendar is open December 1–24, with December 25 catch-up (Berlin time).</red>"
 advent.shards: "<green>You opened an Advent door and received <light_purple>{amount} shards</light_purple>!</green>"
@@ -427,6 +430,9 @@ advent.future: "<yellow>This door is not open yet.</yellow>"
 advent.expired: "<red>This door has expired; only yesterday can be caught up.</red>"
 advent.playtime: "<yellow>Play for another {seconds} seconds today to open yesterday's door.</yellow>"
 advent.unavailable: "<red>The Advent reward is temporarily unavailable. Please try again; contact an administrator if the problem persists.</red>"
+advent.candy-given: "<green>You received an Advent Candy Cane!</green>"
+advent.candy-pending: "<yellow>Your Candy Cane is saved. Free an inventory slot and use /adventcalender to collect it.</yellow>"
+advent.candy-delivery-failed: "<red>Candy delivery failed after reservation. Contact an administrator for a replacement.</red>"
 collectibles.given: "<green>Your owner-bound collectible has been added to your inventory.</green>"
 collectibles.not-owned: "<red>You do not own that collectible.</red>"
 collectibles.bound: "<red>Collectibles are owner-bound and cannot be transferred or sold.</red>"

@@ -69,7 +69,13 @@ public final class ShardService {
     /** Recheck the date under the backend transaction lock and before commit. */
     public synchronized DataStore.AdventClaim claimAdvent(UUID id, int year, int day, long amount, String collectible,
                                                          java.util.function.BooleanSupplier currentDate) {
-        DataStore.AdventClaim result = data.claimAdvent(id, year, day, amount, collectible, currentDate);
+        return claimAdvent(id, year, day, amount, collectible, false, currentDate);
+    }
+
+    /** A candy reward is persisted with the claim, even when the inventory is full. */
+    public synchronized DataStore.AdventClaim claimAdvent(UUID id, int year, int day, long amount, String collectible,
+                                                         boolean candyCane, java.util.function.BooleanSupplier currentDate) {
+        DataStore.AdventClaim result = data.claimAdvent(id, year, day, amount, collectible, candyCane, currentDate);
         if (result == DataStore.AdventClaim.CLAIMED && amount > 0) {
             try { onChange.accept(id); }
             catch (RuntimeException ex) { java.util.logging.Logger.getLogger(ShardService.class.getName())

@@ -158,6 +158,23 @@ public final class ChristmasStorageTest {
         check("unreadable progress fails closed", !broken.available() && !broken.beginGive(owner, "christmas_hat"));
 
         YamlDataStore data = new YamlDataStore(dir.toFile(), LOG); data.load(); ShardService shards = new ShardService(data);
+        UUID candyOwner = UUID.randomUUID();
+        var dateChecks = new java.util.concurrent.atomic.AtomicInteger();
+        eq("stale candy claim rolls back", data.claimAdvent(candyOwner, 2026, 6, 25, null, true,
+                () -> dateChecks.getAndIncrement() == 0), dev.superseller.veltryx.storage.DataStore.AdventClaim.STALE_DATE);
+        eq("stale candy not pending", data.pendingCandyCanes(candyOwner), 0);
+        eq("candy and shards committed together", data.claimAdvent(candyOwner, 2026, 6, 25, null, true, () -> true),
+                dev.superseller.veltryx.storage.DataStore.AdventClaim.CLAIMED);
+        eq("repeat candy claim rejected", data.claimAdvent(candyOwner, 2026, 6, 25, null, true, () -> true),
+                dev.superseller.veltryx.storage.DataStore.AdventClaim.ALREADY_CLAIMED);
+        eq("one pending candy", data.pendingCandyCanes(candyOwner), 1);
+        YamlDataStore candyDisk = new YamlDataStore(dir.toFile(), LOG); candyDisk.load();
+        eq("pending candy persists with claim", candyDisk.pendingCandyCanes(candyOwner), 1);
+        eq("candy claim preserves shard reward", candyDisk.shards(candyOwner), 25L);
+        check("pending candy reservation succeeds", data.takePendingCandyCane(candyOwner));
+        check("pending candy cannot be taken twice", !data.takePendingCandyCane(candyOwner));
+        candyDisk = new YamlDataStore(dir.toFile(), LOG); candyDisk.load();
+        eq("candy reservation persisted", candyDisk.pendingCandyCanes(candyOwner), 0);
         UUID player = UUID.randomUUID(); data.setShards(player, 100);
         testShardReadIsolation(data, player);
         check("write-through claim succeeds", shards.claimAdvent(player, 2026, 5, 25, null));
@@ -194,11 +211,22 @@ public final class ChristmasStorageTest {
         eq("failed YAML transfer restores source", shards.balance(race), 60L);
         eq("failed YAML transfer restores target", shards.balance(recipient), 15L);
         long balance = shards.balance(player); int before = data.adventClaims(player, 2026);
-        boolean failed=false; try { shards.claimAdvent(player, 2026, 6, 25, null); } catch (IllegalStateException expected) { failed=true; }
+        boolean failed=false; try { data.claimAdvent(player, 2026, 6, 25, null, true, () -> true); } catch (IllegalStateException expected) { failed=true; }
         check("failed YAML write reports error", failed);
         eq("failed claim rolls balance back", shards.balance(player), balance);
         eq("failed claim rolls bit back", data.adventClaims(player, 2026), before);
+        eq("failed claim rolls candy back", data.pendingCandyCanes(player), 0);
         Files.delete(temp);
+        eq("another candy can be queued",data.claimAdvent(candyOwner, 2026, 12, 25, null, true, () -> true),
+                dev.superseller.veltryx.storage.DataStore.AdventClaim.CLAIMED);
+        Files.createDirectory(temp);
+        failed=false; try { data.takePendingCandyCane(candyOwner); } catch (IllegalStateException expected) { failed=true; }
+        check("failed candy reservation is reported",failed);
+        eq("failed candy reservation retains cache",data.pendingCandyCanes(candyOwner),1);
+        candyDisk = new YamlDataStore(dir.toFile(), LOG); candyDisk.load();
+        eq("failed candy reservation retains disk reward",candyDisk.pendingCandyCanes(candyOwner),1);
+        Files.delete(temp);
+        check("reservation can be retried after repair",data.takePendingCandyCane(candyOwner));
         check("claim can be retried after repair", shards.claimAdvent(player, 2026, 6, 25, null));
         data.close();
         Path corrupted = dir.resolve("corrupt"); Files.createDirectories(corrupted);

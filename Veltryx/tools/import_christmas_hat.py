@@ -48,7 +48,10 @@ def validate_png(data: bytes) -> None:
         raise ValueError("PNG is missing its end or has trailing bytes")
 
 
-def imported_model_and_textures(model_path: Path, blockbench_path: Path) -> tuple[dict, dict[str, bytes]]:
+def imported_model_and_textures(model_path: Path, blockbench_path: Path,
+                                model_id: str = "christmas_hat") -> tuple[dict, dict[str, bytes]]:
+    if not re.fullmatch(r"[a-z0-9_]{1,32}", model_id):
+        raise ValueError("Invalid model id")
     model = json.loads(model_path.read_text(encoding="utf-8"))
     source = json.loads(blockbench_path.read_text(encoding="utf-8"))
     textures: dict[str, bytes] = {}
@@ -74,39 +77,46 @@ def imported_model_and_textures(model_path: Path, blockbench_path: Path) -> tupl
             if not reference.startswith("#") or reference[1:] not in entries:
                 raise ValueError(f"Unresolved face texture: {reference}")
 
-    by_original_path: dict[str, str] = {}
+    by_original_path: dict[str, list[str]] = {}
     for key, value in numeric.items():
-        if value in by_original_path:
-            raise ValueError("Ambiguous exported texture path")
-        by_original_path[value] = key
+        by_original_path.setdefault(value, []).append(key)
     rewritten: dict[str, str] = {}
     for key, value in entries.items():
         if key in numeric:
+            # Numeric face references identify the corresponding embedded PNG,
+            # even if Blockbench reused one export path for multiple textures.
             texture_id = key
         elif value.startswith("#"):
             rewritten[key] = value
             continue
         else:
-            texture_id = by_original_path.get(value)
-            if texture_id is None:
-                raise ValueError(f"Could not resolve texture {key}: {value}")
-        rewritten[key] = f"veltryx:item/christmas_hat/{texture_id}"
+            matches = by_original_path.get(value, [])
+            if not matches or (len(matches) > 1 and key != "particle"):
+                raise ValueError(f"Could not unambiguously resolve texture {key}: {value}")
+            # If several textures share the particle path, use the first one;
+            # face textures still retain their exact numeric identities.
+            texture_id = matches[0]
+        rewritten[key] = f"veltryx:item/{model_id}/{texture_id}"
     model["textures"] = rewritten
     return model, {key: textures[key] for key in numeric}
 
 
-def main() -> None:
+def import_model(model_id: str) -> None:
     model, textures = imported_model_and_textures(
-        REPOSITORY / "assets/christmas_hat.json", REPOSITORY / "assets/christmas_hat.bbmodel")
+        REPOSITORY / f"assets/{model_id}.json", REPOSITORY / f"assets/{model_id}.bbmodel", model_id)
     pack = ROOT / "resourcepack/assets/veltryx"
-    model_path = pack / "models/item/christmas_hat.json"
-    texture_dir = pack / "textures/item/christmas_hat"
+    model_path = pack / f"models/item/{model_id}.json"
+    texture_dir = pack / f"textures/item/{model_id}"
     model_path.parent.mkdir(parents=True, exist_ok=True)
     texture_dir.mkdir(parents=True, exist_ok=True)
     model_path.write_text(json.dumps(model, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     for texture_id, png in textures.items():
         (texture_dir / f"{texture_id}.png").write_bytes(png)
-    print(f"Imported hat geometry, display transforms and {len(textures)} embedded PNG textures.")
+    print(f"Imported {model_id} geometry, display transforms and {len(textures)} embedded PNG textures.")
+
+
+def main() -> None:
+    import_model("christmas_hat")
 
 
 if __name__ == "__main__":

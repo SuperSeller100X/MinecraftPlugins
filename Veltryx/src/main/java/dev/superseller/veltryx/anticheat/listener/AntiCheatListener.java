@@ -289,6 +289,8 @@ public final class AntiCheatListener implements Listener {
                     potionAmplifier(player, PotionEffectType.SPEED),
                     start.ice() || end.ice(), start.slimeOrHoney() || end.slimeOrHoney(),
                     start.soulTerrain() || end.soulTerrain(), trace.inJumpChain(nowNanos));
+            if (dev.superseller.veltryx.christmas.CandyCaneService.sprintBoostApplied(player))
+                multiplier *= 1.0 + dev.superseller.veltryx.christmas.CandyCaneService.SPRINT_BONUS;
             double limit = SpeedGuard.limit(config.maxMoveSpeed(), factor, multiplier);
             int streak = trace.speedExcessStreak();
             int verdict = SpeedGuard.verdict(horizontal, limit, config.speedHardCap(), streak);

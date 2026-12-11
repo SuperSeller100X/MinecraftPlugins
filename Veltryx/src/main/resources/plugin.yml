@@ -39,6 +39,10 @@ commands:
     description: View and receive your owned collectibles.
     usage: /<command>
     permission: veltryx.collectibles
+  links:
+    description: Open the server's configured links menu.
+    usage: /<command>
+    permission: veltryx.links
   offend:
     description: Ban a player with a category ban (xray/esp = 30 days, hacking = permanent).
     usage: /<command> <player> <reason> [details]
@@ -195,6 +199,7 @@ permissions:
       veltryx.sell: true
       veltryx.adventcalendar: true
       veltryx.collectibles: true
+      veltryx.links: true
       veltryx.ah: true
       veltryx.bounty: true
       veltryx.order: true
@@ -238,6 +243,9 @@ permissions:
     default: true
   veltryx.collectibles:
     description: View and receive owned collectibles.
+    default: true
+  veltryx.links:
+    description: View the configured links menu.
     default: true
   veltryx.bounty:
     description: View and add player bounties.

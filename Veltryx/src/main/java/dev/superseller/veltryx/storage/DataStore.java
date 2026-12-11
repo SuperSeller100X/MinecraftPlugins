@@ -239,6 +239,21 @@ public interface DataStore {
         throw new UnsupportedOperationException("Guarded Advent storage is unavailable");
     }
 
+    /** Atomically include a pending candy cane alongside the usual claim and reward. */
+    default AdventClaim claimAdvent(UUID player, int year, int day, long shards, String collectible,
+                                    boolean candyCane, java.util.function.BooleanSupplier currentDate) {
+        if (candyCane) throw new UnsupportedOperationException("Candy cane rewards are unavailable");
+        return claimAdvent(player, year, day, shards, collectible, currentDate);
+    }
+
+    /** Candy rewards waiting for an inventory slot, including outside December. */
+    default int pendingCandyCanes(UUID player) { return 0; }
+
+    /** Persistently reserve one pending candy cane for delivery; false if none remain. */
+    default boolean takePendingCandyCane(UUID player) {
+        throw new UnsupportedOperationException("Candy cane rewards are unavailable");
+    }
+
     // --------------------------------------------------------------- stats
 
     /** PVP kill count of a player (0 when unknown). */

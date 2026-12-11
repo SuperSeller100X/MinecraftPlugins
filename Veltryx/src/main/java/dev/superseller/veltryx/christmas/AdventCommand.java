@@ -31,13 +31,23 @@ public final class AdventCommand implements CommandExecutor, Listener {
     private final ChristmasClock clock;
     private final AdventService advent;
     private final Messages messages;
+    private final CandyCaneService candy;
     public AdventCommand(ChristmasClock clock, AdventService advent, Messages messages) {
-        this.clock = clock; this.advent = advent; this.messages = messages;
+        this(clock, advent, messages, null);
+    }
+    public AdventCommand(ChristmasClock clock, AdventService advent, Messages messages, CandyCaneService candy) {
+        this.clock = clock; this.advent = advent; this.messages = messages; this.candy = candy;
     }
     @Override public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         if (!(sender instanceof Player player)) { messages.send(sender, "general.players-only"); return true; }
         if (!player.hasPermission("veltryx.adventcalendar")) { messages.send(player, "general.no-permission"); return true; }
-        if (!clock.adventOpen()) { messages.send(player, "advent.not-christmas"); return true; }
+        // Pending physical rewards can be picked up year-round after making inventory space.
+        boolean hadPending = candy != null && candy.pending(player.getUniqueId()) > 0;
+        if (hadPending) candy.deliver(player);
+        if (!clock.adventOpen()) {
+            if (!hadPending) messages.send(player, "advent.not-christmas");
+            return true;
+        }
         Holder holder = new Holder(player.getUniqueId(), clock.today().getYear());
         holder.inventory = Bukkit.createInventory(holder, 27, Txt.legacy("§4§lAdvent §f§lCalendar"));
         render(holder); player.openInventory(holder.inventory); return true;
@@ -59,7 +69,9 @@ public final class AdventCommand implements CommandExecutor, Listener {
                 case PLAYTIME_REQUIRED -> "§ePlay 15 minutes today to catch up";
                 default -> "§cUnavailable";
             };
-            holder.inventory.setItem(day - 1, icon(color, day, "§cDay §f" + day, List.of(reward, instruction)));
+            List<String> lore = AdventService.candyReward(day)
+                    ? List.of(reward, "§c+ 1 Candy Cane", instruction) : List.of(reward, instruction);
+            holder.inventory.setItem(day - 1, icon(color, day, "§cDay §f" + day, lore));
         }
         for (int i = 24; i < 27; i++) holder.inventory.setItem(i, icon("GRAY_STAINED_GLASS_PANE", 1, "§7 ", List.of()));
     }
@@ -86,6 +98,7 @@ public final class AdventCommand implements CommandExecutor, Listener {
             case AVAILABLE -> {
                 if (day == 24) messages.send(player, "advent.hat");
                 else messages.send(player, "advent.shards", Map.of("amount", Long.toString(AdventService.shardReward(day))));
+                if (candy != null && AdventService.candyReward(day)) candy.deliver(player);
             }
             case CLAIMED -> messages.send(player, "advent.claimed");
             case FUTURE -> messages.send(player, "advent.future");

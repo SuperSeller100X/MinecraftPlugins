@@ -56,6 +56,7 @@ public final class SqliteDataStore implements DataStore {
     private record AdventKey(UUID owner, int year) { }
     private record CollectibleKey(UUID owner, String id) { }
     private final ConcurrentMap<AdventKey, Integer> advent = new ConcurrentHashMap<>();
+    private final ConcurrentMap<UUID, Integer> pendingCandy = new ConcurrentHashMap<>();
     private final java.util.Set<CollectibleKey> collectibles = ConcurrentHashMap.newKeySet();
     private final ConcurrentMap<UUID, long[]> stats = new ConcurrentHashMap<>();   // [kills, deaths]
 
@@ -117,6 +118,8 @@ public final class SqliteDataStore implements DataStore {
                             + "uuid TEXT NOT NULL, year INTEGER NOT NULL, claimed INTEGER NOT NULL, PRIMARY KEY(uuid, year))");
                     statement.execute("CREATE TABLE IF NOT EXISTS vel_collectibles ("
                             + "uuid TEXT NOT NULL, collectible TEXT NOT NULL, PRIMARY KEY(uuid, collectible))");
+                    statement.execute("CREATE TABLE IF NOT EXISTS vel_candy_pending ("
+                            + "uuid TEXT PRIMARY KEY, amount INTEGER NOT NULL)");
                     statement.execute("CREATE TABLE IF NOT EXISTS vel_stats ("
                             + "uuid TEXT PRIMARY KEY, kills INTEGER, deaths INTEGER)");
                     boolean exactBalanceColumn = false;
@@ -317,7 +320,15 @@ public final class SqliteDataStore implements DataStore {
                 if (uuid == null || rs.wasNull() || amount < 0) throw new SQLException("Invalid shard balance");
                 shards.put(uuid, amount);
             }
-            advent.clear(); collectibles.clear();
+            advent.clear(); collectibles.clear(); pendingCandy.clear();
+            rs = statement.executeQuery("SELECT uuid, amount FROM vel_candy_pending");
+            while (rs.next()) {
+                String rawOwner = rs.getString(1);
+                UUID owner = parseUuid(rawOwner); long amount = rs.getLong(2);
+                if (owner == null || !owner.toString().equals(rawOwner) || rs.wasNull() || amount <= 0 || amount > Integer.MAX_VALUE)
+                    throw new SQLException("Invalid pending candy entry");
+                pendingCandy.put(owner, (int) amount);
+            }
             rs = statement.executeQuery("SELECT uuid, year, claimed FROM vel_advent");
             while (rs.next()) {
                 UUID owner = parseUuid(rs.getString(1)); int year = rs.getInt(2), mask = rs.getInt(3);
@@ -866,6 +877,10 @@ public final class SqliteDataStore implements DataStore {
     }
     @Override public AdventClaim claimAdvent(UUID player, int year, int day, long reward, String collectible,
                                               java.util.function.BooleanSupplier currentDate) {
+        return claimAdvent(player, year, day, reward, collectible, false, currentDate);
+    }
+    @Override public AdventClaim claimAdvent(UUID player, int year, int day, long reward, String collectible,
+                                              boolean candyCane, java.util.function.BooleanSupplier currentDate) {
         DataStore.validateAdvent(player, year, day, reward, collectible);
         java.util.Objects.requireNonNull(currentDate, "currentDate");
         synchronized (lock) {
@@ -876,6 +891,8 @@ public final class SqliteDataStore implements DataStore {
             if ((before & bit) != 0) return AdventClaim.ALREADY_CLAIMED;
             long current = shards.getOrDefault(player, 0L);
             if (reward > Long.MAX_VALUE - current) throw new IllegalStateException("Shard balance limit reached");
+            int oldCandy = pendingCandy.getOrDefault(player, 0);
+            if (candyCane && oldCandy == Integer.MAX_VALUE) throw new IllegalStateException("Pending candy limit reached");
             boolean transactionFinished = false;
             try {
                 connection.setAutoCommit(false);
@@ -891,6 +908,10 @@ public final class SqliteDataStore implements DataStore {
                         "INSERT OR IGNORE INTO vel_collectibles(uuid, collectible) VALUES(?, ?)")) {
                     ps.setString(1, player.toString()); ps.setString(2, collectible); ps.executeUpdate();
                 }
+                if (candyCane) try (PreparedStatement ps = connection.prepareStatement(
+                        "INSERT INTO vel_candy_pending(uuid, amount) VALUES(?, ?) ON CONFLICT(uuid) DO UPDATE SET amount=excluded.amount")) {
+                    ps.setString(1, player.toString()); ps.setInt(2, oldCandy + 1); ps.executeUpdate();
+                }
                 // Roll back even after writing SQL rows if the date changed while waiting on I/O.
                 if (!currentDate.getAsBoolean()) {
                     connection.rollback(); transactionFinished = true; return AdventClaim.STALE_DATE;
@@ -904,7 +925,38 @@ public final class SqliteDataStore implements DataStore {
             if (reward > 0) shards.put(player, current + reward);
             advent.put(key, before | bit);
             if (collectible != null) collectibles.add(new CollectibleKey(player, collectible));
+            if (candyCane) pendingCandy.put(player, oldCandy + 1);
             return AdventClaim.CLAIMED;
+        }
+    }
+
+    @Override public int pendingCandyCanes(UUID player) {
+        synchronized (lock) { return pendingCandy.getOrDefault(player, 0); }
+    }
+    @Override public boolean takePendingCandyCane(UUID player) {
+        java.util.Objects.requireNonNull(player, "player");
+        synchronized (lock) {
+            if (connection == null) throw new IllegalStateException("SQLite shard storage is unavailable");
+            int old = pendingCandy.getOrDefault(player, 0);
+            if (old == 0) return false;
+            boolean transactionFinished = false;
+            try {
+                connection.setAutoCommit(false);
+                String sql = old == 1 ? "DELETE FROM vel_candy_pending WHERE uuid=?"
+                        : "UPDATE vel_candy_pending SET amount=? WHERE uuid=?";
+                try (PreparedStatement ps = connection.prepareStatement(sql)) {
+                    if (old == 1) ps.setString(1, player.toString());
+                    else { ps.setInt(1, old - 1); ps.setString(2, player.toString()); }
+                    if (ps.executeUpdate() != 1) throw new SQLException("Pending candy row was changed unexpectedly");
+                }
+                connection.commit(); transactionFinished = true;
+            } catch (SQLException | RuntimeException ex) {
+                try { connection.rollback(); transactionFinished = true; }
+                catch (SQLException | RuntimeException rollback) { ex.addSuppressed(rollback); }
+                throw new IllegalStateException("Could not reserve candy delivery", ex);
+            } finally { finishShardTransaction(transactionFinished); }
+            if (old == 1) pendingCandy.remove(player); else pendingCandy.put(player, old - 1);
+            return true;
         }
     }
 

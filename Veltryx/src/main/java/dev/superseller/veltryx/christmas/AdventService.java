@@ -21,6 +21,8 @@ public final class AdventService {
     public AdventService(ChristmasClock clock, ChristmasProgress progress, DataStore store, ShardService shards, Logger logger) {
         this.clock = clock; this.progress = progress; this.store = store; this.shards = shards; this.logger = logger;
     }
+    /** One additional candy on four festive doors; the existing rewards are unchanged. */
+    public static boolean candyReward(int day) { return day == 6 || day == 12 || day == 18 || day == 24; }
     public static long shardReward(int day) {
         if (day < 1 || day > 24) throw new IllegalArgumentException("Invalid Advent day");
         return day == 24 ? 0 : day % 3 == 0 ? 25 : 10;
@@ -49,7 +51,7 @@ public final class AdventService {
         if (!today.equals(clock.today())) return Status.UNAVAILABLE;
         try {
             DataStore.AdventClaim result = shards.claimAdvent(player, today.getYear(), day, shardReward(day),
-                    day == 24 ? CHRISTMAS_HAT : null, () -> today.equals(clock.today()));
+                    day == 24 ? CHRISTMAS_HAT : null, candyReward(day), () -> today.equals(clock.today()));
             return switch (result) {
                 case CLAIMED -> Status.AVAILABLE;
                 case ALREADY_CLAIMED -> Status.CLAIMED;

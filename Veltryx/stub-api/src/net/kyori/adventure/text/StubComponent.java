@@ -4,7 +4,10 @@ public final class StubComponent implements Component {
     public final String content;
     public boolean italicDisabled;
     private String insertion;
+    private net.kyori.adventure.text.event.ClickEvent click;
     public StubComponent(String content) { this.content = content; }
+    @Override public Component clickEvent(net.kyori.adventure.text.event.ClickEvent event) { click = event; return this; }
+    @Override public net.kyori.adventure.text.event.ClickEvent clickEvent() { return click; }
     @Override public boolean equals(Object other) { return other instanceof StubComponent c && content.equals(c.content)
             && italicDisabled == c.italicDisabled && java.util.Objects.equals(insertion, c.insertion); }
     @Override public int hashCode() { return java.util.Objects.hash(content, italicDisabled, insertion); }

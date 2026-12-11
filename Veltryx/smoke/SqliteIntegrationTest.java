@@ -93,6 +93,40 @@ public final class SqliteIntegrationTest {
         Logger log=Logger.getLogger("sqlite-advent-test"); log.setLevel(java.util.logging.Level.OFF);
         UUID player=UUID.randomUUID();
         SqliteDataStore store=new SqliteDataStore(file.toFile(),log); store.load();
+        UUID candy=UUID.randomUUID();
+        var candyChecks=new java.util.concurrent.atomic.AtomicInteger();
+        eq("SQLite stale candy claim rolls back", store.claimAdvent(candy,2026,6,25,null,true,
+                ()->candyChecks.getAndIncrement()==0), DataStore.AdventClaim.STALE_DATE);
+        eq("SQLite stale candy not cached",store.pendingCandyCanes(candy),0);
+        try(Connection db=DriverManager.getConnection(url);Statement st=db.createStatement()) {
+            st.execute("CREATE TRIGGER deny_candy BEFORE INSERT ON vel_candy_pending BEGIN SELECT RAISE(ABORT, 'blocked'); END");
+        }
+        boolean candyFailed=false;
+        try { store.claimAdvent(candy,2026,6,25,null,true,()->true); } catch(IllegalStateException expected) { candyFailed=true; }
+        check("SQLite candy insert failure reported",candyFailed);
+        eq("SQLite candy failure rolls back shards",store.shards(candy),0L);
+        eq("SQLite candy failure rolls back claim",store.adventClaims(candy,2026),0);
+        var candyFailureDisk=new SqliteDataStore(file.toFile(),log); candyFailureDisk.load();
+        eq("SQLite candy failure rolls back disk claim",candyFailureDisk.adventClaims(candy,2026),0);
+        eq("SQLite candy failure rolls back disk shards",candyFailureDisk.shards(candy),0L);
+        eq("SQLite candy failure leaves no disk candy",candyFailureDisk.pendingCandyCanes(candy),0); candyFailureDisk.close();
+        try(Connection db=DriverManager.getConnection(url);Statement st=db.createStatement()) { st.execute("DROP TRIGGER deny_candy"); }
+        eq("SQLite candy claim succeeds",store.claimAdvent(candy,2026,6,25,null,true,()->true),DataStore.AdventClaim.CLAIMED);
+        eq("SQLite repeat candy claim rejected",store.claimAdvent(candy,2026,6,25,null,true,()->true),DataStore.AdventClaim.ALREADY_CLAIMED);
+        var candyDisk=new SqliteDataStore(file.toFile(),log); candyDisk.load();
+        eq("SQLite candy persisted",candyDisk.pendingCandyCanes(candy),1);
+        eq("SQLite candy and shards persisted",candyDisk.shards(candy),25L); candyDisk.close();
+        try(Connection db=DriverManager.getConnection(url);Statement st=db.createStatement()) {
+            st.execute("CREATE TRIGGER deny_candy_take BEFORE DELETE ON vel_candy_pending BEGIN SELECT RAISE(ABORT, 'blocked'); END");
+        }
+        candyFailed=false; try { store.takePendingCandyCane(candy); } catch(IllegalStateException expected) { candyFailed=true; }
+        check("SQLite failed delivery reservation is reported",candyFailed);
+        eq("SQLite failed reservation retains candy",store.pendingCandyCanes(candy),1);
+        try(Connection db=DriverManager.getConnection(url);Statement st=db.createStatement()) { st.execute("DROP TRIGGER deny_candy_take"); }
+        check("SQLite candy reservation succeeds",store.takePendingCandyCane(candy));
+        check("SQLite candy cannot be taken twice",!store.takePendingCandyCane(candy));
+        candyDisk=new SqliteDataStore(file.toFile(),log); candyDisk.load();
+        eq("SQLite candy reservation persisted",candyDisk.pendingCandyCanes(candy),0); candyDisk.close();
         store.setShards(player,100);
         testShardReadIsolation(store,player);
         UUID stale=UUID.randomUUID();
