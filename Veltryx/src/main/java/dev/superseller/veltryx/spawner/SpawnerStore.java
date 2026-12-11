@@ -35,12 +35,12 @@ import org.bukkit.inventory.PlayerInventory;
 public final class SpawnerStore {
     public static final int PAGES = 20, PAGE_SIZE = 45, CAPACITY = PAGES * PAGE_SIZE;
     public static final int MAX_STACK = 1024;
-    public enum Mode { SPAWNER, INVENTORY; public Mode other() { return this == SPAWNER ? INVENTORY : SPAWNER; } }
     public record Position(UUID world, int x, int y, int z) {
         public static Position of(Block block) { return new Position(block.getWorld().getUID(), block.getX(), block.getY(), block.getZ()); }
     }
-    public record Page(SpawnerType type, Mode mode, int stackSize, int totalPages, ItemStack[] items) { }
-    public enum Deposit { STORED, FULL, CHANGED_MODE, INVALID, ERROR }
+    public record PlacedSpawner(SpawnerItems.Identity identity, Position position) { }
+    public record Page(SpawnerType type, int stackSize, int totalPages, ItemStack[] items) { }
+    public enum Deposit { STORED, FULL, INVALID, ERROR }
     public enum Merge { OK, DIFFERENT_TYPE, FULL, INVALID, ERROR }
     public enum WithdrawStatus { OK, FULL, STALE, INVALID, ERROR }
     public record Withdrawal(WithdrawStatus status, int amount) { }
@@ -48,7 +48,6 @@ public final class SpawnerStore {
     private static final class Record {
         final UUID id;
         final SpawnerType type;
-        Mode mode = Mode.SPAWNER;
         Position position;
         UUID parent;
         ItemStack[] slots = new ItemStack[CAPACITY];
@@ -114,7 +113,7 @@ public final class SpawnerStore {
             Record record = new Record(identity.id(), identity.type());
             synchronized (record) {
                 if (Files.exists(path(identity.id())) || records.putIfAbsent(identity.id(), record) != null) return false;
-                if (!write(record, record.mode, null, null, record.slots)) { records.remove(identity.id(), record); return false; }
+                if (!write(record, null, null, record.slots)) { records.remove(identity.id(), record); return false; }
                 groups.put(identity.id(), List.of(record));
                 return true;
             }
@@ -139,7 +138,7 @@ public final class SpawnerStore {
             if (record == null || position == null || !indexHealthy || itemReservations.containsKey(identity.id())) return false;
             synchronized (record) {
                 if (record.type != identity.type() || record.position != null || record.parent != null || !groups.containsKey(record.id)) return false;
-                if (!write(record, record.mode, position, null, record.slots)) return false;
+                if (!write(record, position, null, record.slots)) return false;
                 record.position = position; return true;
             }
         }
@@ -150,15 +149,22 @@ public final class SpawnerStore {
             if (record == null || !indexHealthy || itemReservations.containsKey(identity.id())) return false;
             synchronized (record) {
                 if (!matches(record, identity, position)) return false;
-                if (!write(record, record.mode, null, null, record.slots)) return false;
+                if (!write(record, null, null, record.slots)) return false;
                 record.position = null; return true;
             }
         }
     }
-    public Mode modeAt(SpawnerItems.Identity identity, Position position) {
-        Record record = record(identity.id());
-        if (record == null || !indexHealthy) return null;
-        synchronized (record) { return matches(record, identity, position) ? record.mode : null; }
+    /** Snapshot of placed roots for repairing native counts after an upgrade. */
+    public List<PlacedSpawner> placedSpawners() {
+        synchronized (stackLock) {
+            if (!indexHealthy) return List.of();
+            List<PlacedSpawner> result = new ArrayList<>();
+            for (Record record : records.values()) synchronized (record) {
+                if (record.parent == null && record.position != null && groups.containsKey(record.id))
+                    result.add(new PlacedSpawner(new SpawnerItems.Identity(record.id, record.type), record.position));
+            }
+            return List.copyOf(result);
+        }
     }
     public int stackSize(SpawnerItems.Identity identity) {
         Record record = record(identity.id());
@@ -190,7 +196,7 @@ public final class SpawnerStore {
                 if (!matches(root, target, position) || add.type != source.type() || add.parent != null
                         || add.position != null || left == null || right == null) return Merge.INVALID;
                 if (left.size() + right.size() > MAX_STACK) return Merge.FULL;
-                if (!write(add, add.mode, null, root.id, add.slots)) return Merge.ERROR;
+                if (!write(add, null, root.id, add.slots)) return Merge.ERROR;
                 add.parent = root.id;
                 List<Record> joined = new ArrayList<>(left); joined.addAll(right);
                 groups.put(root.id, ordered(root.id, joined)); groups.remove(add.id);
@@ -234,7 +240,7 @@ public final class SpawnerStore {
                         || left == null || right == null || right.isEmpty()) return Merge.INVALID;
                 if (left.size() >= MAX_STACK) return Merge.FULL;
                 Record member = leaf(from, right);
-                if (member == null || !write(member, member.mode, null, root.id, member.slots)) return Merge.ERROR;
+                if (member == null || !write(member, null, root.id, member.slots)) return Merge.ERROR;
                 member.parent = root.id;
                 List<Record> joined = new ArrayList<>(left); joined.add(member);
                 groups.put(root.id, ordered(root.id, joined));
@@ -324,7 +330,7 @@ public final class SpawnerStore {
                     List<Record> targetGroup = groups.get(target.id), sourceGroup = groups.get(source.id);
                     if (member == null || targetGroup == null || !target.id.equals(member.parent)
                             || !targetGroup.contains(member) || (sourceGroup == null && member != source)) return false;
-                    if (!write(member, member.mode, null, change.previousParent(), member.slots)) return false;
+                    if (!write(member, null, change.previousParent(), member.slots)) return false;
                     member.parent = change.previousParent();
                     List<Record> remaining = new ArrayList<>(targetGroup); remaining.remove(member);
                     List<Record> restored = sourceGroup == null ? new ArrayList<>() : new ArrayList<>(sourceGroup);
@@ -367,7 +373,7 @@ public final class SpawnerStore {
                     for (Record member : joined) if (member.parent != null && subtree.contains(member.parent))
                         changed |= subtree.add(member.id);
                 } while (changed);
-                if (!write(source, source.mode, null, null, source.slots)) return false;
+                if (!write(source, null, null, source.slots)) return false;
                 source.parent = null;
                 List<Record> restored = new ArrayList<>(), remaining = new ArrayList<>();
                 for (Record member : joined) (subtree.contains(member.id) ? restored : remaining).add(member);
@@ -404,7 +410,7 @@ public final class SpawnerStore {
                 if (root.parent != null || root.position != null || group == null
                         || !root.id.equals(child.parent) || child.position != null
                         || group.stream().anyMatch(r -> child.id.equals(r.parent))) return false;
-                if (!write(child, child.mode, null, null, child.slots)) return false;
+                if (!write(child, null, null, child.slots)) return false;
                 child.parent = null;
                 List<Record> remaining = new ArrayList<>(group); remaining.remove(child);
                 groups.put(root.id, ordered(root.id, remaining)); groups.put(child.id, List.of(child));
@@ -443,7 +449,7 @@ public final class SpawnerStore {
                 Record member = leaf(root, group);
                 if (member == null) return null;
                 synchronized (member) {
-                    if (!write(member, member.mode, position, null, member.slots)) return null;
+                    if (!write(member, position, null, member.slots)) return null;
                     member.parent = null; member.position = position;
                     if (member != root) {
                         List<Record> remaining = new ArrayList<>(group); remaining.remove(member);
@@ -478,7 +484,7 @@ public final class SpawnerStore {
             Record member = record(claimed.id());
             if (member == null) return false;
             synchronized (member) {
-                if (!matches(member, claimed, position) || !write(member, member.mode, null, null, member.slots)) return false;
+                if (!matches(member, claimed, position) || !write(member, null, null, member.slots)) return false;
                 member.position = null;
                 releasePair(source.id(), claimed.id());
                 return true;
@@ -494,7 +500,7 @@ public final class SpawnerStore {
             Record root = record(identity.id());
             if (root == null) return false;
             synchronized (root) {
-                if (!matches(root, identity, position) || !write(root, root.mode, null, null, root.slots)) return false;
+                if (!matches(root, identity, position) || !write(root, null, null, root.slots)) return false;
                 root.position = null;
                 reservePair(root.id, root.id);
                 return true;
@@ -510,7 +516,7 @@ public final class SpawnerStore {
             if (root == null) return false;
             synchronized (root) {
                 if (root.type != identity.type() || root.parent != null || root.position != null
-                        || !groups.containsKey(root.id) || !write(root, root.mode, position, null, root.slots)) return false;
+                        || !groups.containsKey(root.id) || !write(root, position, null, root.slots)) return false;
                 root.position = position;
                 releasePair(root.id, root.id);
                 return true;
@@ -532,13 +538,13 @@ public final class SpawnerStore {
             synchronized (root) { synchronized (member) {
                 if (!matches(member, claimed, position)) return false;
                 if (member == root) {
-                    if (!write(member, member.mode, null, null, member.slots)) return false;
+                    if (!write(member, null, null, member.slots)) return false;
                     member.position = null;
                 } else {
                     List<Record> remaining = groups.get(root.id), single = groups.get(member.id);
                     if (root.parent != null || root.position != null || root.type != source.type()
                             || remaining == null || single == null || single.size() != 1) return false;
-                    if (!write(member, member.mode, null, root.id, member.slots)) return false;
+                    if (!write(member, null, root.id, member.slots)) return false;
                     member.position = null; member.parent = root.id;
                     List<Record> restored = new ArrayList<>(remaining); restored.add(member);
                     groups.put(root.id, ordered(root.id, restored)); groups.remove(member.id);
@@ -549,16 +555,6 @@ public final class SpawnerStore {
         }
     }
 
-    public Mode toggle(SpawnerItems.Identity identity, Position position) {
-        Record record = record(identity.id());
-        if (record == null || !indexHealthy) return null;
-        synchronized (record) {
-            if (itemReservations.containsKey(record.id) || !matches(record, identity, position)) return null;
-            Mode next = record.mode.other();
-            if (!write(record, next, record.position, null, record.slots)) return null;
-            record.mode = next; return next;
-        }
-    }
     /** Joined storage exposes 20 pages per component, even for previously filled spawners. */
     public Page page(SpawnerItems.Identity identity, Position position, int page) {
         Record root = record(identity.id());
@@ -571,7 +567,7 @@ public final class SpawnerStore {
             int offset = (page % PAGES) * PAGE_SIZE;
             ItemStack[] result = new ItemStack[PAGE_SIZE];
             for (int i = 0; i < PAGE_SIZE; i++) result[i] = copy(member.slots[offset + i]);
-            return new Page(root.type, root.mode, members.size(), PAGES * members.size(), result);
+            return new Page(root.type, members.size(), PAGES * members.size(), result);
         }
     }
     /**
@@ -586,7 +582,6 @@ public final class SpawnerStore {
             List<Record> members = groups.get(root.id);
             if (itemReservations.containsKey(root.id) || !matches(root, identity, position) || members == null)
                 return Deposit.INVALID;
-            if (root.mode != Mode.INVENTORY) return Deposit.CHANGED_MODE;
             Map<Record, ItemStack[]> candidates = new java.util.LinkedHashMap<>();
             for (ItemStack item : loot) {
                 if (empty(item)) continue;
@@ -613,7 +608,7 @@ public final class SpawnerStore {
             }
             for (var entry : candidates.entrySet()) {
                 Record member = entry.getKey();
-                if (!write(member, member.mode, member.position, member.parent, entry.getValue())) return Deposit.ERROR;
+                if (!write(member, member.position, member.parent, entry.getValue())) return Deposit.ERROR;
                 member.slots = entry.getValue();
             }
             return Deposit.STORED;
@@ -649,7 +644,7 @@ public final class SpawnerStore {
             ItemStack[] candidate = copy(member.slots);
             int remaining = stored.getAmount() - accepted;
             if (remaining == 0) candidate[localSlot] = null; else candidate[localSlot].setAmount(remaining);
-            if (!write(member, member.mode, member.position, member.parent, candidate)) {
+            if (!write(member, member.position, member.parent, candidate)) {
                 inventory.setStorageContents(before); return new Withdrawal(WithdrawStatus.ERROR, 0);
             }
             member.slots = candidate; return new Withdrawal(WithdrawStatus.OK, accepted);
@@ -672,8 +667,12 @@ public final class SpawnerStore {
             if (!"1".equals(data.getProperty("format"))) throw new IllegalArgumentException("unknown format");
             SpawnerType type = SpawnerType.parse(data.getProperty("type"));
             if (type == null) throw new IllegalArgumentException("unknown spawner type");
+            // Format 1 files may have either former mode. Both now collect loot;
+            // reject unknown values rather than silently accepting corrupt data.
+            String legacyMode = data.getProperty("mode");
+            if (!"SPAWNER".equals(legacyMode) && !"INVENTORY".equals(legacyMode))
+                throw new IllegalArgumentException("unknown legacy spawner mode");
             Record record = new Record(id, type);
-            record.mode = Mode.valueOf(data.getProperty("mode"));
             String world = data.getProperty("world", "");
             if (!world.isBlank()) record.position = new Position(UUID.fromString(world), Integer.parseInt(data.getProperty("x")),
                     Integer.parseInt(data.getProperty("y")), Integer.parseInt(data.getProperty("z")));
@@ -693,10 +692,11 @@ public final class SpawnerStore {
             return null;
         }
     }
-    private boolean write(Record record, Mode mode, Position position, UUID parent, ItemStack[] slots) {
+    private boolean write(Record record, Position position, UUID parent, ItemStack[] slots) {
         try {
             Properties data = new Properties();
-            data.setProperty("format", "1"); data.setProperty("type", record.type.name()); data.setProperty("mode", mode.name());
+            // Retain the format-1 marker for old readers, but never write the removed mob mode.
+            data.setProperty("format", "1"); data.setProperty("type", record.type.name()); data.setProperty("mode", "INVENTORY");
             if (parent != null) data.setProperty("parent", parent.toString());
             if (position != null) {
                 data.setProperty("world", position.world().toString()); data.setProperty("x", Integer.toString(position.x()));

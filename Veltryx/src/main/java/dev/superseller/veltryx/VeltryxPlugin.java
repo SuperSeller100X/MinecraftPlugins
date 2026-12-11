@@ -419,6 +419,7 @@ public final class VeltryxPlugin extends JavaPlugin {
         register(spawnerShopGui);
         register(spawnerLootGui);
         register(spawnerListener);
+        spawnerListener.repairLoadedSpawners();
         register(settingsGui);
         register(settingsListener);
         register(rtpGui);

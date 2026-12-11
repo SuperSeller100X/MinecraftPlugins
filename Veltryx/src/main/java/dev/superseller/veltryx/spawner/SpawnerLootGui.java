@@ -25,7 +25,7 @@ import dev.superseller.veltryx.config.Messages;
 import dev.superseller.veltryx.util.PlatformScheduler;
 import dev.superseller.veltryx.util.Txt;
 
-/** Twenty pages of generated loot, with a mode switch on every page. */
+/** Twenty pages of generated loot per spawner in the stack. */
 public final class SpawnerLootGui implements Listener {
     public static final class Holder implements InventoryHolder {
         private final Player viewer;
@@ -45,12 +45,7 @@ public final class SpawnerLootGui implements Listener {
     private final Messages messages;
     private final Map<UUID, Set<Holder>> viewers = new ConcurrentHashMap<>();
 
-    @FunctionalInterface public interface ModeHandler {
-        void toggle(Player player, SpawnerItems.Identity identity, SpawnerStore.Position position, Location location);
-    }
-    private ModeHandler modeHandler;
     public SpawnerLootGui(SpawnerStore store, Messages messages) { this.store = store; this.messages = messages; }
-    public void attachModeHandler(ModeHandler handler) { this.modeHandler = handler; }
 
     public void open(Player player, SpawnerItems.Identity identity, SpawnerStore.Position position, Location location, int page) {
         if (page < 0 || page >= SpawnerStore.PAGES * SpawnerStore.MAX_STACK) return;
@@ -80,11 +75,6 @@ public final class SpawnerLootGui implements Listener {
         holder.inventory.setItem(47, named(Material.BOOK, "§bPage " + (holder.page + 1) + " / " + data.totalPages(),
                 List.of("§7Spawners in stack: §f" + data.stackSize() + "/" + SpawnerStore.MAX_STACK,
                         "§7Click a stack to collect it.", "§7Right-click to collect one item.")));
-        String current = data.mode() == SpawnerStore.Mode.SPAWNER ? "Spawner" : "Inventory";
-        String next = data.mode() == SpawnerStore.Mode.SPAWNER ? "Inventory" : "Spawner";
-        holder.inventory.setItem(49, named(Material.LEVER, "§aMode: §f" + current,
-                List.of("§7Spawner: creates mobs normally.", "§7Inventory: stores their loot-table drops.",
-                        "§eClick to switch to " + next + " mode.")));
         if (holder.page < data.totalPages() - 1) holder.inventory.setItem(53, named(Material.ARROW, "§bNext page", List.of()));
     }
 
@@ -97,11 +87,6 @@ public final class SpawnerLootGui implements Listener {
         int slot = event.getSlot();
         if (slot == 45 && holder.page > 0) { open(player, holder.identity, holder.position, holder.location, holder.page - 1); return; }
         if (slot == 53 && holder.page < holder.totalPages - 1) { open(player, holder.identity, holder.position, holder.location, holder.page + 1); return; }
-        if (slot == 49) {
-            if (modeHandler == null) messages.send(player, "spawner.unavailable", Map.of());
-            else modeHandler.toggle(player, holder.identity, holder.position, holder.location);
-            return;
-        }
         if (slot < 0 || slot >= SpawnerStore.PAGE_SIZE) return;
         SpawnerStore.Withdrawal result = store.withdraw(holder.identity, holder.position,
                 holder.page * SpawnerStore.PAGE_SIZE + slot, holder.inventory.getItem(slot),

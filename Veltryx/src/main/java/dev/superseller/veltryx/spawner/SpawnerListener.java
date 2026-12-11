@@ -2,9 +2,12 @@ package dev.superseller.veltryx.spawner;
 
 import java.util.Collection;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.logging.Level;
@@ -14,6 +17,7 @@ import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.Location;
 import org.bukkit.NamespacedKey;
+import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.CreatureSpawner;
 import org.bukkit.enchantments.Enchantment;
@@ -28,6 +32,8 @@ import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.entity.SpawnerSpawnEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.world.ChunkLoadEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.loot.LootContext;
@@ -38,10 +44,12 @@ import dev.superseller.veltryx.util.PlatformScheduler;
 
 /** Connects permanent spawner items, block events, native spawning and loot storage. */
 public final class SpawnerListener implements Listener {
+    private static final int STARTUP_REPAIR_BATCH = 64;
     private record Placement(SpawnerItems.Identity source, SpawnerItems.Identity identity,
                              SpawnerStore.Position position, boolean tokenized) { }
     private record Pickup(SpawnerItems.Identity identity, SpawnerStore.Position position,
                           int count, List<ItemStack> stacks) { }
+    private record ChunkKey(UUID world, int x, int z) { }
 
     private final SpawnerItems items;
     private final SpawnerStore store;
@@ -50,12 +58,78 @@ public final class SpawnerListener implements Listener {
     private final Logger logger;
     private final Map<BlockPlaceEvent, Placement> placements = new ConcurrentHashMap<>();
     private final Map<BlockBreakEvent, Pickup> breaks = new ConcurrentHashMap<>();
-    private final Set<java.util.UUID> repairs = ConcurrentHashMap.newKeySet();
+    private final Set<UUID> repairs = ConcurrentHashMap.newKeySet();
+    private final Set<ChunkKey> chunkRepairs = ConcurrentHashMap.newKeySet();
+    // Roots already placed at startup may have old, scaled native spawn counts.
+    private final Map<ChunkKey, List<SpawnerStore.PlacedSpawner>> existingChunks;
 
     public SpawnerListener(SpawnerItems items, SpawnerStore store, SpawnerLootGui gui,
                            Messages messages, Logger logger) {
         this.items = items; this.store = store; this.gui = gui; this.messages = messages; this.logger = logger;
-        gui.attachModeHandler(this::requestToggle);
+        Map<ChunkKey, List<SpawnerStore.PlacedSpawner>> index = new HashMap<>();
+        for (SpawnerStore.PlacedSpawner placed : store.placedSpawners()) {
+            var position = placed.position();
+            index.computeIfAbsent(new ChunkKey(position.world(), position.x() >> 4, position.z() >> 4),
+                    ignored -> new ArrayList<>()).add(placed);
+        }
+        index.replaceAll((key, value) -> List.copyOf(value));
+        existingChunks = Map.copyOf(index);
+    }
+
+    /** Check even chunks loaded before listener registration, without accessing them off-region. */
+    public void repairLoadedSpawners() {
+        scheduleStartupBatch(existingChunks.keySet().iterator());
+    }
+
+    private void scheduleStartupBatch(Iterator<ChunkKey> chunks) {
+        // Region schedulers may temporarily ticket regions. Avoid scheduling every
+        // saved chunk at once on servers with a large number of spawners.
+        for (int i = 0; i < STARTUP_REPAIR_BATCH && chunks.hasNext(); i++) {
+            ChunkKey key = chunks.next();
+            World world = Bukkit.getWorld(key.world());
+            if (world != null) scheduleChunkRepair(world, key);
+        }
+        if (chunks.hasNext()) PlatformScheduler.runLater(() -> scheduleStartupBatch(chunks), 1L);
+    }
+
+    @EventHandler public void onChunkLoad(ChunkLoadEvent event) {
+        var chunk = event.getChunk();
+        World world = chunk.getWorld();
+        scheduleChunkRepair(world, new ChunkKey(world.getUID(), chunk.getX(), chunk.getZ()));
+    }
+
+    private void scheduleChunkRepair(World world, ChunkKey key) {
+        List<SpawnerStore.PlacedSpawner> placed = existingChunks.get(key);
+        if (placed == null || !chunkRepairs.add(key)) return;
+        var first = placed.get(0).position();
+        try {
+            PlatformScheduler.runForLocation(new Location(world, first.x(), first.y(), first.z()), () -> {
+                try {
+                    // Never request a block off-region or from a chunk that
+                    // is not loaded at execution time.
+                    if (!loadedInOwnedRegion(world, key.x(), key.z())) return;
+                    for (SpawnerStore.PlacedSpawner entry : placed)
+                        repairNow(world, entry.identity(), entry.position());
+                } finally { chunkRepairs.remove(key); }
+            });
+        } catch (RuntimeException ex) {
+            chunkRepairs.remove(key);
+            logger.log(Level.SEVERE, "Could not schedule loaded spawner repair for " + key, ex);
+        }
+    }
+
+    @EventHandler public void onJoin(PlayerJoinEvent event) {
+        Player player = event.getPlayer();
+        PlatformScheduler.runForPlayer(player, () -> {
+            // If the entity scheduler failed and fell back to the global
+            // scheduler, never inspect another Folia region's inventory.
+            if (!Bukkit.isOwnedByCurrentRegion(player)) {
+                logger.warning("Could not update spawner item descriptions off the player's region");
+                return;
+            }
+            try { items.upgradeStorageLore(player.getInventory()); }
+            catch (RuntimeException ex) { logger.log(Level.WARNING, "Could not update old spawner item descriptions", ex); }
+        });
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -118,7 +192,7 @@ public final class SpawnerListener implements Listener {
             if (!cancelPlacement(pending)) logger.severe("Could not undo late-cancelled spawner placement: " + identity.id());
             return;
         }
-        if (store.modeAt(identity, position) == null) {
+        if (store.stackSizeAt(identity, position) == 0) {
             finishPlacementReservation(pending);
             logger.severe("Lost placement binding for custom spawner " + identity.id());
             return;
@@ -126,10 +200,9 @@ public final class SpawnerListener implements Listener {
         try {
             SpawnerItems.Identity current = items.identity(block);
             int count = store.stackSizeAt(identity, position);
-            SpawnerStore.Mode mode = store.modeAt(identity, position);
             if (block.getType() == Material.SPAWNER
                     && (current == null || current.equals(identity) || (pending.tokenized() && current.equals(pending.source())))
-                    && count > 0 && mode != null && items.configure(block, identity, count, mode)) {
+                    && count > 0 && items.configure(block, identity, count)) {
                 finishPlacementReservation(pending);
                 return;
             }
@@ -172,6 +245,7 @@ public final class SpawnerListener implements Listener {
             if (tool == null || tool.getEnchantmentLevel(Enchantment.SILK_TOUCH) <= 0) {
                 event.setCancelled(true); messages.send(player, "spawner.need-silk", Map.of()); return;
             }
+            items.upgradeStorageLore(player.getInventory());
             List<ItemStack> pickups = items.createStacks(identity, count);
             if (!fits(player.getInventory(), pickups)) {
                 event.setCancelled(true); messages.send(player, "spawner.inventory-full", Map.of()); return;
@@ -345,7 +419,24 @@ public final class SpawnerListener implements Listener {
         if (click != org.bukkit.event.inventory.ClickType.LEFT && click != org.bukkit.event.inventory.ClickType.RIGHT) return;
         ItemStack cursor = event.getCursor(), targetStack = event.getClickedInventory().getItem(event.getSlot());
         SpawnerItems.Identity source = items.identity(cursor), target = items.identity(targetStack);
-        if (source == null || target == null || source.type() != target.type() || source.id().equals(target.id())
+        if (source == null || target == null) return;
+        try {
+            ItemStack upgradedCursor = items.upgradeLegacyLore(cursor), upgradedTarget = items.upgradeLegacyLore(targetStack);
+            if (upgradedCursor != cursor || upgradedTarget != targetStack) {
+                // Cancel this click while replacing only exact old built-in lore.
+                // The next click can merge old and new standard stacks normally.
+                event.setCancelled(true);
+                if (upgradedTarget != targetStack) event.getClickedInventory().setItem(event.getSlot(), upgradedTarget);
+                if (upgradedCursor != cursor) player.setItemOnCursor(upgradedCursor);
+                player.updateInventory();
+                return;
+            }
+        } catch (RuntimeException ex) {
+            event.setCancelled(true);
+            logger.log(Level.WARNING, "Could not update old spawner item descriptions", ex);
+            messages.send(player, "spawner.storage-error", Map.of()); return;
+        }
+        if (source.type() != target.type() || source.id().equals(target.id())
                 || !items.tokenized(cursor) || !items.tokenized(targetStack) || cursor.getAmount() <= 0) return;
         // Do not silently discard a player's custom name or other metadata.
         try {
@@ -401,7 +492,7 @@ public final class SpawnerListener implements Listener {
         event.setCancelled(true);
         if (event.getHand() != EquipmentSlot.HAND) return;
         SpawnerStore.Position position = SpawnerStore.Position.of(block);
-        if (store.modeAt(identity, position) == null) {
+        if (store.stackSizeAt(identity, position) == 0) {
             messages.send(event.getPlayer(), "spawner.unavailable", Map.of());
             return;
         }
@@ -442,8 +533,7 @@ public final class SpawnerListener implements Listener {
                     }
                     if (tokenized) store.finishTransfer(transfer); else store.finishReservation(identity, source);
                     int count = store.stackSizeAt(identity, position);
-                    SpawnerStore.Mode mode = store.modeAt(identity, position);
-                    if (!items.updateCounts(block, identity, count, mode)) requestRepair(identity, position, block.getLocation());
+                    if (!items.updateCounts(block, identity, count)) requestRepair(identity, position, block.getLocation());
                     messages.send(player, "spawner.stacked", Map.of("count", Integer.toString(count),
                             "max", Integer.toString(SpawnerStore.MAX_STACK)));
                     gui.refreshViewers(identity.id());
@@ -454,56 +544,51 @@ public final class SpawnerListener implements Listener {
         gui.open(player, identity, position, block.getLocation(), 0);
     }
 
-    /** Change mode and native spawn parameters on the spawner's owning region. */
-    private void requestToggle(Player player, SpawnerItems.Identity identity, SpawnerStore.Position position, Location location) {
-        try {
-            PlatformScheduler.runForLocation(location, () -> {
-                Block block = location.getBlock();
-                if (!identity.equals(items.identity(block))) {
-                    PlatformScheduler.runForPlayer(player, () -> messages.send(player, "spawner.unavailable", Map.of()));
-                    return;
-                }
-                SpawnerStore.Mode before = store.modeAt(identity, position);
-                int count = store.stackSizeAt(identity, position);
-                SpawnerStore.Mode next = before == null || count == 0 ? null : store.toggle(identity, position);
-                if (next == null) {
-                    PlatformScheduler.runForPlayer(player, () -> messages.send(player, "spawner.unavailable", Map.of()));
-                    return;
-                }
-                if (!items.updateCounts(block, identity, count, next)) {
-                    if (store.toggle(identity, position) != before) logger.severe("Could not roll back spawner mode for " + identity.id());
-                    requestRepair(identity, position, location);
-                    PlatformScheduler.runForPlayer(player, () -> messages.send(player, "spawner.storage-error", Map.of()));
-                } else {
-                    PlatformScheduler.runForPlayer(player, () -> messages.send(player, "spawner.mode",
-                            Map.of("mode", next == SpawnerStore.Mode.SPAWNER ? "Spawner" : "Inventory")));
-                }
-                gui.refreshViewers(identity.id());
-            });
-        } catch (RuntimeException ex) {
-            logger.log(Level.SEVERE, "Could not schedule spawner mode change", ex);
-            messages.send(player, "spawner.storage-error", Map.of());
-        }
-    }
-
     /** Never allow a stale native spawn count to multiply output twice. */
     private void requestRepair(SpawnerItems.Identity identity, SpawnerStore.Position position, Location location) {
         if (!repairs.add(identity.id())) return;
         try {
             PlatformScheduler.runForLocation(location, () -> {
                 try {
-                    Block block = location.getBlock();
-                    int count = store.stackSizeAt(identity, position);
-                    SpawnerStore.Mode mode = store.modeAt(identity, position);
-                    if (count > 0 && mode != null && identity.equals(items.identity(block))
-                            && !items.updateCounts(block, identity, count, mode)) {
-                        logger.severe("Could not repair spawner spawn parameters " + identity.id());
-                    }
+                    World world = location.getWorld();
+                    if (world != null && loadedInOwnedRegion(world, position.x() >> 4, position.z() >> 4))
+                        repairNow(world, identity, position);
                 } finally { repairs.remove(identity.id()); }
             });
         } catch (RuntimeException ex) {
             repairs.remove(identity.id());
             logger.log(Level.SEVERE, "Could not schedule spawner repair " + identity.id(), ex);
+        }
+    }
+
+    private boolean loadedInOwnedRegion(World world, int x, int z) {
+        try {
+            if (!Bukkit.isOwnedByCurrentRegion(world, x, z)) {
+                logger.warning("Refusing to inspect spawners off their owning region at chunk " + x + "," + z);
+                return false;
+            }
+            return world.isChunkLoaded(x, z);
+        } catch (RuntimeException ex) {
+            logger.log(Level.WARNING, "Could not inspect spawner chunk " + x + "," + z, ex);
+            return false;
+        }
+    }
+
+    /** Called only on the owning region after confirming that the chunk is loaded. */
+    private void repairNow(World world, SpawnerItems.Identity identity, SpawnerStore.Position position) {
+        try {
+            int count = store.stackSizeAt(identity, position);
+            if (count == 0) return; // May have moved since the startup snapshot.
+            Block block = world.getBlockAt(position.x(), position.y(), position.z());
+            if (block.getType() != Material.SPAWNER || !(block.getState() instanceof CreatureSpawner spawner)
+                    || !identity.equals(items.identity(spawner))) return;
+            if ((spawner.getSpawnCount() != SpawnerItems.SPAWN_COUNT
+                    || spawner.getMaxNearbyEntities() != SpawnerItems.NEARBY_LIMIT)
+                    && !items.updateCounts(block, identity, count)) {
+                logger.severe("Could not repair spawner spawn parameters " + identity.id());
+            }
+        } catch (RuntimeException ex) {
+            logger.log(Level.SEVERE, "Could not inspect spawner spawn parameters " + identity.id(), ex);
         }
     }
 
@@ -517,18 +602,16 @@ public final class SpawnerListener implements Listener {
         SpawnerItems.Identity identity = items.identity(spawner);
         if (identity == null) return; // Vanilla or another plugin's spawner.
         SpawnerStore.Position position = SpawnerStore.Position.of(spawner.getBlock());
-        SpawnerStore.Mode mode = store.modeAt(identity, position);
         int count = store.stackSizeAt(identity, position);
-        if (mode == null || count == 0 || event.getEntity().getType() != identity.type().entityType()) {
+        if (count == 0 || event.getEntity().getType() != identity.type().entityType()) {
             event.setCancelled(true); return;
         }
-        if (spawner.getSpawnCount() != SpawnerItems.spawnCount(count, mode)
-                || spawner.getMaxNearbyEntities() != SpawnerItems.nearbyLimit(count, mode)) {
+        if (spawner.getSpawnCount() != SpawnerItems.SPAWN_COUNT
+                || spawner.getMaxNearbyEntities() != SpawnerItems.NEARBY_LIMIT) {
             event.setCancelled(true);
             requestRepair(identity, position, spawner.getBlock().getLocation());
             return;
         }
-        if (mode == SpawnerStore.Mode.SPAWNER) return;
 
         // Paper creates the real mob before this event, so its own loot context
         // (including sheep colour) is available without actually spawning it.
@@ -542,19 +625,13 @@ public final class SpawnerListener implements Listener {
             LootContext context = new LootContext.Builder(event.getEntity().getLocation())
                     .lootedEntity(event.getEntity()).build();
             List<ItemStack> loot = new ArrayList<>();
-            // Inventory mode keeps the native count at four; independently roll
-            // once per represented spawner for every native attempt.
+            // Independently roll once per represented spawner for every native attempt.
             for (int i = 0; i < count; i++) {
                 Collection<ItemStack> roll = table.populateLoot(ThreadLocalRandom.current(), context);
                 for (ItemStack item : roll) combine(loot, item);
             }
             SpawnerStore.Deposit result = store.deposit(identity, position, loot);
-            if (result == SpawnerStore.Deposit.CHANGED_MODE) {
-                // A remote viewer switched modes while the loot roll was in progress.
-                event.setCancelled(false);
-            } else if (result == SpawnerStore.Deposit.STORED) {
-                gui.refreshViewers(identity.id());
-            }
+            if (result == SpawnerStore.Deposit.STORED) gui.refreshViewers(identity.id());
             // FULL/ERROR/INVALID: cancel this attempt without losing part of a roll.
         } catch (RuntimeException e) {
             logger.log(Level.SEVERE, "Could not generate loot for custom spawner " + identity.id(), e);

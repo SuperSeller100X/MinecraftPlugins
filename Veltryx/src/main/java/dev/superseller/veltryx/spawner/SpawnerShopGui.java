@@ -89,6 +89,11 @@ public final class SpawnerShopGui implements Listener {
 
     private void buy(Player player, SpawnerType type) {
         var inventory = player.getInventory();
+        try { items.upgradeStorageLore(inventory); }
+        catch (RuntimeException ex) {
+            logger.log(Level.WARNING, "Could not update old spawner item descriptions", ex);
+            messages.send(player, "spawner.storage-error", Map.of()); return;
+        }
         SpawnerItems.Identity target = stackTarget(inventory, type);
         if (target == null && inventory.firstEmpty() < 0) {
             messages.send(player, "shards.shop-full", Map.of()); return;

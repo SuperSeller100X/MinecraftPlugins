@@ -473,32 +473,38 @@ between players (`/shard pay`) or given by staff (`/shard give`).
   Unversioned items from older Veltryx builds instead represent their **whole
   stored group** and place or combine that group as one item. Mining converts
   a legacy group into the new quantity-based items.
-- Right-click a placed spawner with an empty hand to open its storage and
-  switch the lever between normal **Spawner** and **Inventory** modes. Each
-  component retains its own **20 pages of 45 slots** (a stack of two has 40
-  pages); previously saved loot, stack membership and the root's mode survive
-  pickup and restart. Use arrows to navigate, left-click a loot stack to
-  collect it, or right-click for one.
-- In Spawner mode, native spawn attempts and the nearby-mob limit scale with
-  stack size (up to 4,096 attempts per normal cycle at 1,024). Large stacks
-  can cause **severe server lag**. Inventory mode keeps the normal number of
-  attempts and makes one independent loot-table roll per spawner in the stack,
-  using the spawned entity but **no player killer**. Player-kill-only loot,
-  Looting, XP and separate equipment drops do not apply. If an entire attempt's
-  batch cannot fit, it produces no mob or loot; it resumes when space is free.
+- Right-click a placed spawner with an empty hand to open its storage. It
+  automatically collects generated loot; there is no mode switch and it never
+  spawns physical mobs. Each component retains its own **20 pages of 45 slots**
+  (a stack of two has 40 pages); saved loot and stack membership survive pickup
+  and restart. Use arrows to navigate, left-click a loot stack to collect it,
+  or right-click for one.
+- Custom spawners keep the normal number of native attempts and make one
+  independent loot-table roll per spawner in the stack, using the spawned
+  entity but **no player killer**. Player-kill-only loot, Looting, XP and
+  separate equipment drops do not apply. If an entire attempt's batch cannot
+  fit, it produces no mob or loot; it resumes when space is free.
   On an I/O error during a batch spanning multiple component files, earlier
   components may already contain part of the batch; it is not retried. Monitor
   disk space and errors, and use consistent backups for recovery.
   Spawning still requires a loaded chunk and obeys nearby-player, space,
   nearby-entity and other non-light rules; it is not a guaranteed output rate.
-  The custom light rule permits all block and sky light levels in both modes.
+  The custom light rule permits all block and sky light levels. Vanilla and
+  other plugins' spawners are unaffected. Previously placed Veltryx spawners
+  automatically use loot storage, including those previously set to spawn mobs;
+  their native counts are repaired when their chunks are loaded. Existing loot
+  and identities are preserved. Startup checks are batched by chunk and run on
+  its owning region; region schedulers may temporarily ticket those regions.
+  Old standard item descriptions update on join or spawner actions; customized
+  item metadata is left intact. A manual inventory merge involving an old
+  description may need a second click after the description is updated.
 - Mine a custom spawner with **Silk Touch** to put its entire group directly
   into your inventory as one item per component, split across ordinary-size
-  item stacks. Each component's contents are retained; the placed root's mode
-  is retained with that component. Insufficient inventory space or a non-Silk
-  tool prevents the break. Explosions do not destroy these spawners. If
-  placement cannot be completed after the block-place event, the affected
-  spawner is returned at that location as a non-expiring, owner-only drop.
+  item stacks. Each component's contents are retained. Insufficient inventory
+  space or a non-Silk tool prevents the break. Explosions do not destroy these
+  spawners. If placement cannot be completed after the block-place event, the
+  affected spawner is returned at that location as a non-expiring, owner-only
+  drop.
 - Identity-bearing spawner items can be listed in `/ah`, which retains their
   metadata and quantity. Their loot remains in `spawners/`, so back it up
   together with market and player data. Spawner buy orders cannot be created
@@ -514,10 +520,10 @@ between players (`/shard pay`) or given by staff (`/shard give`).
   handlers finalize at `MONITOR`; plugins that alter event outcomes afterwards
   can cause inconsistent results. A late-cancelled pickup is rolled back only
   if the inventory is unchanged and still on the block's region; otherwise the
-  log requests administrator review. Inventory conversion respects earlier
-  cancelled `SpawnerSpawnEvent`s, but no mob is actually added to the world in
-  that mode: plugins listening **only** to the later `CreatureSpawnEvent`
-  cannot block those loot rolls.
+  log requests administrator review. Loot conversion respects earlier
+  cancelled `SpawnerSpawnEvent`s, but no mob is actually added to the world:
+  plugins listening **only** to the later `CreatureSpawnEvent` cannot block
+  those loot rolls.
 
 ### 🎲 Random teleport (`/rtp`)
 
@@ -620,9 +626,11 @@ inject formatting).
   auction confirmation, regardless of economy storage mode. Legacy
   `quickshop-slots.properties` is no longer used.
 - `spawners/<uuid>.properties` — each purchased identity's type, parent link,
-  location, mode and 900 loot slots; written through separately from YAML/SQLite.
-  Back up the **entire directory together with world and player data**,
-  preferably while the server is stopped. An unreadable record or invalid
+  location and 900 loot slots; written through separately from YAML/SQLite. The
+  old mode field is read for compatibility but no longer controls behavior;
+  it is normalized when a record is next written. Back up the **entire
+  directory together with world and player data**, preferably while the server
+  is stopped. An unreadable record or invalid
   parent graph disables custom spawners rather than inventing missing data;
   inspect the log and restore the complete backup. Large stacks can increase
   disk I/O and CPU use.

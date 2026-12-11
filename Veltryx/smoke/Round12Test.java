@@ -2700,7 +2700,6 @@ public final class Round12Test {
         var spawners = new dev.superseller.veltryx.spawner.SpawnerStore(spawnerPath, quiet);
         var firstPosition = new dev.superseller.veltryx.spawner.SpawnerStore.Position(UUID.randomUUID(), 1, 64, 1);
         check("auction spawner has persistent storage", spawners.create(identity) && spawners.bind(identity, firstPosition));
-        spawners.toggle(identity, firstPosition);
         eq("auction spawner stores loot", spawners.deposit(identity, firstPosition, List.of(new ItemStack(Material.DIAMOND, 7))),
                 dev.superseller.veltryx.spawner.SpawnerStore.Deposit.STORED);
         check("auction spawner is picked up before listing", spawners.unbind(identity, firstPosition));

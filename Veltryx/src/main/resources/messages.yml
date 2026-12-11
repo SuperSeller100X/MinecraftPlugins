@@ -328,7 +328,6 @@ spawner.inventory-full: "<red>Your inventory is full. Make room and try again.</
 spawner.storage-error: "<red>The spawner could not be saved. Please contact an administrator.</red>"
 spawner.unavailable: "<red>This spawner is unavailable or its storage could not be found.</red>"
 spawner.picked-up: "<green>Your <aqua>{type} spawner</aqua> and its stored loot were added to your inventory.</green>"
-spawner.mode: "<green>Spawner mode is now <gold>{mode}</gold>.</green>"
 spawner.market-disabled: "<red>A material-only spawner listing cannot preserve its identity. Hold the actual spawner and list it with /ah.</red>"
 spawner.placement-refund: "<red>Spawner placement could not finish. Your spawner was returned as an owner-only item at that location.</red>"
 

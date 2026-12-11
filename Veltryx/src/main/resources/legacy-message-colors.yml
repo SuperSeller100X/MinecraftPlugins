@@ -25,7 +25,6 @@ shards.toggle-off: "<yellow><white>{item}</white> ability disabled.</yellow>"
 shards.warn: "<yellow>Your <white>{item}</white> self-destructs in <white>{minutes}</white> minutes.</yellow>"
 shards.totem-saved: "<green>Your Void Totem saved you from the void!</green>"
 spawner.picked-up: "<green>Your {type} spawner and its stored loot were added to your inventory.</green>"
-spawner.mode: "<green>Spawner mode is now <white>{mode}</white>.</green>"
 settings.updated: "<gray>{setting} is now <white>{state}</white>.</gray>"
 
 # Exact defaults from before the deposit tray and metadata-safe spawner listings.
