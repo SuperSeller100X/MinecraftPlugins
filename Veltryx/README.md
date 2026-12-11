@@ -8,7 +8,7 @@ DonutSMP-style one-hit ban), the **`/sus` investigation GUI** and a full
 **staff toolbox**, player markets, bounties, player settings, homes, shard
 tools, and custom spawners.
 
-- Version: **vx-0.0.7-beta** · targets Paper API 26.3 and Java 25 ·
+- Version: **vx-0.8-beta** · targets Paper API 26.3 and Java 25 ·
   `folia-supported: true`. The descriptor declares `api-version: 26.2`, but
   compatibility with older servers has not been verified; 26.3 items are
   filtered out when the server does not recognize them.
@@ -18,6 +18,44 @@ tools, and custom spawners.
 ---
 
 ## ✨ Features
+
+### 📖 Server rules and agreement (`/rules`)
+
+- Every player, **including returning players and operators**, must explicitly
+  agree once before playing. After the client loads the world, the rules open
+  as a **virtual book**: no book is added to, removed from or stored in the
+  player's inventory. Paper's client-ready event has a 60-tick timeout.
+  `/rules` opens it again. The client's German locale starts in German; other
+  locales start in English. Use the book's language buttons or `/rules de` and
+  `/rules en` to switch. Click **ZUSTIMMEN** / **I AGREE** on the final page,
+  or type `/rules agree` after the book has opened. If another plugin owns
+  `/rules`, use `/veltryx:rules`; the book's buttons use that namespaced command.
+- The book prohibits hacking, spam and self-advertising; it says voice chat is
+  for users **aged 12 or older**, and warns that violations can lead to a ban
+  depending on the violation. This is a player-facing notice, **not** new
+  punishment logic or age verification. Existing moderation is unchanged.
+- Until agreement, Veltryx blocks normal movement (including looking around),
+  chat, other commands, inventory actions, combat and world interactions. It
+  prevents item/experience pickup and passive shard income, protects the player
+  from damage and hunger, and dismounts an already-mounted player when the book
+  opens. The player can close the book and reopen it with `/rules`; closing is
+  not agreement. Shard income resumes on its next regular tick after acceptance.
+- Agreement is stored per UUID in `plugins/Veltryx/rules-agreements.properties`,
+  separately from the YAML/SQLite economy backend. Back up this file with the
+  rest of Veltryx's data. Writes are synchronous and serialized, and finish
+  before a player is unlocked; slow storage or many simultaneous first-time
+  agreements can briefly delay player regions. A write failure keeps that player
+  gated and they can retry once the storage problem is fixed. If the file cannot be read or is malformed, Veltryx
+  refuses to overwrite it and keeps players gated: check the server log, restore
+  or repair the file, then restart Veltryx. A missing file starts with no
+  agreements, so deleting it or omitting it from a restore makes everyone agree
+  again. Filesystems without atomic replacement use a normal replacement.
+  Edit or restore the file only while the plugin is stopped.
+- This gate operates through server events while Veltryx is enabled; plugins
+  that ignore cancellation, proxy-level commands, external voice-chat services
+  or other integrations can bypass it. The book does not verify a player's age
+  or independently block voice chat. Test the actual server and integrations
+  before relying on the gate.
 
 ### 💰 Economy (`/eco`)
 
@@ -142,7 +180,7 @@ To adopt the new defaults on an existing server, back up
 file, adjusting the jar path to your installed filename:
 
 ```sh
-unzip -p plugins/vx-0.0.7-beta.jar sell-prices.yml > sell-prices.rebalanced.yml
+unzip -p plugins/vx-0.8-beta.jar sell-prices.yml > sell-prices.rebalanced.yml
 ```
 
 Compare the two files and deliberately copy in the prices you want, preserving
@@ -596,6 +634,7 @@ between players (`/shard pay`) or given by staff (`/shard give`).
 
 | Command | Permission | Default |
 |---|---|---|
+| `/rules` [de\|en\|agree] | none | all players |
 | `/eco` (`/bal`, `/balance`, `/money`) | `veltryx.eco.balance` / `.pay` / `.top` / `.admin` | true / op |
 | `/bounty` [player [add amount]] | `veltryx.bounty` | true |
 | `/sell` | `veltryx.sell` | true |
@@ -721,7 +760,7 @@ Canonical build (needs network for the Paper API):
 
 ```bash
 cd Veltryx
-mvn -B clean verify        # JDK 25 required — output: target/vx-0.0.7-beta.jar
+mvn -B clean verify        # JDK 25 required — output: target/vx-0.8-beta.jar
 ```
 
 Offline development fallback: the bundled Eclipse compiler and compile-only
@@ -731,7 +770,7 @@ driver. Use the Maven jar for deployment:
 
 ```bash
 cd Veltryx
-JAVA_BIN=/path/to/java25 ./build.sh   # output: target/vx-0.0.7-beta.jar
+JAVA_BIN=/path/to/java25 ./build.sh   # output: target/vx-0.8-beta.jar
 ```
 
 To run the additional real SQLite integration tests during the offline build,
@@ -752,7 +791,7 @@ JAVA_BIN=/path/to/java25 PAPER_YAML_CLASSPATH='/path/paper-api.jar:/path/depende
 
 This exercises the API's YAML parser and file synchronization, not a live
 server. To also compile the plugin against a supplied Paper API and test the
-countdown descriptor and Adventure text/bossbar objects, provide the API and
+countdown and rules descriptors, Adventure books and text/bossbar objects, provide the API and
 all compile/runtime dependency jars as an explicit classpath:
 
 ```bash
@@ -783,12 +822,12 @@ A red name means the plugin did **not** enable. Check the console — the fix de
 | Console output | Cause | Fix |
 |---|---|---|
 | `Veltryx failed to enable during stage '...'` + stack | A bug during a specific startup stage | Send the whole error — the stage name pinpoints it |
-| `Could not load 'plugins/Veltryx...jar' ... plugin.yml` | Not a real built jar was dropped in | Build with `mvn -B clean package` and use `target/vx-0.0.7-beta.jar` (NOT `original-...jar`, not `target/classes`) |
+| `Could not load 'plugins/Veltryx...jar' ... plugin.yml` | Not a real built jar was dropped in | Build with `mvn -B clean package` and use `target/vx-0.8-beta.jar` (NOT `original-...jar`, not `target/classes`) |
 | `UnsupportedClassVersionError` | Server runs an old Java | Minecraft 26.x needs **Java 25** — update the server's Java |
 | `api-version` / "made for a newer version" | Server is older than the plugin expects | Veltryx declares `api-version: '26.2'` and targets 26.3; send the exact server version and error |
 | `config.yml is missing from the plugin jar!` | Incomplete/repacked jar | Rebuild with Maven; don't unzip/rezip the jar |
 
-After a successful enable the console shows `[Veltryx] Veltryx vx-0.0.7-beta enabled on ...` and `plugins/Veltryx/` is created with `config.yml` and `messages.yml`.
+After a successful enable the console shows `[Veltryx] Veltryx vx-0.8-beta enabled on ...` and `plugins/Veltryx/` is created with `config.yml` and `messages.yml`.
 
 ## 🗺️ Roadmap (next versions)
 

@@ -13,6 +13,21 @@ general.player-not-found: "<red>Could not find a player named <white>{input}</wh
 general.invalid-amount: "<red><white>{input}</white> is not a valid amount.</red>"
 general.unknown-subcommand: "<red>Unknown sub-command <white>{input}</white>. Try <white>{command} help</white>.</red>"
 
+# ------------------------------------------------------- rules agreement
+rules.required-de: "<yellow>Bitte öffne <white>/rules</white> und stimme den Regeln zu, bevor du spielst.</yellow>"
+rules.required-en: "<yellow>Open <white>/rules</white> and agree to the rules before playing.</yellow>"
+rules.open-first-de: "<yellow>Bitte lies zuerst das Regelbuch. Öffne es mit <white>/rules</white>.</yellow>"
+rules.open-first-en: "<yellow>Please read the rule book first. Open it with <white>/rules</white>.</yellow>"
+rules.open-failed-de: "<red>Das Regelbuch konnte nicht geöffnet werden. Bitte melde dich beim Serverteam.</red>"
+rules.open-failed-en: "<red>The rule book could not be opened. Please contact server staff.</red>"
+rules.accepted-de: "<green>Danke! Deine Zustimmung wurde gespeichert. Du kannst jetzt spielen.</green>"
+rules.accepted-en: "<green>Thank you! Your agreement was saved. You can now play.</green>"
+rules.already-de: "<green>Du hast den Regeln bereits zugestimmt.</green>"
+rules.already-en: "<green>You have already agreed to the rules.</green>"
+rules.save-failed-de: "<red>Deine Zustimmung konnte nicht gespeichert werden. Bitte melde dich beim Serverteam; Spielen ist noch nicht möglich.</red>"
+rules.save-failed-en: "<red>Your agreement could not be saved. Please contact server staff; you cannot play yet.</red>"
+rules.usage: "<yellow>/rules [de|en|agree]</yellow>"
+
 # --------------------------------------------------------------- economy
 economy.starting-balance: "<green>Welcome! You received a starting balance of <white>{amount}</white>.</green>"
 economy.balance-self: "<aqua>Balance:</aqua> <green>{amount}</green>"

@@ -8,6 +8,9 @@ website: https://github.com/SuperSeller100X/MinecraftPlugins
 description: All-in-one server core — custom economy, anti-cheat with anti-xray, custom bans (/offend), /sus investigation GUI and admin tools.
 
 commands:
+  rules:
+    description: Read the server rules in German or English and agree before playing.
+    usage: /<command> [de|en|agree]
   eco:
     description: Economy — balance, pay, top and admin money management.
     usage: /<command> [balance|pay|top|give|take|set|reset|help] [player] [amount]

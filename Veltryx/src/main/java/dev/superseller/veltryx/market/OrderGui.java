@@ -331,8 +331,9 @@ public final class OrderGui implements Listener {
         });
     }
 
-    @EventHandler
+    @EventHandler(ignoreCancelled = true)
     public void onClick(InventoryClickEvent event) {
+        if (event.isCancelled()) return;
         InventoryHolder current = event.getInventory().getHolder();
         if (!(current instanceof Holder) && !(current instanceof CreateHolder) && !(current instanceof PickerHolder)) return;
         event.setCancelled(true);

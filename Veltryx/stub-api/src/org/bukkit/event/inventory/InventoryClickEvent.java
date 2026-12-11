@@ -7,6 +7,7 @@ import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 
 public class InventoryClickEvent extends Event implements Cancellable {
+    private boolean cancelled;
     public Inventory getInventory() { return null; }
     public Inventory getClickedInventory() { return null; }
     public ItemStack getCurrentItem() { return null; }
@@ -19,6 +20,6 @@ public class InventoryClickEvent extends Event implements Cancellable {
     public int getRawSlot() { return 0; }
     public org.bukkit.inventory.InventoryView getView() { return null; }
     public org.bukkit.entity.HumanEntity getWhoClicked() { return null; }
-    @Override public void setCancelled(boolean cancelled) {}
-    @Override public boolean isCancelled() { return false; }
+    @Override public void setCancelled(boolean cancelled) { this.cancelled = cancelled; }
+    @Override public boolean isCancelled() { return cancelled; }
 }

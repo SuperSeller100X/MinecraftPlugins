@@ -47,8 +47,9 @@ public final class MarketPricePrompt implements Listener {
         if (pending.remove(player.getUniqueId()) != null) messages.send(player, "market.price-cancelled");
     }
 
-    @EventHandler(priority = EventPriority.LOWEST)
+    @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
     public void onChat(AsyncPlayerChatEvent event) {
+        if (event.isCancelled()) return;
         Player player = event.getPlayer();
         Pending session = pending.get(player.getUniqueId());
         if (session == null) return;

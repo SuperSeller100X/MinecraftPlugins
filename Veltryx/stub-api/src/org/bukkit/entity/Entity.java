@@ -19,6 +19,7 @@ public interface Entity {
     boolean isDead();
     default boolean isValid() { return true; }
     boolean isInsideVehicle();
+    default boolean leaveVehicle() { return true; }
     boolean isGliding();
     boolean isRiptiding();
     float getFallDistance();

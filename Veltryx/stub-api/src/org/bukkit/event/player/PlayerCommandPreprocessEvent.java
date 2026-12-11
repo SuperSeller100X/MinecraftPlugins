@@ -1,5 +1,7 @@
 package org.bukkit.event.player;
 public class PlayerCommandPreprocessEvent extends PlayerEvent implements org.bukkit.event.Cancellable {
-    public boolean isCancelled() { return false; }
-    public void setCancelled(boolean value) { }
+    private boolean cancelled;
+    public String getMessage() { return ""; }
+    public boolean isCancelled() { return cancelled; }
+    public void setCancelled(boolean value) { this.cancelled = value; }
 }

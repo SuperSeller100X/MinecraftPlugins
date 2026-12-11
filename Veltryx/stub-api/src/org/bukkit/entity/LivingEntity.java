@@ -3,7 +3,7 @@ package org.bukkit.entity;
 import java.util.Collection;
 import org.bukkit.potion.PotionEffect;
 
-public interface LivingEntity extends Entity {
+public interface LivingEntity extends Entity, org.bukkit.projectiles.ProjectileSource {
     Collection<PotionEffect> getActivePotionEffects();
     PotionEffect getPotionEffect(org.bukkit.potion.PotionEffectType type);
     boolean addPotionEffect(PotionEffect effect);

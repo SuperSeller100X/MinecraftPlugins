@@ -29,6 +29,10 @@ import dev.superseller.veltryx.punish.MuteService;
 import dev.superseller.veltryx.punish.OffendCommand;
 import dev.superseller.veltryx.punish.WarnCommand;
 import dev.superseller.veltryx.punish.WarnService;
+import dev.superseller.veltryx.rules.RuleAgreementStore;
+import dev.superseller.veltryx.rules.RulesCommand;
+import dev.superseller.veltryx.rules.RulesListener;
+import dev.superseller.veltryx.rules.RulesService;
 import dev.superseller.veltryx.shop.SellCommand;
 import dev.superseller.veltryx.shop.SellGui;
 import dev.superseller.veltryx.staff.ChatListener;
@@ -80,6 +84,7 @@ public final class VeltryxPlugin extends JavaPlugin {
     private FreezeService freeze;
     private ChatListener chatListener;
     private CountdownService countdowns;
+    private RulesService rules;
     private SusGui susGui;
     private OffendGui offendGui;
     private dev.superseller.veltryx.shop.SellPrices sellPrices;
@@ -128,6 +133,12 @@ public final class VeltryxPlugin extends JavaPlugin {
             stage = "storage";
             store = createDataStore();
             store.load();
+
+            stage = "rules agreements";
+            RuleAgreementStore agreements = new RuleAgreementStore(
+                    getDataFolder().toPath().resolve("rules-agreements.properties"), getLogger());
+            agreements.load();
+            rules = new RulesService(agreements, messages, getLogger());
 
             stage = "services";
             economy = new EconomyService(store, config);
@@ -215,6 +226,8 @@ public final class VeltryxPlugin extends JavaPlugin {
 
             stage = "listeners";
             registerListeners(reports);
+            // This also gates players already online when the plugin is enabled or reloaded.
+            rules.promptOnlinePlayers();
             stage = "countdown timer";
             countdowns.start();
 
@@ -305,6 +318,7 @@ public final class VeltryxPlugin extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        if (rules != null) rules.shutdown();
         if (countdowns != null) countdowns.shutdown();
         EconomyRegistry.unregister();
         if (preferences != null) preferences.save();
@@ -338,6 +352,8 @@ public final class VeltryxPlugin extends JavaPlugin {
     }
 
     private void registerCommands(ReportService reports) {
+        RulesCommand rulesCommand = new RulesCommand(rules, messages);
+        bind("rules", rulesCommand, rulesCommand);
         EcoCommand ecoCommand = new EcoCommand(economy, messages, config);
         bind("eco", ecoCommand, ecoCommand);
         SellCommand sellCommand = new SellCommand(sellGui, messages);
@@ -407,6 +423,8 @@ public final class VeltryxPlugin extends JavaPlugin {
     }
 
     private void registerListeners(ReportService reports) {
+        // Register first at LOWEST so other Veltryx listeners see cancelled actions.
+        register(new RulesListener(rules));
         register(new EconomyListener(store, economy, messages));
         register(new AntiCheatListener(anticheat, config, obfuscator));
         register(bans);
@@ -454,6 +472,7 @@ public final class VeltryxPlugin extends JavaPlugin {
                 return;
             }
             for (org.bukkit.entity.Player player : org.bukkit.Bukkit.getOnlinePlayers()) {
+                if (!rules.hasAgreed(player.getUniqueId())) continue;
                 shardService.give(player.getUniqueId(), perMinute);
                 if (config.shardIncomeMessage()) {
                     messages.send(player, "shards.income", java.util.Map.of());

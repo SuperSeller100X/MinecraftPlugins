@@ -126,8 +126,9 @@ public final class ShardShopGui implements Listener {
         });
     }
 
-    @EventHandler
+    @EventHandler(ignoreCancelled = true)
     public void onClick(InventoryClickEvent event) {
+        if (event.isCancelled()) return;
         Object holder = event.getInventory().getHolder();
         if (holder instanceof ShopHolder shop) {
             event.setCancelled(true);

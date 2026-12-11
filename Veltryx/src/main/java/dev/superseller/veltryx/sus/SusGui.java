@@ -179,8 +179,9 @@ public final class SusGui implements Listener {
         });
     }
 
-    @EventHandler
+    @EventHandler(ignoreCancelled = true)
     public void onClick(InventoryClickEvent event) {
+        if (event.isCancelled()) return;
         if (!(event.getInventory().getHolder() instanceof Holder holder)) {
             return;
         }

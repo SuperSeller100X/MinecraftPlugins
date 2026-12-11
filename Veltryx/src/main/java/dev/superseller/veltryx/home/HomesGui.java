@@ -182,7 +182,8 @@ public final class HomesGui implements Listener {
         });
     }
 
-    @EventHandler public void onClick(InventoryClickEvent event) {
+    @EventHandler(ignoreCancelled = true) public void onClick(InventoryClickEvent event) {
+        if (event.isCancelled()) return;
         try { handleClick(event); }
         catch (RuntimeException ex) {
             event.setCancelled(true);

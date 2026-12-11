@@ -57,7 +57,8 @@ public final class BountyGui implements Listener {
         ItemStack stack = new ItemStack(material); ItemMeta meta = stack.getItemMeta();
         if (meta != null) { meta.displayName(Txt.legacy(name)); stack.setItemMeta(meta); } return stack;
     }
-    @EventHandler public void onClick(InventoryClickEvent event) {
+    @EventHandler(ignoreCancelled = true) public void onClick(InventoryClickEvent event) {
+        if (event.isCancelled()) return;
         if (!(event.getInventory().getHolder() instanceof Holder h)) return;
         event.setCancelled(true);
         if (!(event.getWhoClicked() instanceof Player p) || event.getClickedInventory() == null

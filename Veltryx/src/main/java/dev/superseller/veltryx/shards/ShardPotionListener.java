@@ -35,8 +35,9 @@ public final class ShardPotionListener implements Listener {
         this.config = config;
     }
 
-    @EventHandler
+    @EventHandler(ignoreCancelled = true)
     public void onConsume(PlayerItemConsumeEvent event) {
+        if (event.isCancelled()) return;
         ItemStack stack = event.getItem();
         String id = items.itemId(stack);
         if (id == null) {
