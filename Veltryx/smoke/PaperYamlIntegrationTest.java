@@ -33,7 +33,7 @@ public final class PaperYamlIntegrationTest {
             eq("no duplicate case variant", yaml.getString("prices.DIAMOND"), null);
             eq("explicit numeric zero", yaml.getString("prices.STONE"), "0");
             eq("unrecognized custom material", yaml.getString("prices.CUSTOM"), "5.25");
-            eq("new bundled default", yaml.getString("prices.IRON_INGOT"), "0.09");
+            eq("new bundled default", yaml.getString("prices.IRON_INGOT"), "90.00");
             check("comments retained", saved.contains("# Owner's comment") && saved.contains("# custom"));
             check("second synchronization does not rewrite", !SellPriceMerge.updateFile(file, defaults));
             eq("second synchronization is byte-idempotent", Files.readString(file), saved);
@@ -43,7 +43,7 @@ public final class PaperYamlIntegrationTest {
             check("four-space block mapping can be synchronized", SellPriceMerge.updateFile(file, defaults));
             yaml.loadFromString(Files.readString(file));
             eq("four-space custom price retained", yaml.getString("prices.DIAMOND"), "19.73");
-            eq("four-space mapping gets a default", yaml.getString("prices.IRON_INGOT"), "0.09");
+            eq("four-space mapping gets a default", yaml.getString("prices.IRON_INGOT"), "90.00");
             check("four-space synchronization is idempotent", !SellPriceMerge.updateFile(file, defaults));
 
             String windows = "# keep CRLF\r\nprices:\r\n  diamond: '19.73'\r\n  STONE: '0'\r\n";
@@ -59,7 +59,7 @@ public final class PaperYamlIntegrationTest {
             check("missing price section can be added", SellPriceMerge.updateFile(file, defaults));
             yaml.loadFromString(Files.readString(file));
             eq("unrelated root value retained", yaml.getString("owner"), "admin");
-            eq("new section receives rebalance", yaml.getString("prices.EMERALD"), "0.75");
+            eq("new section receives rebalance", yaml.getString("prices.EMERALD"), "750.00");
             check("new section synchronization is idempotent", !SellPriceMerge.updateFile(file, defaults));
 
             for (int width : List.of(1, 2, 4, 8)) {
@@ -71,11 +71,11 @@ public final class PaperYamlIntegrationTest {
                 yaml.loadFromString(Files.readString(file));
                 eq("custom price with indentation " + width, yaml.getString("prices.diamond"), "19.73");
                 eq("root sibling with indentation " + width, yaml.getString("owner"), "admin");
-                eq("added price with indentation " + width, yaml.getString("prices.IRON_INGOT"), "0.09");
+                eq("added price with indentation " + width, yaml.getString("prices.IRON_INGOT"), "90.00");
                 check("idempotent with indentation " + width, !SellPriceMerge.updateFile(file, defaults));
             }
 
-            String oldComplete = defaults.replace("  EMERALD: \"0.75\"", "  EMERALD: \"3.50\"");
+            String oldComplete = defaults.replace("  EMERALD: \"750.00\"", "  EMERALD: \"0.75\"");
             check("fixture contains an old default", !oldComplete.equals(defaults));
             Files.writeString(file, oldComplete);
             check("complete older file is not repriced", !SellPriceMerge.updateFile(file, defaults));

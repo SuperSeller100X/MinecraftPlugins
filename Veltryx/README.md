@@ -76,19 +76,29 @@ restarts and shared by every future Veltryx module through the public
 
 #### Sell-price defaults and upgrades
 
-The bundled defaults balance natural rarity with repeatable farms and
-villager trades. For example, iron is **$0.09**, emerald **$0.75**, diamond
-**$4.00**, a totem **$4.50**, and a nether star **$20.00** per item. Diamond
-armor sold by villagers is valued below the diamonds used to craft it; the
-non-villager diamond spear and rare diamond nautilus armor retain higher
+The bundled defaults target a high-balance economy and balance natural rarity
+with repeatable farms and villager trades. Most prices are **1,000 times** the
+previous defaults, with deliberate exceptions: sugar cane is **$20**, paper
+and sugar are **$20** each, and an elytra is **$1,000,000**. Other examples are
+iron **$90**, emerald **$750**, diamond **$4,000**, a totem **$4,500**, and a
+nether star **$20,000** per item. The spawner entry is **$0**; spawners cannot
+be sold through `/sell` even if a custom file assigns a positive price.
+
+Diamond armor sold by villagers is valued below the diamonds used to craft it;
+the non-villager diamond spear and rare diamond nautilus armor retain higher
 values. Netherite equipment and the mace have bases intentionally below their
 rare ingredients to leave room for enchantment premiums; netherite equipment
 remains above diamond equipment. These are starting points, not guaranteed
-safe prices: discounts, custom loot
-and spawners, farm rates and other plugins can change returns. In particular,
-enchantments add **12% of base per total level** without a buy-price cap, and
-positive-priced items pay at least one cent. Test and tune prices against your
-own server's actual rates, especially large spawner farms.
+safe prices: discounts, custom loot and spawners, farm rates and other plugins
+can change returns. Enchantments add **12% of base per total level** without a
+buy-price cap, and positive-priced items pay at least one cent. Test and tune
+prices against your server's actual rates, especially large spawner farms.
+
+This changes **only the sell list**: player balances, starting money and other
+costs are not multiplied. For example, the new-install defaults still give
+$100 starting money and charge $1,000 for the first extra home slot, so a stack
+of 64 sugar cane now sells for $1,280. Review those settings and any other
+plugins' prices before adopting the higher scale.
 
 **Existing `sell-prices.yml` entries are never automatically repriced** —
 including old bundled values, customized prices and zeroes. New installations
