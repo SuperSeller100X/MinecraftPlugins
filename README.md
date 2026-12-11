@@ -303,6 +303,10 @@ balances, and YAML **or** SQLite storage.
 - **`/rules`** — virtual German/English rule book; all players must agree once
   before playing. See [Veltryx's rules and agreement documentation](Veltryx/README.md#-server-rules-and-agreement-rules)
   for storage and integration limits.
+- **`/rank`** shows your rank. Operators can use `/rank set <player> <rank> [time]`
+  for Player, Owner, Admin, Moderator or Contributor. Timed ranks expire to
+  Player; labels do not grant permissions or operator status. See the
+  [rank documentation](Veltryx/README.md#-ranks-rank).
 - `/eco` (`/bal`, `/balance`, `/money`) — `balance` · `pay <player> <amount>` · `top` · admin `give|take|set|reset`
 - **`/sell`** — sell only items placed in the tray using explicit, editable
   per-material base prices in `sell-prices.yml`. Filled containers are returned

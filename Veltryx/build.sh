@@ -53,6 +53,8 @@ find smoke -name '*.java' >target/smoke-sources.txt
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.BigMoneyTest
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.CountdownTest
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.RulesTest
+"$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.RankTest
+"$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.RtpGuiTest
 # Isolated scheduler doubles expose Paper's Folia methods without changing the
 # classic-Bukkit doubles used by the rest of the offline suite.
 find folia-smoke -name '*.java' >target/folia-smoke-sources.txt
@@ -60,6 +62,7 @@ find folia-smoke -name '*.java' >target/folia-smoke-sources.txt
   -cp "$OUT" -d "$FOLIA_SMOKE_OUT" @target/folia-smoke-sources.txt
 "$JAVA_BIN" -cp "$FOLIA_SMOKE_OUT:$OUT:src/main/resources" dev.superseller.veltryx.smoke.FoliaCountdownTest
 "$JAVA_BIN" -cp "$FOLIA_SMOKE_OUT:$OUT:src/main/resources" dev.superseller.veltryx.smoke.FoliaRulesTest
+"$JAVA_BIN" -cp "$FOLIA_SMOKE_OUT:$OUT:src/main/resources" dev.superseller.veltryx.smoke.FoliaRankTest
 # Optional real JDBC integration: use a locally supplied xerial driver jar.
 if [[ -n "${SQLITE_JDBC_JAR:-}" ]]; then
   "$JAVA_BIN" --enable-native-access=ALL-UNNAMED -cp "$OUT:$SMOKE_OUT:src/main/resources:$SQLITE_JDBC_JAR" dev.superseller.veltryx.smoke.SqliteIntegrationTest
@@ -69,8 +72,8 @@ fi
 if [[ -n "${PAPER_YAML_CLASSPATH:-}" ]]; then
   "$JAVA_BIN" -cp "$PAPER_YAML_CLASSPATH:$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.PaperYamlIntegrationTest
 fi
-# Optional full source compile plus countdown and rules object/descriptor integration
-# against real Paper and Adventure. ECJ needs explicit jar paths, not a wildcard.
+# Optional full source compile plus countdown, rules, rank and RTP integration
+# against real Paper and Adventure. ECJ needs explicit jar paths.
 if [[ -n "${PAPER_API_CLASSPATH:-}" ]]; then
   echo "==> compiling against the supplied real Paper API"
   mkdir -p "$PAPER_API_OUT" "$PAPER_SMOKE_OUT"
@@ -86,6 +89,10 @@ if [[ -n "${PAPER_API_CLASSPATH:-}" ]]; then
     dev.superseller.veltryx.smoke.PaperRulesApiTest
   "$JAVA_BIN" -cp "$PAPER_API_CLASSPATH:$PAPER_API_OUT:$PAPER_SMOKE_OUT:src/main/resources" \
     dev.superseller.veltryx.smoke.PaperRulesEventsTest
+  "$JAVA_BIN" -cp "$PAPER_API_CLASSPATH:$PAPER_API_OUT:$PAPER_SMOKE_OUT:src/main/resources" \
+    dev.superseller.veltryx.smoke.PaperRankApiTest
+  "$JAVA_BIN" -cp "$PAPER_API_CLASSPATH:$PAPER_API_OUT:$PAPER_SMOKE_OUT:src/main/resources" \
+    dev.superseller.veltryx.smoke.PaperRtpGuiTest
 fi
 
 VERSION="vx-0.8-beta"

@@ -24,6 +24,10 @@ import dev.superseller.veltryx.util.Txt;
  */
 public final class RtpGui implements Listener {
 
+    private static final int OVERWORLD_SLOT = 11;
+    private static final int NETHER_SLOT = 13;
+    private static final int END_SLOT = 15;
+
     /** Marks the world picker. */
     public static final class Holder implements InventoryHolder {
         private Inventory inventory;
@@ -47,17 +51,17 @@ public final class RtpGui implements Listener {
             Inventory inventory = Bukkit.createInventory(holder, 27, Txt.legacy("§8§lRandom teleport"));
             holder.inventory = inventory;
 
-            inventory.setItem(10, item("GRASS_BLOCK", "§aOverworld", List.of(
+            inventory.setItem(OVERWORLD_SLOT, item("GRASS_BLOCK", "§aOverworld", List.of(
                     "§7Radius: up to 10 million blocks",
                     "§7Finds a safe block on the surface",
                     "",
                     "§eClick to teleport")));
-            inventory.setItem(13, item("NETHERRACK", "§cNether", List.of(
+            inventory.setItem(NETHER_SLOT, item("NETHERRACK", "§cNether", List.of(
                     "§7Radius: 1.25 million blocks (nether scale)",
                     "§7Searches below the bedrock roof",
                     "",
                     "§eClick to teleport")));
-            inventory.setItem(15, item("END_STONE", "§dEnd", List.of(
+            inventory.setItem(END_SLOT, item("END_STONE", "§dEnd", List.of(
                     "§7Radius: up to 10 million blocks",
                     "§7Outer islands — never in the void",
                     "",
@@ -83,15 +87,15 @@ public final class RtpGui implements Listener {
             return;
         }
         switch (event.getSlot()) {
-            case 10 -> {
+            case OVERWORLD_SLOT -> {
                 player.closeInventory();
                 service.start(player, "overworld");
             }
-            case 13 -> {
+            case NETHER_SLOT -> {
                 player.closeInventory();
                 service.start(player, "nether");
             }
-            case 15 -> {
+            case END_SLOT -> {
                 player.closeInventory();
                 service.start(player, "end");
             }

@@ -18,5 +18,10 @@ public final class Bukkit {
     public static GlobalRegionScheduler getGlobalRegionScheduler() { return testGlobal; }
     public static BukkitScheduler getScheduler() { return testFallback; }
     public static Collection<? extends Player> getOnlinePlayers() { return testPlayers; }
+    public static Player getPlayerExact(String name) {
+        for (Player player : testPlayers) if (player.getName().equals(name)) return player;
+        return null;
+    }
+    @Deprecated public static OfflinePlayer getOfflinePlayer(String name) { return null; }
     public static boolean isOwnedByCurrentRegion(Entity entity) { return testOwnership.test(entity); }
 }

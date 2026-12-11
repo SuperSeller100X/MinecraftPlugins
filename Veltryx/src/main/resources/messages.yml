@@ -13,6 +13,16 @@ general.player-not-found: "<red>Could not find a player named <white>{input}</wh
 general.invalid-amount: "<red><white>{input}</white> is not a valid amount.</red>"
 general.unknown-subcommand: "<red>Unknown sub-command <white>{input}</white>. Try <white>{command} help</white>.</red>"
 
+# --------------------------------------------------------------- ranks
+rank.self: "<gray>Your rank:</gray> <aqua>{rank}</aqua>"
+rank.self-temporary: "<gray>Your rank:</gray> <aqua>{rank}</aqua> <gray>(expires in {time})</gray>"
+rank.set-permanent: "<green>Set <white>{player}</white>'s rank to <aqua>{rank}</aqua>.</green>"
+rank.set-temporary: "<green>Set <white>{player}</white>'s rank to <aqua>{rank}</aqua> for <white>{time}</white>.</green>"
+rank.usage: "<yellow>Use <white>{command}</white> or <white>{command} set player rank [time]</white>.</yellow>"
+rank.invalid-rank: "<red>Ranks: Player, Owner, Admin, Moderator, Contributor.</red>"
+rank.invalid-duration: "<red>Use a positive time such as 30s, 5m, 2h, 7d, 1w, or perm.</red>"
+rank.unavailable: "<red>Ranks are unavailable or could not be saved. Ask an operator to check the server log.</red>"
+
 # ------------------------------------------------------- rules agreement
 rules.required-de: "<yellow>Bitte öffne <white>/rules</white> und stimme den Regeln zu, bevor du spielst.</yellow>"
 rules.required-en: "<yellow>Open <white>/rules</white> and agree to the rules before playing.</yellow>"

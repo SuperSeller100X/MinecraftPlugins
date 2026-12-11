@@ -15,6 +15,8 @@ public final class Bukkit {
     public static org.bukkit.scheduler.BukkitScheduler testScheduler;
     public static java.util.function.BiFunction<InventoryHolder, Integer, Inventory> testInventoryFactory;
     public static java.util.Collection<? extends Player> testOnlinePlayers = java.util.List.of();
+    public static java.util.List<World> testWorlds = java.util.List.of();
+    public static java.util.function.Function<String, OfflinePlayer> testOfflinePlayerLookup;
     public static java.util.function.Function<World, org.bukkit.map.MapView> testMapFactory;
     public static java.util.function.Function<NamespacedKey, org.bukkit.loot.LootTable> testLootFactory;
     public static org.bukkit.loot.LootTable getLootTable(NamespacedKey key) { return testLootFactory == null ? null : testLootFactory.apply(key); }
@@ -29,7 +31,7 @@ public final class Bukkit {
     }
     public static Server getServer() { return null; }
     public static Collection<? extends Player> getOnlinePlayers() { return testOnlinePlayers; }
-    public static java.util.List<World> getWorlds() { return null; }
+    public static java.util.List<World> getWorlds() { return testWorlds; }
     public static org.bukkit.scoreboard.ScoreboardManager testScoreboardManager;
     public static org.bukkit.scoreboard.ScoreboardManager getScoreboardManager() { return testScoreboardManager; }
     public static java.util.function.Function<String, World> testWorldLookup;
@@ -38,7 +40,7 @@ public final class Bukkit {
     public static World getWorld(UUID id) { return testWorldUuidLookup == null ? null : testWorldUuidLookup.apply(id); }
     public static Player getPlayerExact(String name) { for (Player p : testOnlinePlayers) if (p.getName().equals(name)) return p; return null; }
     public static Player getPlayer(UUID id) { for (Player p : testOnlinePlayers) if (p.getUniqueId().equals(id)) return p; return null; }
-    @Deprecated public static OfflinePlayer getOfflinePlayer(String name) { return null; }
+    @Deprecated public static OfflinePlayer getOfflinePlayer(String name) { return testOfflinePlayerLookup == null ? null : testOfflinePlayerLookup.apply(name); }
     public static OfflinePlayer getOfflinePlayer(java.util.UUID id) { return null; }
     public static ConsoleCommandSender getConsoleSender() { return null; }
     public static BukkitScheduler getScheduler() { return testScheduler; }

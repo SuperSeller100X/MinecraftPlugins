@@ -8,6 +8,9 @@ website: https://github.com/SuperSeller100X/MinecraftPlugins
 description: All-in-one server core — custom economy, anti-cheat with anti-xray, custom bans (/offend), /sus investigation GUI and admin tools.
 
 commands:
+  rank:
+    description: View your rank, or set a player's rank as an operator.
+    usage: /<command> [set <player> <rank> [time]]
   rules:
     description: Read the server rules in German or English and agree before playing.
     usage: /<command> [de|en|agree]

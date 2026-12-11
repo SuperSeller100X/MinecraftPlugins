@@ -57,6 +57,33 @@ tools, and custom spawners.
   or independently block voice chat. Test the actual server and integrations
   before relying on the gate.
 
+### 🏷️ Ranks (`/rank`)
+
+- `/rank` shows your own rank and, for a temporary assignment, its remaining
+  time. Everyone starts as **Player** (no assigned rank), including operators.
+  The other labels are **Owner**, **Admin**, **Moderator** and **Contributor**.
+- Operators and the console can use `/rank set <player> <rank> [time]`. The
+  target can be online or a player the server has seen before; rank names are
+  case-insensitive. For example, `/rank set Alex Moderator 7d` lasts seven days,
+  and `/rank set Alex Admin` is permanent. Time is optional; it accepts seconds
+  as a plain number or `s`, `m`, `h`, `d`, `w` suffixes (e.g. `30s`, `2h`,
+  `1w`), or `perm`. A temporary rank expires to **Player**, not the previous
+  rank. A new assignment replaces the old one. Setting **Player** removes the
+  assignment immediately, even if a duration is supplied. If another plugin
+  owns `/rank`, use `/veltryx:rank` instead.
+- These are **labels only**: assigning a rank does not grant permissions,
+  operator status, chat prefixes or name tags. Conversely, a rank named Owner
+  cannot set ranks without actually being an operator. Use a permissions plugin
+  or server operator controls separately.
+- Ranks are saved by UUID in `plugins/Veltryx/ranks.properties`, independently
+  of the YAML/SQLite economy store; include this file in backups and edit or
+  restore it only while the plugin is stopped. Writes are synchronous and
+  serialized, and a failed write does not change the published rank. If the file
+  is unreadable or malformed, ranks are unavailable and it is not overwritten;
+  check the log, repair or restore it, and restart Veltryx. A missing file starts
+  everyone as Player. Timed ranks use wall-clock deadlines and are checked when
+  read, including after a restart; they do not require players to be online.
+
 ### 💰 Economy (`/eco`)
 
 Exact cent-based balances (no floating point drift), persistent across
@@ -635,6 +662,7 @@ between players (`/shard pay`) or given by staff (`/shard give`).
 | Command | Permission | Default |
 |---|---|---|
 | `/rules` [de\|en\|agree] | none | all players |
+| `/rank` · `/rank set <player> <rank> [time]` | none / operator status | all players / op |
 | `/eco` (`/bal`, `/balance`, `/money`) | `veltryx.eco.balance` / `.pay` / `.top` / `.admin` | true / op |
 | `/bounty` [player [add amount]] | `veltryx.bounty` | true |
 | `/sell` | `veltryx.sell` | true |
@@ -791,8 +819,9 @@ JAVA_BIN=/path/to/java25 PAPER_YAML_CLASSPATH='/path/paper-api.jar:/path/depende
 
 This exercises the API's YAML parser and file synchronization, not a live
 server. To also compile the plugin against a supplied Paper API and test the
-countdown and rules descriptors, Adventure books and text/bossbar objects, provide the API and
-all compile/runtime dependency jars as an explicit classpath:
+countdown, rules and rank descriptors, commands, RTP click events, Adventure
+books and text/bossbar objects, provide the API and all compile/runtime
+dependency jars as an explicit classpath:
 
 ```bash
 PAPER_API_CLASSPATH="$(printf '%s:' /path/to/paper-and-dependencies/*.jar)" \

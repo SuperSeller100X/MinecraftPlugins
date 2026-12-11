@@ -29,6 +29,8 @@ import dev.superseller.veltryx.punish.MuteService;
 import dev.superseller.veltryx.punish.OffendCommand;
 import dev.superseller.veltryx.punish.WarnCommand;
 import dev.superseller.veltryx.punish.WarnService;
+import dev.superseller.veltryx.rank.RankCommand;
+import dev.superseller.veltryx.rank.RankStore;
 import dev.superseller.veltryx.rules.RuleAgreementStore;
 import dev.superseller.veltryx.rules.RulesCommand;
 import dev.superseller.veltryx.rules.RulesListener;
@@ -85,6 +87,7 @@ public final class VeltryxPlugin extends JavaPlugin {
     private ChatListener chatListener;
     private CountdownService countdowns;
     private RulesService rules;
+    private RankStore ranks;
     private SusGui susGui;
     private OffendGui offendGui;
     private dev.superseller.veltryx.shop.SellPrices sellPrices;
@@ -139,6 +142,10 @@ public final class VeltryxPlugin extends JavaPlugin {
                     getDataFolder().toPath().resolve("rules-agreements.properties"), getLogger());
             agreements.load();
             rules = new RulesService(agreements, messages, getLogger());
+
+            stage = "ranks";
+            ranks = new RankStore(getDataFolder().toPath().resolve("ranks.properties"), getLogger());
+            ranks.load();
 
             stage = "services";
             economy = new EconomyService(store, config);
@@ -319,6 +326,7 @@ public final class VeltryxPlugin extends JavaPlugin {
     @Override
     public void onDisable() {
         if (rules != null) rules.shutdown();
+        if (ranks != null) ranks.close();
         if (countdowns != null) countdowns.shutdown();
         EconomyRegistry.unregister();
         if (preferences != null) preferences.save();
@@ -352,6 +360,8 @@ public final class VeltryxPlugin extends JavaPlugin {
     }
 
     private void registerCommands(ReportService reports) {
+        RankCommand rankCommand = new RankCommand(ranks, messages);
+        bind("rank", rankCommand, rankCommand);
         RulesCommand rulesCommand = new RulesCommand(rules, messages);
         bind("rules", rulesCommand, rulesCommand);
         EcoCommand ecoCommand = new EcoCommand(economy, messages, config);
