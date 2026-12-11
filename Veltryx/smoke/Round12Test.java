@@ -42,6 +42,7 @@ import java.util.logging.Logger;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.StubComponent;
 import org.bukkit.*;
+import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.*;
@@ -113,6 +114,11 @@ public final class Round12Test {
         eq("existing old elytra default is not silently repriced", yaml.getString("prices.ELYTRA"), "120.00");
         eq("existing spawner setting is retained", yaml.getString("prices.SPAWNER"), "1000.00");
         check("old file gains new defaults", yaml.getString("prices.IRON_INGOT") != null);
+        String previousHighScale = "prices:\n  SUGAR_CANE: \"20.00\"\n  ELYTRA: \"1000000.00\"\n";
+        yaml.loadFromString(SellPriceMerge.merge(defaults, previousHighScale));
+        eq("previous higher-scale cane value is not silently repriced", yaml.getString("prices.SUGAR_CANE"), "20.00");
+        eq("previous higher-scale elytra value is not silently repriced", yaml.getString("prices.ELYTRA"), "1000000.00");
+        eq("previous higher-scale file receives missing defaults", yaml.getString("prices.IRON_INGOT"), "72.00");
         for (String unsupported : List.of(
                 "prices: {}\n",
                 "prices: {DIAMOND: '19.73'}\n",
@@ -133,7 +139,7 @@ public final class Round12Test {
         check("generic merge refuses children under an inline mapping", inlineParent);
         String fourSpaces = "prices:\n    DIAMOND: '19.73'\n    STONE: '0'\n";
         String indented = SellPriceMerge.merge(defaults, fourSpaces);
-        check("sell merge matches four-space siblings", indented.contains("\n    IRON_INGOT: \"90.00\""));
+        check("sell merge matches four-space siblings", indented.contains("\n    IRON_INGOT: \"72.00\""));
         eq("four-space sell merge is idempotent", SellPriceMerge.merge(defaults, indented), indented);
         String shallow = YamlTextMerge.merge("outer:\n    old: 1\n    new:\n        nested: 2\n", "outer:\n  old: 1\n");
         check("generic merge can reduce indentation", shallow.contains("\n  new:\n      nested: 2\n"));
@@ -149,7 +155,7 @@ public final class Round12Test {
             SellService selling = new SellService(null, active);
             eq("synchronized lower-case custom price is active", active.cents(Material.DIAMOND), 1973L);
             eq("synchronized zero still disables sale", selling.unit(new ItemStack(Material.STONE)), 0L);
-            eq("newly inserted default becomes sellable", selling.unit(new ItemStack(Material.IRON_INGOT)), 9000L);
+            eq("newly inserted default becomes sellable", selling.unit(new ItemStack(Material.IRON_INGOT)), 7200L);
             check("repeated synchronization makes no change", !SellPriceMerge.updateFile(file, defaults));
             eq("repeated synchronization preserves exact bytes", Files.readString(file), saved);
             String inline = "prices: {DIAMOND: '19.73'}\n";
@@ -185,18 +191,29 @@ public final class Round12Test {
     }
 
     private static void testRebalancedSellPrices(SellPrices prices) {
-        eq("renewable iron anchor", prices.cents(Material.IRON_INGOT), 9000L);
-        eq("renewable emerald anchor", prices.cents(Material.EMERALD), 75000L);
-        eq("diamond mining anchor", prices.cents(Material.DIAMOND), 400000L);
-        eq("gunpowder farm anchor", prices.cents(Material.GUNPOWDER), 7000L);
-        eq("sugar cane farm anchor", prices.cents(Material.SUGAR_CANE), 2000L);
-        eq("moss farm anchor", prices.cents(Material.MOSS_BLOCK), 2000L);
-        eq("sculk farm anchor", prices.cents(Material.SCULK), 6000L);
-        eq("raid totem anchor", prices.cents(Material.TOTEM_OF_UNDYING), 450000L);
-        eq("shulker farm anchor", prices.cents(Material.SHULKER_SHELL), 400000L);
-        eq("wither star anchor", prices.cents(Material.NETHER_STAR), 2000000L);
-        eq("high-balance elytra anchor", prices.cents(Material.ELYTRA), 100000000L);
+        eq("renewable iron anchor", prices.cents(Material.IRON_INGOT), 7200L);
+        eq("renewable emerald anchor", prices.cents(Material.EMERALD), 65000L);
+        eq("diamond mining anchor", prices.cents(Material.DIAMOND), 425000L);
+        eq("gunpowder farm anchor", prices.cents(Material.GUNPOWDER), 5800L);
+        eq("sugar cane farm anchor", prices.cents(Material.SUGAR_CANE), 1850L);
+        eq("moss farm anchor", prices.cents(Material.MOSS_BLOCK), 1250L);
+        eq("sculk farm anchor", prices.cents(Material.SCULK), 5250L);
+        eq("raid totem anchor", prices.cents(Material.TOTEM_OF_UNDYING), 390000L);
+        eq("shulker farm anchor", prices.cents(Material.SHULKER_SHELL), 360000L);
+        eq("wither star anchor", prices.cents(Material.NETHER_STAR), 2400000L);
+        eq("high-balance elytra anchor", prices.cents(Material.ELYTRA), 93500000L);
         eq("spawner is explicitly disabled", prices.cents(Material.SPAWNER), 0L);
+        check("farmable materials have varied acquisition-based values",
+                prices.cents(Material.MOSS_BLOCK) < prices.cents(Material.BAMBOO)
+                && prices.cents(Material.BAMBOO) < prices.cents(Material.SUGAR_CANE)
+                && prices.cents(Material.SUGAR_CANE) < prices.cents(Material.WHEAT));
+        check("scarce exploration rewards exceed renewable materials",
+                prices.cents(Material.ELYTRA) > prices.cents(Material.HEAVY_CORE)
+                && prices.cents(Material.HEAVY_CORE) > prices.cents(Material.DIAMOND)
+                && prices.cents(Material.DIAMOND) > prices.cents(Material.IRON_INGOT));
+        check("farmable music discs are valued below scarce structure loot",
+                prices.cents(Material.MUSIC_DISC_CAT) < prices.cents(Material.MUSIC_DISC_PIGSTEP)
+                && prices.cents(Material.MUSIC_DISC_TEARS) < prices.cents(Material.MUSIC_DISC_OTHERSIDE));
         check("rare deepslate emerald ore remains worth more than ordinary ore",
                 prices.cents(Material.DEEPSLATE_EMERALD_ORE) > prices.cents(Material.EMERALD_ORE));
         check("villager diamond armor has a sensible progression",
@@ -206,7 +223,7 @@ public final class Round12Test {
                 && prices.cents(Material.DIAMOND_LEGGINGS) < prices.cents(Material.DIAMOND_CHESTPLATE)
                 && prices.cents(Material.DIAMOND_CHESTPLATE) < prices.cents(Material.DIAMOND));
         eq("five enchantment levels affect the actual diamond base",
-                ItemValue.valueCents(prices.cents(Material.DIAMOND_CHESTPLATE), 0, 5, 1.0), 200000L);
+                ItemValue.valueCents(prices.cents(Material.DIAMOND_CHESTPLATE), 0, 5, 1.0), 205000L);
         check("non-villager spear and rare nautilus armor keep exploration value",
                 prices.cents(Material.DIAMOND_SWORD) < prices.cents(Material.DIAMOND_SPEAR)
                 && prices.cents(Material.DIAMOND_SPEAR) < prices.cents(Material.DIAMOND_HORSE_ARMOR)
@@ -214,13 +231,13 @@ public final class Round12Test {
         check("mace crafting leaves room for 20 enchantment levels",
                 ItemValue.valueCents(prices.cents(Material.MACE), 0, 20, 1.0)
                         <= prices.cents(Material.HEAVY_CORE) + prices.cents(Material.BREEZE_ROD));
-        eq("netherite ingot anchor", prices.cents(Material.NETHERITE_INGOT), 8000000L);
+        eq("netherite ingot anchor", prices.cents(Material.NETHERITE_INGOT), 8800000L);
         check("netherite armor progression is above diamond equipment",
                 prices.cents(Material.NETHERITE_BOOTS) > prices.cents(Material.DIAMOND_BOOTS)
                 && prices.cents(Material.NETHERITE_BOOTS) < prices.cents(Material.NETHERITE_HELMET)
                 && prices.cents(Material.NETHERITE_HELMET) < prices.cents(Material.NETHERITE_LEGGINGS)
                 && prices.cents(Material.NETHERITE_LEGGINGS) < prices.cents(Material.NETHERITE_CHESTPLATE));
-        eq("netherite chestplate base budgets for enchantments", prices.cents(Material.NETHERITE_CHESTPLATE), 2900000L);
+        eq("netherite chestplate base budgets for enchantments", prices.cents(Material.NETHERITE_CHESTPLATE), 3100000L);
         for (Material[] upgrade : List.of(
                 new Material[]{Material.DIAMOND_BOOTS, Material.NETHERITE_BOOTS},
                 new Material[]{Material.DIAMOND_HELMET, Material.NETHERITE_HELMET},
@@ -247,8 +264,8 @@ public final class Round12Test {
                 prices.cents(Material.SULFUR) <= 4 * prices.cents(Material.SULFUR_SPIKE)
                 && prices.cents(Material.POTENT_SULFUR) <= 9 * prices.cents(Material.SULFUR)
                 && prices.cents(Material.CINNABAR) > prices.cents(Material.SULFUR));
-        eq("paper follows the sugar cane anchor", prices.cents(Material.PAPER), 2000L);
-        eq("sugar follows the sugar cane anchor", prices.cents(Material.SUGAR), 2000L);
+        eq("paper follows the sugar cane anchor", prices.cents(Material.PAPER), 1650L);
+        eq("sugar follows the sugar cane anchor", prices.cents(Material.SUGAR), 1650L);
         check("paper and sugar conversions do not increase sugar cane value",
                 prices.cents(Material.PAPER) <= prices.cents(Material.SUGAR_CANE)
                 && prices.cents(Material.SUGAR) <= prices.cents(Material.SUGAR_CANE));
@@ -264,8 +281,21 @@ public final class Round12Test {
         check("pumpkin pie reflects the reduced sugar input",
                 prices.cents(Material.PUMPKIN_PIE) <= prices.cents(Material.PUMPKIN)
                         + prices.cents(Material.SUGAR) + prices.cents(Material.EGG));
+        check("filling or copying a map does not add base value",
+                prices.cents(Material.FILLED_MAP) <= prices.cents(Material.MAP));
         check("signing a writable book does not add sale value",
                 prices.cents(Material.WRITTEN_BOOK) <= prices.cents(Material.WRITABLE_BOOK));
+        check("an enchanted book's base does not exceed a book",
+                prices.cents(Material.ENCHANTED_BOOK) <= prices.cents(Material.BOOK));
+        check("carving a pumpkin accounts for the four seeds returned",
+                prices.cents(Material.CARVED_PUMPKIN) + 4 * prices.cents(Material.PUMPKIN_SEEDS)
+                        <= prices.cents(Material.PUMPKIN));
+        check("honey block crafting accounts for returned glass bottles",
+                prices.cents(Material.HONEY_BLOCK) + 4 * prices.cents(Material.GLASS_BOTTLE)
+                        <= 4 * prices.cents(Material.HONEY_BOTTLE));
+        check("honey-to-sugar crafting accounts for the returned bottle",
+                3 * prices.cents(Material.SUGAR) + prices.cents(Material.GLASS_BOTTLE)
+                        <= prices.cents(Material.HONEY_BOTTLE));
         check("shell crafting does not add sale value",
                 prices.cents(Material.SHULKER_BOX) <= 2 * prices.cents(Material.SHULKER_SHELL) + prices.cents(Material.CHEST));
         check("breeze rod conversion does not add sale value",
@@ -281,6 +311,34 @@ public final class Round12Test {
             check("raw metal storage does not increase " + metal[3], rawBlock == 9 * raw);
             check("smelting does not increase " + metal[3], ingot <= raw);
         }
+    }
+
+    /** Plain bundled defaults only: this fixture is not a runtime cap or an arbitrage guarantee. */
+    private static void testBundledSellConversions(ConfigurationSection prices) {
+        int checked = 0;
+        for (String line : recipes.split("\\R")) {
+            if (line.isBlank() || line.startsWith("#")) continue;
+            String[] parts = line.split("\\|", -1);
+            long output = Money.parse(prices.getString(parts[0], null));
+            if (output <= 0) continue;
+            long cost = 0;
+            boolean possible = true;
+            for (String group : parts[2].split(";")) {
+                long cheapest = Long.MAX_VALUE;
+                for (String name : group.split(",")) {
+                    long input = Money.parse(prices.getString(name, null));
+                    if (input > 0) cheapest = Math.min(cheapest, input);
+                }
+                if (cheapest == Long.MAX_VALUE) { possible = false; break; }
+                cost += cheapest;
+            }
+            if (possible) {
+                checked++;
+                long payout = output * Long.parseLong(parts[1]);
+                check("modeled plain sell output does not exceed inputs: " + line, payout <= cost);
+            }
+        }
+        check("large set of bundled sell conversions checked", checked > 1900);
     }
 
     private static void testCatalogAndSafety() throws Exception {
@@ -954,6 +1012,7 @@ public final class Round12Test {
         var explicit = new YamlConfiguration();
         explicit.loadFromString(Files.readString(RES.resolve("sell-prices.yml")));
         var materialPrices = explicit.getConfigurationSection("prices");
+        testBundledSellConversions(materialPrices);
         long checkedMaterials = 0;
         for (String material : Files.readAllLines(Path.of("tools/materials-26.3.txt"))) {
             if (material.isBlank() || material.startsWith("#")) continue;
@@ -988,7 +1047,7 @@ public final class Round12Test {
         eq("positive custom price cannot make spawners sellable",forcedSpawner.unit(spawner),0L);
         eq("spawner-only sale remains blocked despite custom price",
                 forcedSpawner.sell(player.proxy,List.of(spawner)).failKey(),"sell.nothing-sellable");
-        eq("elytra unit uses the one-million-dollar anchor",service.unit(new ItemStack(Material.ELYTRA)),100000000L);
+        eq("elytra unit uses the bundled default",service.unit(new ItemStack(Material.ELYTRA)),93500000L);
         check("plugin items cannot be sold to server",SellService.auctionOnly(custom));
         ItemStack renamed=new ItemStack(Material.DIAMOND_SWORD);ItemMeta renamedMeta=renamed.getItemMeta();
         renamedMeta.displayName(new StubComponent("Renamed sword"));renamed.setItemMeta(renamedMeta);
@@ -1013,14 +1072,14 @@ public final class Round12Test {
         ItemStack cane = new ItemStack(Material.SUGAR_CANE,64);
         BigInteger beforeCane = economy.getBalanceExact(player.id);
         var caneSale = service.sell(player.proxy,List.of(cane));
-        eq("64 sugar cane pays exactly $1,280",caneSale.earned(),BigInteger.valueOf(128000));
-        eq("scaled sugar cane sale credits the balance",economy.getBalanceExact(player.id),beforeCane.add(BigInteger.valueOf(128000)));
+        eq("64 sugar cane pays the bundled $1,184",caneSale.earned(),BigInteger.valueOf(118400));
+        eq("sugar cane sale credits the balance",economy.getBalanceExact(player.id),beforeCane.add(BigInteger.valueOf(118400)));
         eq("sold sugar cane is consumed",cane.getAmount(),0);
         ItemStack wings = new ItemStack(Material.ELYTRA);
         BigInteger beforeWings = economy.getBalanceExact(player.id);
         var wingSale = service.sell(player.proxy,List.of(wings));
-        eq("one undamaged elytra pays exactly $1,000,000",wingSale.earned(),BigInteger.valueOf(100000000));
-        eq("elytra sale credits the balance",economy.getBalanceExact(player.id),beforeWings.add(BigInteger.valueOf(100000000)));
+        eq("one undamaged elytra pays the bundled $935,000",wingSale.earned(),BigInteger.valueOf(93500000));
+        eq("elytra sale credits the balance",economy.getBalanceExact(player.id),beforeWings.add(BigInteger.valueOf(93500000)));
         eq("sold elytra is consumed",wings.getAmount(),0);
         eq("filled bundle consumed from tray",filled.getAmount(),0);
         eq("empty bundle sells as an item",emptyBag.getAmount(),0);
