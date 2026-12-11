@@ -17,6 +17,9 @@ public interface Player extends HumanEntity, OfflinePlayer, org.bukkit.command.C
     Location getEyeLocation();
     void kick(Component reason);
     void sendActionBar(Component message);
+    default void showBossBar(net.kyori.adventure.bossbar.BossBar bar) {}
+    default void hideBossBar(net.kyori.adventure.bossbar.BossBar bar) {}
+    default Iterable<? extends net.kyori.adventure.bossbar.BossBar> activeBossBars() { return java.util.List.of(); }
     void setScoreboard(org.bukkit.scoreboard.Scoreboard scoreboard);
     org.bukkit.scoreboard.Scoreboard getScoreboard();
     void hideEntity(org.bukkit.plugin.Plugin plugin, Entity entity);

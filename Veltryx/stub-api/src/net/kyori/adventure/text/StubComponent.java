@@ -3,9 +3,13 @@ package net.kyori.adventure.text;
 public final class StubComponent implements Component {
     public final String content;
     public boolean italicDisabled;
+    private String insertion;
     public StubComponent(String content) { this.content = content; }
-    @Override public boolean equals(Object other) { return other instanceof StubComponent c && content.equals(c.content) && italicDisabled == c.italicDisabled; }
-    @Override public int hashCode() { return java.util.Objects.hash(content, italicDisabled); }
+    @Override public boolean equals(Object other) { return other instanceof StubComponent c && content.equals(c.content)
+            && italicDisabled == c.italicDisabled && java.util.Objects.equals(insertion, c.insertion); }
+    @Override public int hashCode() { return java.util.Objects.hash(content, italicDisabled, insertion); }
+    @Override public String insertion() { return insertion; }
+    @Override public Component insertion(String value) { insertion = value; return this; }
     @Override public Component append(Component other) { return this; }
     @Override public Component decoration(net.kyori.adventure.text.format.TextDecoration decoration, boolean value) {
         if (decoration == net.kyori.adventure.text.format.TextDecoration.ITALIC && !value) italicDisabled = true;

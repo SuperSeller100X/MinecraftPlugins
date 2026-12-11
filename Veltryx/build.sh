@@ -22,6 +22,9 @@ JAVA_BIN="${JAVA_BIN:-java}"
 ECJ="${ECJ:-libs/ecj.jar}"
 OUT="target/offline-classes"
 SMOKE_OUT="target/smoke-classes"
+FOLIA_SMOKE_OUT="target/folia-smoke-classes"
+PAPER_API_OUT="target/paper-api-classes"
+PAPER_SMOKE_OUT="target/paper-smoke-classes"
 
 if ! command -v "$JAVA_BIN" >/dev/null 2>&1; then
   echo "error: java not found. Set JAVA_BIN=/path/to/java (Java 25 required)." >&2
@@ -34,8 +37,8 @@ if [[ ! -f "$ECJ" ]]; then
 fi
 
 echo "==> compiling plugin sources (release 25)"
-rm -rf "$OUT" "$SMOKE_OUT"
-mkdir -p "$OUT" "$SMOKE_OUT"
+rm -rf "$OUT" "$SMOKE_OUT" "$FOLIA_SMOKE_OUT" "$PAPER_API_OUT" "$PAPER_SMOKE_OUT"
+mkdir -p "$OUT" "$SMOKE_OUT" "$FOLIA_SMOKE_OUT"
 find stub-api/src src/main/java -name '*.java' >target/sources.txt
 "$JAVA_BIN" -jar "$ECJ" -nowarn --release 25 -encoding UTF-8 -d "$OUT" @target/sources.txt
 
@@ -48,6 +51,13 @@ find smoke -name '*.java' >target/smoke-sources.txt
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.Round12Test
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.SpawnerTest
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.BigMoneyTest
+"$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.CountdownTest
+# Isolated scheduler doubles expose Paper's Folia methods without changing the
+# classic-Bukkit doubles used by the rest of the offline suite.
+find folia-smoke -name '*.java' >target/folia-smoke-sources.txt
+"$JAVA_BIN" -jar "$ECJ" -nowarn --release 25 -encoding UTF-8 \
+  -cp "$OUT" -d "$FOLIA_SMOKE_OUT" @target/folia-smoke-sources.txt
+"$JAVA_BIN" -cp "$FOLIA_SMOKE_OUT:$OUT:src/main/resources" dev.superseller.veltryx.smoke.FoliaCountdownTest
 # Optional real JDBC integration: use a locally supplied xerial driver jar.
 if [[ -n "${SQLITE_JDBC_JAR:-}" ]]; then
   "$JAVA_BIN" --enable-native-access=ALL-UNNAMED -cp "$OUT:$SMOKE_OUT:src/main/resources:$SQLITE_JDBC_JAR" dev.superseller.veltryx.smoke.SqliteIntegrationTest
@@ -56,6 +66,20 @@ fi
 # must precede the offline stubs. This does not start or test a Paper server.
 if [[ -n "${PAPER_YAML_CLASSPATH:-}" ]]; then
   "$JAVA_BIN" -cp "$PAPER_YAML_CLASSPATH:$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.PaperYamlIntegrationTest
+fi
+# Optional full source compile plus countdown text/descriptor integration against
+# real Paper and Adventure. ECJ needs explicit jar paths, not a wildcard.
+if [[ -n "${PAPER_API_CLASSPATH:-}" ]]; then
+  echo "==> compiling against the supplied real Paper API"
+  mkdir -p "$PAPER_API_OUT" "$PAPER_SMOKE_OUT"
+  find src/main/java -name '*.java' >target/paper-api-sources.txt
+  find paper-smoke -name '*.java' >target/paper-smoke-sources.txt
+  "$JAVA_BIN" -jar "$ECJ" -nowarn --release 25 -encoding UTF-8 \
+    -cp "$PAPER_API_CLASSPATH" -d "$PAPER_API_OUT" @target/paper-api-sources.txt
+  "$JAVA_BIN" -jar "$ECJ" -nowarn --release 25 -encoding UTF-8 \
+    -cp "$PAPER_API_CLASSPATH:$PAPER_API_OUT" -d "$PAPER_SMOKE_OUT" @target/paper-smoke-sources.txt
+  "$JAVA_BIN" -cp "$PAPER_API_CLASSPATH:$PAPER_API_OUT:$PAPER_SMOKE_OUT:src/main/resources" \
+    dev.superseller.veltryx.smoke.PaperCountdownApiTest
 fi
 
 VERSION="vx-0.0.7-beta"

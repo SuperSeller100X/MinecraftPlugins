@@ -421,10 +421,46 @@ A chest GUI listing every online player sorted by **suspicion score**
 | `/notes <player> add\|list\|clear` | Persistent staff notes |
 | `/report <player> <reason>` · `/reports` | Player reports + staff review queue with resolve |
 | `/broadcast <msg>` (`/bc`) | Formatted server announcements |
+| `/countdown <time> [--color] [title]` (`/bossbartimer`) | Operator-only countdown bossbars |
 | `/clearchat` (`/cc`) | Clear chat for non-staff |
 | `/slowchat [seconds\|off]` | Slow down chat (staff bypass) |
 | `/ping [player]` · `/tps` | Diagnostics |
 | `/veltryx reload\|version\|info` (`/vx`) | Plugin administration |
+
+#### Countdown bossbars
+
+Operators (and the console) can create a custom countdown above every player's
+screen. New arrivals see the remaining time too, and the bar empties and
+vanishes when the timer finishes. For example:
+
+```text
+/countdown 30s &eStarting soon!
+/countdown 5 minutes --red &cServer restart
+/countdown 1h30m --blue &bTreasure hunt
+/countdown 01:30 Break ends
+/countdown list
+/countdown stop 1
+/countdown stop all
+```
+
+Use `s`, `m` or `h`, full unit words, combined units such as `1h30m`, or
+`MM:SS` / `HH:MM:SS`; a plain number means seconds. Durations range from one
+second to 30 days. The optional bar colors are `--pink`, `--blue`, `--red`,
+`--green`, `--yellow`, `--purple` and `--white` (purple by default). Titles
+support legacy `&` color/format codes; if omitted, the title is `Countdown`.
+Up to eight countdowns can run at once. Creation reports an ID; use `list` and
+`stop <id>` to manage them, or `stop`/`stop all` to clear all of them. The
+command requires both operator status and `veltryx.admin.countdown`; granting
+the permission alone does not allow a non-op to use it. If another plugin
+claims `/countdown`, use `/veltryx:countdown` instead. Minecraft's built-in
+`/bossbar` command is left untouched.
+
+Countdowns use elapsed real time, although display updates can be delayed by
+server lag. They are held in memory, not resumed after a plugin/server restart;
+`/veltryx reload` does not restart them. Before hot-unloading on Folia, run
+`/countdown stop all` while the plugin is active and wait for the bars to
+disappear so player-region tasks can finish. If that is not possible, marked
+bars are cleaned up when the plugin is enabled again or the player reconnects.
 
 ---
 
@@ -581,6 +617,7 @@ between players (`/shard pay`) or given by staff (`/shard give`).
 | `/report` | `veltryx.report` | true |
 | `/reports` | `veltryx.moderation.reports` | op |
 | `/broadcast` | `veltryx.admin.broadcast` | op |
+| `/countdown` (`/bossbartimer`) | `veltryx.admin.countdown` **and operator status** | op |
 | `/clearchat` · `/slowchat` | `veltryx.admin.chat` | op |
 | `/ping` (`/ping <player>` → `veltryx.ping.others`) | `veltryx.ping` | true |
 | `/tps` | `veltryx.tps` | true |
@@ -714,7 +751,17 @@ JAVA_BIN=/path/to/java25 PAPER_YAML_CLASSPATH='/path/paper-api.jar:/path/depende
 ```
 
 This exercises the API's YAML parser and file synchronization, not a live
-server. Use jars from a trusted distribution matching your server.
+server. To also compile the plugin against a supplied Paper API and test the
+countdown descriptor and Adventure text/bossbar objects, provide the API and
+all compile/runtime dependency jars as an explicit classpath:
+
+```bash
+PAPER_API_CLASSPATH="$(printf '%s:' /path/to/paper-and-dependencies/*.jar)" \
+  JAVA_BIN=/path/to/java25 ./build.sh
+```
+
+These API tests do not start a live server. Use jars from a trusted
+distribution matching your server.
 
 Offline consistency checks (message keys, permissions, command wiring):
 

@@ -8,6 +8,8 @@ import dev.superseller.veltryx.command.EcoCommand;
 import dev.superseller.veltryx.command.VeltryxCommand;
 import dev.superseller.veltryx.config.Messages;
 import dev.superseller.veltryx.config.VeltryxConfig;
+import dev.superseller.veltryx.countdown.CountdownCommand;
+import dev.superseller.veltryx.countdown.CountdownService;
 import dev.superseller.veltryx.economy.EconomyListener;
 import dev.superseller.veltryx.economy.EconomyService;
 import dev.superseller.veltryx.home.HomeCommand;
@@ -77,6 +79,7 @@ public final class VeltryxPlugin extends JavaPlugin {
     private VanishService vanish;
     private FreezeService freeze;
     private ChatListener chatListener;
+    private CountdownService countdowns;
     private SusGui susGui;
     private OffendGui offendGui;
     private dev.superseller.veltryx.shop.SellPrices sellPrices;
@@ -137,6 +140,7 @@ public final class VeltryxPlugin extends JavaPlugin {
             freeze = new FreezeService();
             chatListener = new ChatListener(messages, mutes);
             chatListener.setSlowchatSeconds(0);
+            countdowns = new CountdownService();
             ReportService reports = new ReportService(store, messages);
             offendGui = new OffendGui(config, messages, bans, anticheat);
             susGui = new SusGui(anticheat, bans, freeze, config, messages, offendGui);
@@ -211,6 +215,8 @@ public final class VeltryxPlugin extends JavaPlugin {
 
             stage = "listeners";
             registerListeners(reports);
+            stage = "countdown timer";
+            countdowns.start();
 
             getLogger().info("Veltryx " + getPluginMeta().getVersion() + " enabled on "
                     + (PlatformScheduler.isFolia() ? "Folia" : "Paper/Purpur")
@@ -299,6 +305,7 @@ public final class VeltryxPlugin extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        if (countdowns != null) countdowns.shutdown();
         EconomyRegistry.unregister();
         if (preferences != null) preferences.save();
         if (store != null) {
@@ -389,6 +396,8 @@ public final class VeltryxPlugin extends JavaPlugin {
         bind("ping", staffCommands, staffCommands);
         bind("tps", staffCommands, staffCommands);
         bind("broadcast", staffCommands, staffCommands);
+        CountdownCommand countdownCommand = new CountdownCommand(countdowns, messages);
+        bind("countdown", countdownCommand, countdownCommand);
         bind("clearchat", staffCommands, staffCommands);
         bind("slowchat", staffCommands, staffCommands);
         bind("vanish", staffCommands, staffCommands);
@@ -406,6 +415,7 @@ public final class VeltryxPlugin extends JavaPlugin {
         register(new dev.superseller.veltryx.bounty.BountyListener(bountyService, messages));
         register(marketPricePrompt); // private price input runs before chat moderation
         register(chatListener);
+        register(countdowns);
         register(vanish);
         register(freeze);
         register(susGui);

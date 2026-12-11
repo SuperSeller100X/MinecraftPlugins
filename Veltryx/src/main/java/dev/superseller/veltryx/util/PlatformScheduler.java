@@ -197,23 +197,33 @@ public final class PlatformScheduler {
 
     /**
      * Starts a repeating task safe to run from the global thread and returns a
-     * handle that cancels it. Works on Paper, Purpur and Folia.
+     * handle that cancels it. Works on Paper, Purpur and Folia. For callers
+     * that need to reject operations if scheduling fails, use the nullable
+     * {@link #tryRunTimerCancellable(Runnable, long)} instead.
      */
     public static Cancellable runTimerCancellable(Runnable task, long periodTicks) {
+        Cancellable scheduled = tryRunTimerCancellable(task, periodTicks);
+        return scheduled != null ? scheduled : () -> { };
+    }
+
+    /** Starts a cancellable timer, or returns null if neither scheduler accepts it. */
+    public static Cancellable tryRunTimerCancellable(Runnable task, long periodTicks) {
         long period = Math.max(1L, periodTicks);
         if (globalRunAtFixedRate != null) {
             try {
+                // Resolve the public interface method before scheduling. Looking it up
+                // on the implementation can fail after a task has already started.
+                Method cancel = Class.forName("io.papermc.paper.threadedregions.scheduler.ScheduledTask")
+                        .getMethod("cancel");
                 Object scheduler = globalSchedulerGet.invoke(null);
                 Object scheduledTask = globalRunAtFixedRate.invoke(scheduler, plugin,
                         (Consumer<Object>) t -> task.run(), period, period);
                 if (scheduledTask != null) {
-                    Method cancel = scheduledTask.getClass().getMethod("cancel");
-                    cancel.setAccessible(true);
                     return () -> {
                         try {
                             cancel.invoke(scheduledTask);
                         } catch (Throwable e) {
-                            logger.warning("Failed to cancel Folia task: " + e.getMessage());
+                            logger.warning("Failed to cancel global task: " + e.getMessage());
                         }
                     };
                 }
@@ -224,11 +234,10 @@ public final class PlatformScheduler {
         try {
             org.bukkit.scheduler.BukkitTask bukkitTask =
                     Bukkit.getScheduler().runTaskTimer(plugin, task, period, period);
-            return bukkitTask::cancel;
+            return bukkitTask == null ? null : bukkitTask::cancel;
         } catch (Throwable e) {
             logger.warning("Bukkit scheduler unavailable: " + e.getMessage());
-            return () -> {
-            };
+            return null;
         }
     }
 

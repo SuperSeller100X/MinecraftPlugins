@@ -71,6 +71,11 @@ commands:
     description: Broadcast a formatted announcement to the whole server.
     usage: /<command> <message>
     aliases: [bc]
+  countdown:
+    description: Create and manage operator-only countdown bossbars.
+    usage: /<command> <time> [--color] [title] | list | stop [id|all]
+    aliases: [bossbartimer]
+    permission: veltryx.admin.countdown
   clearchat:
     description: Clear the chat for everyone.
     usage: /<command>
@@ -295,9 +300,13 @@ permissions:
     children:
       veltryx.admin.broadcast: true
       veltryx.admin.chat: true
+      veltryx.admin.countdown: true
       veltryx.admin.reload: true
   veltryx.admin.broadcast:
     description: Broadcast announcements.
+    default: op
+  veltryx.admin.countdown:
+    description: Manage countdown bossbars (operators and console only).
     default: op
   veltryx.admin.chat:
     description: Clear chat and set slowchat.
