@@ -36,6 +36,7 @@ public final class PaperYamlIntegrationTest {
             eq("new bundled default", yaml.getString("prices.IRON_INGOT"), "72.00");
             eq("missing sand receives its bundled price", yaml.getString("prices.SAND"), "35.00");
             eq("missing red sand receives its bundled price", yaml.getString("prices.RED_SAND"), "35.00");
+            eq("missing elytra receives its higher bundled price", yaml.getString("prices.ELYTRA"), "75000000.00");
             check("comments retained", saved.contains("# Owner's comment") && saved.contains("# custom"));
             check("second synchronization does not rewrite", !SellPriceMerge.updateFile(file, defaults));
             eq("second synchronization is byte-idempotent", Files.readString(file), saved);
@@ -82,9 +83,31 @@ public final class PaperYamlIntegrationTest {
             Files.writeString(file, oldComplete);
             check("complete older file is not repriced", !SellPriceMerge.updateFile(file, defaults));
             eq("complete older file remains byte-identical", Files.readString(file), oldComplete);
+            String previousTier = defaults.replace("  ELYTRA: \"75000000.00\"", "  ELYTRA: \"935000.00\"")
+                    .replace("  HEAVY_CORE: \"12000000.00\"", "  HEAVY_CORE: \"185000.00\"")
+                    .replace("  DRAGON_EGG: \"100000000.00\"", "  DRAGON_EGG: \"0.00\"");
+            check("fixture contains the previous elytra default", previousTier.contains("  ELYTRA: \"935000.00\""));
+            check("fixture contains the previous heavy core default", previousTier.contains("  HEAVY_CORE: \"185000.00\""));
+            check("fixture contains a disabled dragon egg", previousTier.contains("  DRAGON_EGG: \"0.00\""));
+            Files.writeString(file, previousTier);
+            check("complete previous tier is not repriced", !SellPriceMerge.updateFile(file, defaults));
+            eq("complete previous tier remains byte-identical", Files.readString(file), previousTier);
+            yaml.loadFromString(Files.readString(file));
+            eq("immediately previous elytra retained", yaml.getString("prices.ELYTRA"), "935000.00");
+            eq("immediately previous heavy core retained", yaml.getString("prices.HEAVY_CORE"), "185000.00");
+            eq("disabled high-end item retained", yaml.getString("prices.DRAGON_EGG"), "0.00");
+            Files.writeString(file, "prices:\n  ELYTRA: '935000.00'\n  DRAGON_EGG: '0.00'\n");
+            check("partial previous tier receives missing defaults", SellPriceMerge.updateFile(file, defaults));
+            yaml.loadFromString(Files.readString(file));
+            eq("partial previous elytra retained", yaml.getString("prices.ELYTRA"), "935000.00");
+            eq("partial disabled egg retained", yaml.getString("prices.DRAGON_EGG"), "0.00");
+            eq("partial tier receives new heavy core", yaml.getString("prices.HEAVY_CORE"), "12000000.00");
+            check("partial previous tier is idempotent", !SellPriceMerge.updateFile(file, defaults));
+
             String previousScale = defaults.replace("  SUGAR_CANE: \"18.50\"", "  SUGAR_CANE: \"20.00\"")
-                    .replace("  ELYTRA: \"935000.00\"", "  ELYTRA: \"1000000.00\"");
+                    .replace("  ELYTRA: \"75000000.00\"", "  ELYTRA: \"1000000.00\"");
             check("fixture contains previous higher-scale defaults", !previousScale.equals(defaults));
+            check("fixture contains previous higher-scale elytra", previousScale.contains("  ELYTRA: \"1000000.00\""));
             Files.writeString(file, previousScale);
             check("complete previous higher-scale file is not repriced", !SellPriceMerge.updateFile(file, defaults));
             eq("complete previous higher-scale file remains byte-identical", Files.readString(file), previousScale);

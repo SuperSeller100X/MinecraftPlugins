@@ -106,6 +106,7 @@ public final class Round12Test {
         check("sell upgrade adds missing bundled material", yaml.getString("prices.IRON_INGOT") != null);
         eq("sell upgrade adds a missing sand price", yaml.getString("prices.SAND"), "35.00");
         eq("sell upgrade adds a missing red sand price", yaml.getString("prices.RED_SAND"), "35.00");
+        eq("missing elytra receives the new high-end default", yaml.getString("prices.ELYTRA"), "75000000.00");
         eq("sell upgrade is idempotent", SellPriceMerge.merge(defaults, merged), merged);
         String disabledSand = "prices:\n  SAND: \"0.00\"\n";
         yaml.loadFromString(SellPriceMerge.merge(defaults, disabledSand));
@@ -124,6 +125,15 @@ public final class Round12Test {
         eq("previous higher-scale cane value is not silently repriced", yaml.getString("prices.SUGAR_CANE"), "20.00");
         eq("previous higher-scale elytra value is not silently repriced", yaml.getString("prices.ELYTRA"), "1000000.00");
         eq("previous higher-scale file receives missing defaults", yaml.getString("prices.IRON_INGOT"), "72.00");
+        String previousTier = "prices:\n  ELYTRA: \"935000.00\"\n  HEAVY_CORE: \"185000.00\"\n"
+                + "  DRAGON_EGG: \"0.00\"\n";
+        String tierMerged = SellPriceMerge.merge(defaults, previousTier);
+        yaml.loadFromString(tierMerged);
+        eq("immediately previous elytra default is preserved", yaml.getString("prices.ELYTRA"), "935000.00");
+        eq("immediately previous heavy core default is preserved", yaml.getString("prices.HEAVY_CORE"), "185000.00");
+        eq("disabled dragon egg is preserved", yaml.getString("prices.DRAGON_EGG"), "0.00");
+        eq("missing high-end material receives its new price", yaml.getString("prices.NETHERITE_INGOT"), "3000000.00");
+        eq("high-end price merge is idempotent", SellPriceMerge.merge(defaults, tierMerged), tierMerged);
         for (String unsupported : List.of(
                 "prices: {}\n",
                 "prices: {DIAMOND: '19.73'}\n",
@@ -209,15 +219,24 @@ public final class Round12Test {
         eq("sculk farm anchor", prices.cents(Material.SCULK), 5250L);
         eq("raid totem anchor", prices.cents(Material.TOTEM_OF_UNDYING), 390000L);
         eq("shulker farm anchor", prices.cents(Material.SHULKER_SHELL), 360000L);
-        eq("wither star anchor", prices.cents(Material.NETHER_STAR), 2400000L);
-        eq("high-balance elytra anchor", prices.cents(Material.ELYTRA), 93500000L);
+        eq("wither star anchor", prices.cents(Material.NETHER_STAR), 7_500_000L);
+        eq("trident anchor", prices.cents(Material.TRIDENT), 35_000_000L);
+        eq("ancient debris anchor", prices.cents(Material.ANCIENT_DEBRIS), 75_000_000L);
+        eq("dragon head anchor", prices.cents(Material.DRAGON_HEAD), 150_000_000L);
+        eq("deepslate emerald ore anchor", prices.cents(Material.DEEPSLATE_EMERALD_ORE), 150_000_000L);
+        eq("enchanted golden apple anchor", prices.cents(Material.ENCHANTED_GOLDEN_APPLE), 600_000_000L);
+        eq("heavy core anchor", prices.cents(Material.HEAVY_CORE), 1_200_000_000L);
+        eq("netherite block anchor", prices.cents(Material.NETHERITE_BLOCK), 2_700_000_000L);
+        eq("high-balance elytra anchor", prices.cents(Material.ELYTRA), 7_500_000_000L);
+        eq("dragon egg anchor", prices.cents(Material.DRAGON_EGG), 10_000_000_000L);
         eq("spawner is explicitly disabled", prices.cents(Material.SPAWNER), 0L);
         check("farmable materials have varied acquisition-based values",
                 prices.cents(Material.MOSS_BLOCK) < prices.cents(Material.BAMBOO)
                 && prices.cents(Material.BAMBOO) < prices.cents(Material.SUGAR_CANE)
                 && prices.cents(Material.SUGAR_CANE) < prices.cents(Material.WHEAT));
         check("scarce exploration rewards exceed renewable materials",
-                prices.cents(Material.ELYTRA) > prices.cents(Material.HEAVY_CORE)
+                prices.cents(Material.DRAGON_EGG) > prices.cents(Material.ELYTRA)
+                && prices.cents(Material.ELYTRA) > prices.cents(Material.HEAVY_CORE)
                 && prices.cents(Material.HEAVY_CORE) > prices.cents(Material.DIAMOND)
                 && prices.cents(Material.DIAMOND) > prices.cents(Material.IRON_INGOT));
         check("farmable music discs are valued below scarce structure loot",
@@ -237,16 +256,20 @@ public final class Round12Test {
                 prices.cents(Material.DIAMOND_SWORD) < prices.cents(Material.DIAMOND_SPEAR)
                 && prices.cents(Material.DIAMOND_SPEAR) < prices.cents(Material.DIAMOND_HORSE_ARMOR)
                 && prices.cents(Material.DIAMOND_HORSE_ARMOR) < prices.cents(Material.DIAMOND_NAUTILUS_ARMOR));
+        eq("mace anchor", prices.cents(Material.MACE), 300_000_000L);
         check("mace crafting leaves room for 20 enchantment levels",
                 ItemValue.valueCents(prices.cents(Material.MACE), 0, 20, 1.0)
                         <= prices.cents(Material.HEAVY_CORE) + prices.cents(Material.BREEZE_ROD));
-        eq("netherite ingot anchor", prices.cents(Material.NETHERITE_INGOT), 8800000L);
+        eq("netherite ingot anchor", prices.cents(Material.NETHERITE_INGOT), 300_000_000L);
+        eq("netherite scrap follows ancient debris", prices.cents(Material.NETHERITE_SCRAP), prices.cents(Material.ANCIENT_DEBRIS));
+        eq("netherite ingot follows four scraps", prices.cents(Material.NETHERITE_INGOT), 4 * prices.cents(Material.NETHERITE_SCRAP));
+        eq("netherite block follows nine ingots", prices.cents(Material.NETHERITE_BLOCK), 9 * prices.cents(Material.NETHERITE_INGOT));
         check("netherite armor progression is above diamond equipment",
                 prices.cents(Material.NETHERITE_BOOTS) > prices.cents(Material.DIAMOND_BOOTS)
                 && prices.cents(Material.NETHERITE_BOOTS) < prices.cents(Material.NETHERITE_HELMET)
                 && prices.cents(Material.NETHERITE_HELMET) < prices.cents(Material.NETHERITE_LEGGINGS)
                 && prices.cents(Material.NETHERITE_LEGGINGS) < prices.cents(Material.NETHERITE_CHESTPLATE));
-        eq("netherite chestplate base budgets for enchantments", prices.cents(Material.NETHERITE_CHESTPLATE), 3100000L);
+        eq("netherite chestplate base budgets for enchantments", prices.cents(Material.NETHERITE_CHESTPLATE), 82_000_000L);
         for (Material[] upgrade : List.of(
                 new Material[]{Material.DIAMOND_BOOTS, Material.NETHERITE_BOOTS},
                 new Material[]{Material.DIAMOND_HELMET, Material.NETHERITE_HELMET},
@@ -269,6 +292,19 @@ public final class Round12Test {
                 ItemValue.valueCents(prices.cents(Material.NETHERITE_BOOTS), 0, 23, 1.0)
                         <= prices.cents(Material.NETHERITE_INGOT) + prices.cents(Material.NETHERITE_UPGRADE_SMITHING_TEMPLATE)
                         + prices.cents(Material.DIAMOND_BOOTS));
+        eq("diamond ore anchor", prices.cents(Material.DIAMOND_ORE), 12_500_000L);
+        eq("deepslate diamond ore anchor", prices.cents(Material.DEEPSLATE_DIAMOND_ORE), 20_000_000L);
+        eq("rare structure disc anchor", prices.cents(Material.MUSIC_DISC_PIGSTEP), 15_000_000L);
+        eq("disc 5 follows its nine fragments", prices.cents(Material.MUSIC_DISC_5), 9 * prices.cents(Material.DISC_FRAGMENT_5));
+        eq("recovery compass follows its eight echo shards", prices.cents(Material.RECOVERY_COMPASS), 8 * prices.cents(Material.ECHO_SHARD));
+        eq("conduit does not exceed its heart ingredient", prices.cents(Material.CONDUIT), prices.cents(Material.HEART_OF_THE_SEA));
+        eq("beacon does not exceed its nether star ingredient", prices.cents(Material.BEACON), prices.cents(Material.NETHER_STAR));
+        check("duplicating a silence template cannot increase plain sale value",
+                prices.cents(Material.SILENCE_ARMOR_TRIM_SMITHING_TEMPLATE)
+                        <= 7 * prices.cents(Material.DIAMOND) + prices.cents(Material.COBBLED_DEEPSLATE));
+        check("duplicating a netherite template cannot increase plain sale value",
+                prices.cents(Material.NETHERITE_UPGRADE_SMITHING_TEMPLATE)
+                        <= 7 * prices.cents(Material.DIAMOND) + prices.cents(Material.NETHERRACK));
         check("sulfur conversion and scarce cinnabar ordering",
                 prices.cents(Material.SULFUR) <= 4 * prices.cents(Material.SULFUR_SPIKE)
                 && prices.cents(Material.POTENT_SULFUR) <= 9 * prices.cents(Material.SULFUR)
@@ -1040,6 +1076,20 @@ public final class Round12Test {
         PlayerState player=new PlayerState(world.proxy,"SellerNew");BalanceData balances=new BalanceData();
         EconomyService economy=new EconomyService(balances.proxy,new VeltryxConfig(new YamlConfiguration()));
         SellService service=new SellService(economy,prices);
+        Path previousFile = dir.resolve("sell-previous-high-end.yml");
+        Files.writeString(previousFile,"prices:\n  ELYTRA: \"935000.00\"\n  DRAGON_EGG: \"0.00\"\n");
+        check("old high-end file receives missing defaults",SellPriceMerge.updateFile(previousFile,Files.readString(RES.resolve("sell-prices.yml"))));
+        SellPrices previousPrices = new SellPrices(previousFile);
+        eq("runtime loads preserved old elytra price",previousPrices.cents(Material.ELYTRA),93_500_000L);
+        eq("runtime loads preserved disabled dragon egg",previousPrices.cents(Material.DRAGON_EGG),0L);
+        eq("runtime loads newly added netherite price",previousPrices.cents(Material.NETHERITE_INGOT),300_000_000L);
+        SellService previousService = new SellService(economy,previousPrices);
+        PlayerState existingServer = new PlayerState(world.proxy,"ExistingServerSeller");
+        var previousSale = previousService.sell(existingServer.proxy,List.of(new ItemStack(Material.ELYTRA)));
+        eq("preserved old elytra price is paid in a real sale",previousSale.earned(),BigInteger.valueOf(93_500_000L));
+        eq("old price credits the existing-server balance",economy.getBalanceExact(existingServer.id),BigInteger.valueOf(93_500_000L));
+        eq("disabled dragon egg is still unsellable",previousService.sell(existingServer.proxy,
+                List.of(new ItemStack(Material.DRAGON_EGG))).failKey(),"sell.nothing-sellable");
         for (Material material : Material.values()) {
             if (material.isItem() && !material.isLegacy() && !material.isAir() && material != Material.SPAWNER)
                 check("plain stubbed item can be valued for sale: " + material, service.unit(new ItemStack(material)) > 0);
@@ -1062,7 +1112,7 @@ public final class Round12Test {
         eq("positive custom price cannot make spawners sellable",forcedSpawner.unit(spawner),0L);
         eq("spawner-only sale remains blocked despite custom price",
                 forcedSpawner.sell(player.proxy,List.of(spawner)).failKey(),"sell.nothing-sellable");
-        eq("elytra unit uses the bundled default",service.unit(new ItemStack(Material.ELYTRA)),93500000L);
+        eq("elytra unit uses the bundled default",service.unit(new ItemStack(Material.ELYTRA)),7_500_000_000L);
         check("plugin items cannot be sold to server",SellService.auctionOnly(custom));
         ItemStack renamed=new ItemStack(Material.DIAMOND_SWORD);ItemMeta renamedMeta=renamed.getItemMeta();
         renamedMeta.displayName(new StubComponent("Renamed sword"));renamed.setItemMeta(renamedMeta);
@@ -1093,9 +1143,34 @@ public final class Round12Test {
         ItemStack wings = new ItemStack(Material.ELYTRA);
         BigInteger beforeWings = economy.getBalanceExact(player.id);
         var wingSale = service.sell(player.proxy,List.of(wings));
-        eq("one undamaged elytra pays the bundled $935,000",wingSale.earned(),BigInteger.valueOf(93500000));
-        eq("elytra sale credits the balance",economy.getBalanceExact(player.id),beforeWings.add(BigInteger.valueOf(93500000)));
+        check("elytra sale succeeds",wingSale.ok());
+        eq("one undamaged elytra pays the bundled $75 million",wingSale.earned(),BigInteger.valueOf(7_500_000_000L));
+        eq("elytra sale credits the balance",economy.getBalanceExact(player.id),beforeWings.add(BigInteger.valueOf(7_500_000_000L)));
         eq("sold elytra is consumed",wings.getAmount(),0);
+        ItemStack enchantedWings = new ItemStack(Material.ELYTRA);
+        Damageable wingMeta = (Damageable) enchantedWings.getItemMeta();
+        wingMeta.setMaxDamage(100); wingMeta.addEnchant(Enchantment.UNBREAKING,3,true);
+        wingMeta.addEnchant(Enchantment.MENDING,1,true); enchantedWings.setItemMeta(wingMeta);
+        eq("four enchantment levels raise a full elytra to $111 million",service.unit(enchantedWings),11_100_000_000L);
+        wingMeta.setDamage(50); enchantedWings.setItemMeta(wingMeta);
+        eq("half-worn enchanted elytra pays $55.5 million",service.unit(enchantedWings),5_550_000_000L);
+        BigInteger beforeEnchanted = economy.getBalanceExact(player.id);
+        var enchantedSale = service.sell(player.proxy,List.of(enchantedWings));
+        eq("damaged enchanted elytra sale pays the adjusted value",enchantedSale.earned(),BigInteger.valueOf(5_550_000_000L));
+        eq("damaged enchanted sale credits the balance",economy.getBalanceExact(player.id),beforeEnchanted.add(BigInteger.valueOf(5_550_000_000L)));
+        eq("sold enchanted elytra is consumed",enchantedWings.getAmount(),0);
+        PlayerState wealthy = new PlayerState(world.proxy,"WealthySeller");
+        BigInteger hugeBalance = BigInteger.valueOf(Long.MAX_VALUE).add(BigInteger.valueOf(12_345L));
+        economy.setBalanceExact(wealthy.id,wealthy.name,hugeBalance);
+        ItemStack ingots = new ItemStack(Material.NETHERITE_INGOT,64), egg = new ItemStack(Material.DRAGON_EGG);
+        var expensiveSale = service.sell(wealthy.proxy,List.of(ingots,egg));
+        check("mixed high-end sale succeeds",expensiveSale.ok());
+        eq("mixed high-end sale counts each item",expensiveSale.sold(),65);
+        eq("64 ingots and a dragon egg pay exactly $292 million",expensiveSale.earned(),BigInteger.valueOf(29_200_000_000L));
+        eq("high-end sale adds exactly to a balance above long range",economy.getBalanceExact(wealthy.id),
+                hugeBalance.add(BigInteger.valueOf(29_200_000_000L)));
+        eq("sold high-end stack is consumed",ingots.getAmount(),0);
+        eq("sold dragon egg is consumed",egg.getAmount(),0);
         eq("filled bundle consumed from tray",filled.getAmount(),0);
         eq("empty bundle sells as an item",emptyBag.getAmount(),0);
         eq("direct deposited stack consumed",iron.getAmount(),0);
@@ -1286,6 +1361,18 @@ public final class Round12Test {
         gui.onClose(closeMixed); gui.onQuit(new Quit(mixed.proxy));
         eq("repeated close and quit never pay twice", economy.getBalanceExact(mixed.id), mixedValue);
         eq("repeated close never returns the spawner twice", mixed.inventory.count(Material.SPAWNER), 1);
+
+        PlayerState endgame = new PlayerState(world.proxy, "CloseElytra");
+        gui.open(endgame.proxy); scheduler.drain();
+        endgame.inventory.setItem(0, new ItemStack(Material.ELYTRA)); depositForClose(gui, endgame, 0);
+        Inventory endgameTray = endgame.open;
+        gui.onClose(new Close(endgameTray, endgame.proxy));
+        eq("closing the tray sells an elytra for exactly $75 million", economy.getBalanceExact(endgame.id), BigInteger.valueOf(7_500_000_000L));
+        eq("closed-tray elytra is consumed", endgame.inventory.count(Material.ELYTRA), 0);
+        check("high-value sale sends a receipt", endgame.messages.stream().anyMatch(m -> m.contains("Sold your items")));
+        eq("high-value payout formats without overflow", Money.formatNumber(economy.getBalanceExact(endgame.id)), "75,000,000.00");
+        gui.onClose(new Close(endgameTray, endgame.proxy));
+        eq("replayed elytra close cannot credit twice", economy.getBalanceExact(endgame.id), BigInteger.valueOf(7_500_000_000L));
 
         PlayerState empty = new PlayerState(world.proxy, "CloseEmpty");
         gui.open(empty.proxy); scheduler.drain(); int emptyMessages = empty.messages.size();

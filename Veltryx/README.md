@@ -85,11 +85,25 @@ restarts and shared by every future Veltryx module through the public
 The bundled defaults are starting points for a high-balance economy, such as
 one where wealthy players hold $1–100 billion. Values vary with natural rarity,
 repeatable farms, villager trades and crafting rather than following a single
-multiplier. For example, sand and red sand are **$35** each, sugar cane is
-**$18.50**, bamboo **$14**, iron **$72**, emerald **$650**, diamond **$4,250**,
-a totem **$3,900**, and an elytra **$935,000** per item. The spawner entry is
-**$0**; spawners cannot be sold through `/sell` even if a custom file assigns
-a positive price.
+multiplier. Sand and red sand are **$35** each, sugar cane **$18.50**, bamboo
+**$14**, iron **$72**, emerald **$650**, diamond **$4,250** and a totem
+**$3,900**. Some higher-end **plain-item base prices**, per item, are:
+
+| Item | Default sell price |
+| --- | ---: |
+| Dragon egg | $100,000,000 |
+| Elytra | $75,000,000 |
+| Netherite block | $27,000,000 |
+| Heavy core | $12,000,000 |
+| Enchanted golden apple | $6,000,000 |
+| Netherite ingot or mace | $3,000,000 |
+| Ancient debris or netherite scrap | $750,000 |
+| Trident | $350,000 |
+| Nether star | $75,000 |
+
+Rare ores, dragon heads, structure music discs and other exploration rewards
+also have higher defaults. The spawner entry is **$0**; spawners cannot be
+sold through `/sell` even if a custom file assigns a positive price.
 
 Diamond armor sold by villagers is valued below the diamonds used to craft it;
 the non-villager diamond spear and rare diamond nautilus armor retain higher
@@ -97,11 +111,13 @@ values. Netherite equipment and the mace have bases intentionally below their
 rare ingredients to leave room for enchantment premiums; netherite equipment
 remains above diamond equipment. The plain bundled prices are checked against
 modeled recipe and transformation inputs, but this is not a runtime cap or a
-guarantee of safe prices: discounts, custom loot and spawners, farm rates and
-other plugins can change returns. Enchantments add **12% of base per total
-level** without a buy-price cap, and positive-priced items pay at least one
-cent. Test and tune prices against your server's actual rates, especially large
-spawner farms.
+guarantee of safe prices. Enchantments add **12% of base per total level**
+without a buy-price cap, and positive-priced items pay at least one cent. For
+example, an undamaged elytra with Unbreaking III and Mending I pays
+**$111 million**, above its $75 million base. Wear reduces the payout. Review
+the higher prices against your actual economy, especially renewable drowned and
+wither farms, large custom spawner farms, trades, custom loot and possible
+duplication or enchantment arbitrage.
 
 The pricing change affects **only the sell list**: player balances, starting
 money and other costs are not multiplied. For example, the new-install defaults still give
@@ -111,8 +127,10 @@ plugins' prices before adopting the higher scale.
 
 **Existing `sell-prices.yml` entries are never automatically repriced** —
 including old bundled values, customized prices and zeroes. New installations
-use the rebalanced list. On startup and `/veltryx reload`, synchronization can
-add missing bundled materials to an existing file; doing so may make a formerly
+use the rebalanced list. For example, an existing `ELYTRA: "935000.00"` stays
+at $935,000 until an administrator deliberately changes it to `"75000000.00"`
+or another value. On startup and `/veltryx reload`, synchronization can add
+missing bundled materials to an existing file; doing so may make a formerly
 unpriced material sellable. To keep a material disabled, set its price to
 `"0.00"` rather than deleting it. If ordinary sand cannot be sold, check the
 active file's `SAND` entry: a configured zero is preserved and disables it.
