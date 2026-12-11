@@ -36,7 +36,7 @@ public final class CountdownService implements Listener {
     private static final String MARKER = "dev.superseller.veltryx:countdown:v1";
     private static final Logger LOG = Logger.getLogger(CountdownService.class.getName());
 
-    private record Countdown(long id, String title, BossBar.Color color, long started, long duration) { }
+    private record Countdown(long id, String title, BossBar.Color color, long started, long duration, String command) { }
     public record Snapshot(long id, String title, BossBar.Color color, long remainingSeconds, float progress) { }
     private static final class Viewer {
         final Player player;
@@ -50,6 +50,7 @@ public final class CountdownService implements Listener {
     private final Map<Long, Countdown> countdowns = new LinkedHashMap<>();
     private final Map<UUID, Viewer> viewers = new ConcurrentHashMap<>();
     private final LongSupplier nanoClock;
+    private final java.util.function.Consumer<String> dispatch;
     private long lastId;
     private boolean started;
     private volatile boolean closed;
@@ -59,7 +60,21 @@ public final class CountdownService implements Listener {
 
     /** Clock injection permits deterministic elapsed-time tests. */
     public CountdownService(LongSupplier nanoClock) {
+        this(nanoClock, command -> PlatformScheduler.runGlobal(() -> {
+            try {
+                if (!Bukkit.dispatchCommand(Bukkit.getConsoleSender(), command)) {
+                    LOG.warning("Countdown command was not handled: " + command);
+                }
+            } catch (RuntimeException ex) {
+                LOG.log(Level.SEVERE, "Countdown command failed: " + command, ex);
+            }
+        }));
+    }
+
+    /** Injectable dispatch is useful for testing exactly-once expiration. */
+    public CountdownService(LongSupplier nanoClock, java.util.function.Consumer<String> dispatch) {
         this.nanoClock = java.util.Objects.requireNonNull(nanoClock, "nanoClock");
+        this.dispatch = java.util.Objects.requireNonNull(dispatch, "dispatch");
     }
 
     /** Start after registering the join/quit listener. Existing players are included. */
@@ -76,21 +91,37 @@ public final class CountdownService implements Listener {
 
     /** Returns a positive ID, FULL when at capacity, or UNAVAILABLE without a running timer. */
     public long create(long seconds, String title, BossBar.Color color) {
+        return create(seconds, title, color, null);
+    }
+
+    /** The optional command executes as console only on natural expiration. */
+    public long create(long seconds, String title, BossBar.Color color, String command) {
         if (seconds <= 0 || seconds > CountdownDuration.MAX_SECONDS || title == null
                 || title.isBlank() || title.length() > MAX_TITLE_LENGTH
-                || title.codePoints().anyMatch(Character::isISOControl) || color == null) {
+                || title.codePoints().anyMatch(Character::isISOControl) || color == null
+                || (command != null && (command.isBlank() || command.length() > 512
+                    || command.codePoints().anyMatch(Character::isISOControl)))) {
             throw new IllegalArgumentException("Invalid countdown");
         }
+        if (command != null) {
+            command = command.trim();
+            if (command.startsWith("/")) command = command.substring(1).trim();
+            if (command.isEmpty() || command.startsWith("/")) throw new IllegalArgumentException("Invalid command");
+        }
         long now = nanoClock.getAsLong(), id;
+        List<String> finished;
         synchronized (lock) {
             if (closed || !started) return UNAVAILABLE;
-            removeExpired(now);
-            if (countdowns.size() >= MAX_ACTIVE) return FULL;
-            do { lastId = lastId == Long.MAX_VALUE ? 1L : lastId + 1L; }
-            while (countdowns.containsKey(lastId));
-            id = lastId;
-            countdowns.put(id, new Countdown(id, title.trim(), color, now, seconds * NANOS_PER_SECOND));
+            finished = removeExpired(now);
+            if (countdowns.size() >= MAX_ACTIVE) id = FULL;
+            else {
+                do { lastId = lastId == Long.MAX_VALUE ? 1L : lastId + 1L; }
+                while (countdowns.containsKey(lastId));
+                id = lastId;
+                countdowns.put(id, new Countdown(id, title.trim(), color, now, seconds * NANOS_PER_SECOND, command));
+            }
         }
+        dispatchFinished(finished);
         refreshAll();
         return id;
     }
@@ -98,10 +129,12 @@ public final class CountdownService implements Listener {
     /** Remove one live countdown; an expired ID is not reported as stopped. */
     public boolean stop(long id) {
         boolean removed;
+        List<String> finished;
         synchronized (lock) {
-            removeExpired(nanoClock.getAsLong());
+            finished = removeExpired(nanoClock.getAsLong());
             removed = countdowns.remove(id) != null;
         }
+        dispatchFinished(finished);
         refreshAll();
         return removed;
     }
@@ -109,11 +142,13 @@ public final class CountdownService implements Listener {
     /** Remove every live countdown and return the number removed. */
     public int stopAll() {
         int count;
+        List<String> finished;
         synchronized (lock) {
-            removeExpired(nanoClock.getAsLong());
+            finished = removeExpired(nanoClock.getAsLong());
             count = countdowns.size();
             countdowns.clear();
         }
+        dispatchFinished(finished);
         refreshAll();
         return count;
     }
@@ -212,11 +247,11 @@ public final class CountdownService implements Listener {
 
     private List<Snapshot> snapshots(long now) {
         List<Snapshot> result = new ArrayList<>();
+        List<String> finished;
         synchronized (lock) {
-            for (Iterator<Countdown> it = countdowns.values().iterator(); it.hasNext();) {
-                Countdown countdown = it.next();
+            finished = removeExpired(now);
+            for (Countdown countdown : countdowns.values()) {
                 long elapsed = Math.max(0L, now - countdown.started());
-                if (elapsed >= countdown.duration()) { it.remove(); continue; }
                 long remaining = countdown.duration() - elapsed;
                 long seconds = (remaining + NANOS_PER_SECOND - 1L) / NANOS_PER_SECOND;
                 float progress = (float) ((double) remaining / (double) countdown.duration());
@@ -224,12 +259,28 @@ public final class CountdownService implements Listener {
                         Math.max(0f, Math.min(1f, progress))));
             }
         }
+        dispatchFinished(finished);
         return List.copyOf(result);
     }
 
-    /** Called only with lock held. */
-    private void removeExpired(long now) {
-        countdowns.values().removeIf(countdown -> Math.max(0L, now - countdown.started()) >= countdown.duration());
+    /** Called only with lock held. Removal claims each command exactly once. */
+    private List<String> removeExpired(long now) {
+        List<String> finished = new ArrayList<>();
+        for (Iterator<Countdown> it = countdowns.values().iterator(); it.hasNext();) {
+            Countdown countdown = it.next();
+            if (Math.max(0L, now - countdown.started()) >= countdown.duration()) {
+                it.remove();
+                if (countdown.command() != null) finished.add(countdown.command());
+            }
+        }
+        return finished;
+    }
+
+    private void dispatchFinished(List<String> commands) {
+        for (String command : commands) {
+            try { dispatch.accept(command); }
+            catch (RuntimeException ex) { LOG.log(Level.SEVERE, "Could not schedule countdown command: " + command, ex); }
+        }
     }
 
     private static Component barName(Snapshot snapshot) {

@@ -49,6 +49,8 @@ public final class CountdownTest {
             Bukkit.testScheduler = null;
             Bukkit.testOnlinePlayers = List.of();
             Bukkit.testEntityOwnership = null;
+            Bukkit.testConsoleSender = null;
+            Bukkit.testCommandDispatcher = null;
             try (var files = Files.walk(dir)) {
                 files.sorted(Comparator.reverseOrder()).forEach(path -> {
                     try { Files.deleteIfExists(path); } catch (Exception ignored) { }
@@ -271,6 +273,63 @@ public final class CountdownTest {
 
         hotUnloadAndRecovery(scheduler, clock);
         timerFailure(scheduler, messages, clock);
+        completionCases(scheduler, messages, clock);
+    }
+
+    private static void completionCases(FakeScheduler scheduler, Messages messages, AtomicLong clock) throws Exception {
+        Bukkit.testOnlinePlayers = List.of();
+        List<String> executed = java.util.Collections.synchronizedList(new ArrayList<>());
+        CountdownService service = new CountdownService(clock::get, executed::add);
+        service.start();
+        CountdownCommand cmd = new CountdownCommand(service, messages);
+        Sender op = new Sender(true, true), nonOp = new Sender(false, true);
+        run(cmd, nonOp, "create", "1s", "--command", "/say", "forbidden");
+        check("non-ops cannot schedule console commands", service.list().isEmpty());
+        run(cmd, op, "create", "2s", "--red", "Event", "--command", "/say", "Start");
+        eq("completion syntax retains title", service.list().get(0).title(), "Event");
+        clock.addAndGet(SECOND); service.tick();
+        check("command does not run early", executed.isEmpty());
+        clock.addAndGet(SECOND);
+        check("list observes expiration", service.list().isEmpty());
+        eq("natural expiration runs console command without slash once", executed, List.of("say Start"));
+        service.tick(); service.list();
+        eq("repeated expiration checks never rerun it", executed.size(), 1);
+        run(cmd, op, "1s", "Finale", "/say", "Done");
+        check("slash after title is accepted", service.list().get(0).title().equals("Finale"));
+        clock.addAndGet(SECOND); service.tick();
+        eq("direct trailing command is run", executed, List.of("say Start", "say Done"));
+        run(cmd, op, "20s", "--command");
+        check("empty command is rejected", service.list().isEmpty() && op.last().contains("Provide one command"));
+        run(cmd, op, "20s", "--command", "//invalid");
+        check("double slash is rejected", service.list().isEmpty());
+        run(cmd, op, "3s", "--command", "say", "cancelled");
+        long cancelled = service.list().get(0).id();
+        check("early stop succeeds", service.stop(cancelled));
+        clock.addAndGet(4 * SECOND); service.tick();
+        eq("stopped countdown never dispatches its command", executed.size(), 2);
+        service.create(1, "Racing", BossBar.Color.BLUE, "say once");
+        clock.addAndGet(SECOND);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(6);
+        try {
+            List<java.util.concurrent.Future<?>> jobs = new ArrayList<>();
+            for (int i = 0; i < 20; i++) jobs.add(pool.submit(service::list));
+            for (var job : jobs) job.get();
+        } finally { pool.shutdownNow(); }
+        eq("concurrent expiration observers dispatch only once", java.util.Collections.frequency(executed, "say once"), 1);
+        service.create(100, "Shutdown", BossBar.Color.WHITE, "say never");
+        service.shutdown(); clock.addAndGet(200 * SECOND); service.tick();
+        check("shutdown cancels active commands", !executed.contains("say never"));
+
+        Sender console = new Sender(true, true);
+        Bukkit.testConsoleSender = console;
+        Bukkit.testCommandDispatcher = (sender, line) -> { check("uses console sender", sender == console); executed.add("default:" + line); return true; };
+        CountdownService actualDispatch = new CountdownService(clock::get);
+        actualDispatch.start(); actualDispatch.create(1, "Dispatch", BossBar.Color.BLUE, "/say global");
+        clock.addAndGet(SECOND); actualDispatch.tick();
+        check("actual dispatch is scheduled, not run on the observer thread", !executed.contains("default:say global"));
+        scheduler.drain();
+        eq("default dispatch runs via scheduler", java.util.Collections.frequency(executed, "default:say global"), 1);
+        actualDispatch.shutdown();
     }
 
     private static void hotUnloadAndRecovery(FakeScheduler scheduler, AtomicLong clock) {

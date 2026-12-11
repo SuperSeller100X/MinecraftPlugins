@@ -2,6 +2,7 @@ package dev.superseller.veltryx.teleport;
 
 import dev.superseller.veltryx.config.Messages;
 import dev.superseller.veltryx.config.VeltryxConfig;
+import dev.superseller.veltryx.util.PlatformScheduler;
 import java.util.List;
 import java.util.Map;
 import org.bukkit.Bukkit;
@@ -20,9 +21,9 @@ import org.bukkit.entity.Player;
  *   <li>{@code /tpahere <player>} — ask them to teleport to you (same
  *       cooldown; several different players can be asked at once)</li>
  *   <li>{@code /tp} — accept the request aimed at you (also {@code /tphere}
- *       with no argument)</li>
- *   <li>{@code /tp <player>} / {@code /tphere <player>} — instant staff
- *       teleport to / pull a player ({@code veltryx.tp})</li>
+ *       with no argument), or {@code /tpaccept}</li>
+ *   <li>{@code /tphere <player>} — another spelling of the consent-based request</li>
+ *   <li>{@code /tp <player>} — instant staff teleport ({@code veltryx.tp})</li>
  * </ul>
  */
 public final class TpaCommand implements CommandExecutor, TabCompleter {
@@ -56,14 +57,15 @@ public final class TpaCommand implements CommandExecutor, TabCompleter {
                     acceptFlow(player);
                     return true;
                 }
-                return staffFlow(player, args[0], false);
+                return staffFlow(player, args[0]);
             }
             case "tphere" -> {
-                if (args.length == 0) {
-                    acceptFlow(player);
-                    return true;
-                }
-                return staffFlow(player, args[0], true);
+                if (args.length == 0) { acceptFlow(player); return true; }
+                return sendFlow(player, args, true);
+            }
+            case "tpaccept" -> {
+                acceptFlow(player);
+                return true;
             }
             default -> {
                 return true;
@@ -91,19 +93,18 @@ public final class TpaCommand implements CommandExecutor, TabCompleter {
         }
         long now = System.currentTimeMillis();
         long cooldownMillis = config.tpaCooldownSeconds() * 1000L;
-        long left = service.cooldownLeftMillis(player.getUniqueId(), target.getUniqueId(), now, cooldownMillis);
+        long left = service.trySend(player.getUniqueId(), target.getUniqueId(), here, now, cooldownMillis);
         if (left > 0) {
             messages.send(player, "tpa.cooldown", Map.of(
                     "seconds", String.valueOf((left + 999) / 1000),
                     "player", target.getName()));
             return true;
         }
-        service.recordSend(player.getUniqueId(), target.getUniqueId(), now);
-        service.send(player.getUniqueId(), target.getUniqueId(), here, now);
         messages.send(player, here ? "tpa.sent-here" : "tpa.sent", Map.of("player", target.getName()));
-        messages.send(target, here ? "tpa.received-here" : "tpa.received", Map.of(
-                "player", player.getName(),
-                "seconds", String.valueOf(config.tpaTimeoutSeconds())));
+        String senderName = player.getName();
+        PlatformScheduler.runForPlayer(target, () -> messages.send(target,
+                here ? "tpa.received-here-request" : "tpa.received-request", Map.of(
+                        "player", senderName, "seconds", String.valueOf(config.tpaTimeoutSeconds()))));
         return true;
     }
 
@@ -127,20 +128,32 @@ public final class TpaCommand implements CommandExecutor, TabCompleter {
             messages.send(player, "tpa.not-found", Map.of("player", "?"));
             return;
         }
-        if (request.here()) {
-            // /tpahere: the accepter teleports to the requester
-            player.teleportAsync(requester.getLocation());
-            messages.send(player, "tpa.you-teleported", Map.of("player", requester.getName()));
-            messages.send(requester, "tpa.accepted", Map.of("player", player.getName()));
-        } else {
-            // /tpa: the requester teleports to the accepter
-            requester.teleportAsync(player.getLocation());
-            messages.send(requester, "tpa.you-teleported", Map.of("player", player.getName()));
-            messages.send(player, "tpa.accepted", Map.of("player", requester.getName()));
-        }
+        // Snapshot the destination on its owning thread, then teleport on the
+        // moving player's thread. This also works when the players are in
+        // different Folia regions.
+        Player moving = request.here() ? player : requester;
+        Player destination = request.here() ? requester : player;
+        PlatformScheduler.runForPlayer(destination, () -> {
+            if (!destination.isOnline()) return;
+            org.bukkit.Location location = destination.getLocation().clone();
+            String destinationName = destination.getName();
+            PlatformScheduler.runForPlayer(moving, () -> {
+                if (!moving.isOnline()) return;
+                String movingName = moving.getName();
+                moving.teleportAsync(location).whenComplete((success, error) -> {
+                    PlatformScheduler.runForPlayer(moving, () -> messages.send(moving,
+                            error == null && Boolean.TRUE.equals(success) ? "tpa.you-teleported" : "tpa.teleport-failed",
+                            Map.of("player", destinationName)));
+                    if (error == null && Boolean.TRUE.equals(success)) {
+                        PlatformScheduler.runForPlayer(destination, () -> messages.send(destination,
+                                request.here() ? "tpa.accepted" : "tpa.completed", Map.of("player", movingName)));
+                    }
+                });
+            });
+        });
     }
 
-    private boolean staffFlow(Player player, String arg, boolean pull) {
+    private boolean staffFlow(Player player, String arg) {
         if (!player.hasPermission("veltryx.tp")) {
             messages.send(player, "shop.no-permission");
             return true;
@@ -150,14 +163,16 @@ public final class TpaCommand implements CommandExecutor, TabCompleter {
             messages.send(player, "tpa.not-found", Map.of("player", arg));
             return true;
         }
-        if (pull) {
-            target.teleportAsync(player.getLocation());
-            messages.send(player, "tpa.pulled", Map.of("player", target.getName()));
-            messages.send(target, "tpa.pulled-you", Map.of("player", player.getName()));
-        } else {
-            player.teleportAsync(target.getLocation());
-            messages.send(player, "tpa.warped", Map.of("player", target.getName()));
-        }
+        // The instant staff command still reads the destination on its owning
+        // region, rather than accessing a different player's live location.
+        PlatformScheduler.runForPlayer(target, () -> {
+            org.bukkit.Location location = target.getLocation().clone();
+            String targetName = target.getName();
+            PlatformScheduler.runForPlayer(player, () -> player.teleportAsync(location).whenComplete((success, error) ->
+                    PlatformScheduler.runForPlayer(player, () -> messages.send(player,
+                            error == null && Boolean.TRUE.equals(success) ? "tpa.warped" : "tpa.teleport-failed",
+                            Map.of("player", targetName)))));
+        });
         return true;
     }
 

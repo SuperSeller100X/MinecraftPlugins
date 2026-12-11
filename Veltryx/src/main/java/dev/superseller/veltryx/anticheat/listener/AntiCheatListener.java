@@ -26,8 +26,15 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.BlockBreakEvent;
+import org.bukkit.event.block.BlockBurnEvent;
+import org.bukkit.event.block.BlockExplodeEvent;
+import org.bukkit.event.block.BlockFadeEvent;
+import org.bukkit.event.block.BlockPistonExtendEvent;
+import org.bukkit.event.block.BlockPistonRetractEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
+import org.bukkit.event.entity.EntityChangeBlockEvent;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
+import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerItemConsumeEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
@@ -85,9 +92,15 @@ public final class AntiCheatListener implements Listener {
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
+    public void onPlayerChunkUnload(io.papermc.paper.event.packet.PlayerChunkUnloadEvent event) {
+        org.bukkit.Chunk chunk = event.getChunk();
+        obfuscator.chunkUnsent(event.getPlayer(), chunk.getWorld(), chunk.getX(), chunk.getZ());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
     public void onQuit(PlayerQuitEvent event) {
         service.stopTracking(event.getPlayer().getUniqueId());
-        obfuscator.forget(event.getPlayer().getUniqueId());
+        obfuscator.forget(event.getPlayer());
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -520,6 +533,61 @@ public final class AntiCheatListener implements Listener {
         }
 
         obfuscator.revealAround(player, block.getLocation(), 2);
+    }
+
+    /** Restore fake ores for every viewer when the surrounding block changes. */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onBreakExposure(BlockBreakEvent event) {
+        obfuscator.blockChanged(event.getBlock());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onPlaceExposure(BlockPlaceEvent event) {
+        obfuscator.blockChanged(event.getBlockPlaced());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onEntityExplosionExposure(EntityExplodeEvent event) {
+        obfuscator.blocksChanged(event.blockList());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onBlockExplosionExposure(BlockExplodeEvent event) {
+        List<Block> changed = new java.util.ArrayList<>(event.blockList());
+        changed.add(event.getBlock());
+        obfuscator.blocksChanged(changed);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onPistonExtendExposure(BlockPistonExtendEvent event) {
+        List<Block> changed = new java.util.ArrayList<>(event.getBlocks());
+        for (Block block : event.getBlocks()) changed.add(block.getRelative(event.getDirection()));
+        if (event.getBlock() != null) changed.add(event.getBlock().getRelative(event.getDirection()));
+        obfuscator.blocksChanged(changed);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onPistonRetractExposure(BlockPistonRetractEvent event) {
+        List<Block> changed = new java.util.ArrayList<>(event.getBlocks());
+        for (Block block : event.getBlocks()) changed.add(block.getRelative(event.getDirection().getOppositeFace()));
+        // The head itself disappears even if the piston pulls no blocks.
+        if (event.getBlock() != null) changed.add(event.getBlock().getRelative(event.getDirection()));
+        obfuscator.blocksChanged(changed);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onEntityBlockChangeExposure(EntityChangeBlockEvent event) {
+        obfuscator.blockChanged(event.getBlock());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onBlockFadeExposure(BlockFadeEvent event) {
+        obfuscator.blockChanged(event.getBlock());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onBlockBurnExposure(BlockBurnEvent event) {
+        obfuscator.blockChanged(event.getBlock());
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)

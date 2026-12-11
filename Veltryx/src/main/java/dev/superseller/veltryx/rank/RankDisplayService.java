@@ -5,7 +5,8 @@ import io.papermc.paper.chat.ChatRenderer;
 import io.papermc.paper.event.player.AsyncChatEvent;
 import io.papermc.paper.event.player.PlayerClientLoadedWorldEvent;
 import java.util.ArrayList;
-import java.util.EnumSet;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -136,6 +137,9 @@ public final class RankDisplayService implements Listener {
         if (state != null) schedule(state.player, () -> updateTarget(state));
     }
 
+    /** Reconcile updated rank definitions on each player's own thread. */
+    public void refreshDefinitions() { tick(); }
+
     /** Refresh snapshots on their owners' threads; expiry is checked at least once a second. */
     void tick() {
         if (!active) return;
@@ -212,21 +216,32 @@ public final class RankDisplayService implements Listener {
         synchronized (viewer) {
             if (!isCurrent(viewer)) return;
             try {
+                List<Rank> definitions = ranks.definitions();
+                Set<Rank> defined = new HashSet<>(definitions);
                 Map<UUID, Target> desired = new HashMap<>();
                 for (Target target : targets.values()) {
-                    if (target.rank != null && viewer.player.canSee((Entity) target.player)) {
+                    if (target.rank != null && defined.contains(target.rank)
+                            && viewer.player.canSee((Entity) target.player)) {
                         desired.put(target.id, target);
                     }
                 }
-                // Create each team once per connection, including its initial entries.
-                for (Rank rank : Rank.values()) {
+                // Remove obsolete or relabelled teams before recreating their IDs.
+                for (Rank old : new ArrayList<>(viewer.created)) {
+                    if (!defined.contains(old)) {
+                        packets.removeTeam(viewer.player, old);
+                        viewer.created.remove(old);
+                        viewer.members.entrySet().removeIf(entry -> entry.getValue().rank.equals(old));
+                    }
+                }
+                // Create each configured team once per connection, including its initial entries.
+                for (Rank rank : definitions) {
                     if (viewer.created.contains(rank)) continue;
                     List<String> entries = new ArrayList<>();
-                    for (Target target : desired.values()) if (target.rank == rank) entries.add(target.name);
+                    for (Target target : desired.values()) if (rank.equals(target.rank)) entries.add(target.name);
                     packets.createTeam(viewer.player, rank, entries);
                     viewer.created.add(rank);
                     for (Target target : desired.values()) {
-                        if (target.rank == rank) viewer.members.put(target.id, new Member(target.name, rank));
+                        if (rank.equals(target.rank)) viewer.members.put(target.id, new Member(target.name, rank));
                     }
                 }
                 for (var old : new ArrayList<>(viewer.members.entrySet())) {
@@ -248,8 +263,18 @@ public final class RankDisplayService implements Listener {
                         viewer.members.put(target.id, new Member(target.name, target.rank));
                     }
                 }
-                // A removed/hidden player is also removed from the client's player list by the server.
-                viewer.tabs.keySet().retainAll(desired.keySet());
+                // A hidden or disconnected player is removed from Tab by the server.
+                // If rank data is unavailable (or a catalog was reloaded), restore
+                // any still-visible player's original Tab name instead of losing it.
+                for (var entry : new ArrayList<>(viewer.tabs.entrySet())) {
+                    if (desired.containsKey(entry.getKey())) continue;
+                    Target target = targets.get(entry.getKey());
+                    if (target != null && viewer.player.canSee((Entity) target.player)) {
+                        Component original = target.listName.equals(Component.text(target.name)) ? null : target.listName;
+                        packets.tabName(viewer.player, entry.getKey(), original);
+                    }
+                    viewer.tabs.remove(entry.getKey());
+                }
                 for (Target target : desired.values()) {
                     Tab tab = new Tab(target.name, target.rank, target.listName);
                     if (!tab.equals(viewer.tabs.get(target.id))) {
@@ -305,7 +330,7 @@ public final class RankDisplayService implements Listener {
     private static final class Viewer {
         final UUID id;
         final Player player;
-        final EnumSet<Rank> created = EnumSet.noneOf(Rank.class);
+        final Set<Rank> created = new HashSet<>();
         final Map<UUID, Member> members = new HashMap<>();
         final Map<UUID, Tab> tabs = new HashMap<>();
         Viewer(UUID id, Player player) { this.id = id; this.player = player; }

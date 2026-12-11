@@ -1,0 +1,17 @@
+# Rank labels only: none of these ranks grants permissions or operator status.
+# Edit this file and use /veltryx reload (or restart) to apply changes.
+# Keys are the IDs used in /rank set <player> <id> [time]. Use 1-12 ASCII
+# letters, digits or underscores; IDs are case-insensitive. The player ID is
+# required. Text labels are displayed in square brackets above heads, in chat
+# and in Tab. Keep labels to 32 characters or fewer; plain text only.
+#
+# Add an entry such as `  vip: "VIP"`, then use /rank set Alex vip.
+# Removing an ID displays affected assignments as Player without deleting
+# them; adding the ID back restores any still-unexpired assignments.
+ranks:
+  player: "Player"
+  owner: "Owner"
+  admin: "Admin"
+  moderator: "Moderator"
+  contributor: "Contributor"
+  og: "OG"

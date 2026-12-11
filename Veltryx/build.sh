@@ -9,8 +9,9 @@
 # This script is the fallback for sandboxes / CI runners without that access:
 # it compiles the plugin against the bundled compile-only API stubs in
 # stub-api/ using the Eclipse batch compiler (libs/ecj.jar, ECJ 3.45 which
-# supports --release 25), then runs the smoke tests and assembles a jar with
-# the plugin resources.
+# supports --release 25), then runs the smoke tests and assembles a test jar.
+# That jar can be binary-incompatible with real Paper/Adventure and does not
+# include SQLite JDBC. Never deploy it; use the canonical Maven build.
 #
 # Usage:  JAVA_BIN=/path/to/java ./build.sh
 # ---------------------------------------------------------------------------
@@ -49,10 +50,13 @@ find smoke -name '*.java' >target/smoke-sources.txt
   -cp "$OUT" -d "$SMOKE_OUT" @target/smoke-sources.txt
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.SmokeTest
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.MovementRegressionTest
+"$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.OreVisibilityTest
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.Round12Test
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.SpawnerTest
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.BigMoneyTest
+"$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.PlayerCommandsTest
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.CountdownTest
+"$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.VoteTest
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.RulesTest
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.RankTest
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.rank.RankDisplayTest
@@ -69,6 +73,8 @@ find folia-smoke -name '*.java' >target/folia-smoke-sources.txt
 "$JAVA_BIN" -jar "$ECJ" -nowarn --release 25 -encoding UTF-8 \
   -cp "$OUT" -d "$FOLIA_SMOKE_OUT" @target/folia-smoke-sources.txt
 "$JAVA_BIN" -cp "$FOLIA_SMOKE_OUT:$OUT:src/main/resources" dev.superseller.veltryx.smoke.FoliaCountdownTest
+"$JAVA_BIN" -cp "$FOLIA_SMOKE_OUT:$OUT:src/main/resources" dev.superseller.veltryx.smoke.FoliaFeaturesTest
+"$JAVA_BIN" -cp "$FOLIA_SMOKE_OUT:$OUT:src/main/resources" dev.superseller.veltryx.smoke.FoliaOreVisibilityTest
 "$JAVA_BIN" -cp "$FOLIA_SMOKE_OUT:$OUT:src/main/resources" dev.superseller.veltryx.smoke.FoliaRulesTest
 "$JAVA_BIN" -cp "$FOLIA_SMOKE_OUT:$OUT:src/main/resources" dev.superseller.veltryx.smoke.FoliaRankTest
 "$JAVA_BIN" -cp "$FOLIA_SMOKE_OUT:$OUT:src/main/resources" dev.superseller.veltryx.rank.FoliaRankDisplayTest
@@ -93,6 +99,8 @@ if [[ -n "${PAPER_API_CLASSPATH:-}" ]]; then
   "$JAVA_BIN" -jar "$ECJ" -nowarn --release 25 -encoding UTF-8 \
     -cp "$PAPER_API_CLASSPATH:$PAPER_API_OUT" -d "$PAPER_SMOKE_OUT" @target/paper-smoke-sources.txt
   "$JAVA_BIN" -cp "$PAPER_API_CLASSPATH:$PAPER_API_OUT:$PAPER_SMOKE_OUT:src/main/resources" \
+    dev.superseller.veltryx.smoke.PaperFeatureApiTest
+  "$JAVA_BIN" -cp "$PAPER_API_CLASSPATH:$PAPER_API_OUT:$PAPER_SMOKE_OUT:src/main/resources" \
     dev.superseller.veltryx.smoke.PaperCountdownApiTest
   "$JAVA_BIN" -cp "$PAPER_API_CLASSPATH:$PAPER_API_OUT:$PAPER_SMOKE_OUT:src/main/resources" \
     dev.superseller.veltryx.smoke.PaperRulesApiTest
@@ -107,12 +115,13 @@ if [[ -n "${PAPER_API_CLASSPATH:-}" ]]; then
 fi
 
 VERSION="vx-0.8-beta"
-echo "==> assembling target/${VERSION}.jar"
+echo "==> assembling test-only target/${VERSION}.jar"
 rm -rf target/jar
+rm -f "target/${VERSION}.jar"
 mkdir -p target/jar
 cp -r "$OUT"/dev target/jar/
 cp src/main/resources/*.yml src/main/resources/*.txt target/jar/
 sed -i.bak "s/\\\${project.version}/${VERSION}/" target/jar/plugin.yml && rm -f target/jar/plugin.yml.bak
 (cd target/jar && zip -qr "../${VERSION}.jar" .)
 
-echo "OK: target/${VERSION}.jar"
+echo "OK: target/${VERSION}.jar (test-only; do not deploy: stub ABI and no shaded SQLite)"

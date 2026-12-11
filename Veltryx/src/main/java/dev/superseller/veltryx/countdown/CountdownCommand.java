@@ -63,7 +63,8 @@ public final class CountdownCommand implements CommandExecutor, TabCompleter {
         BossBar.Color color = BossBar.Color.PURPLE;
         if (index < args.length && args[index].equals("--")) {
             index++;
-        } else if (index < args.length && args[index].startsWith("--")) {
+        } else if (index < args.length && args[index].startsWith("--")
+                && !args[index].equalsIgnoreCase("--command")) {
             String option = args[index++].substring(2).toLowerCase(Locale.ROOT);
             if (option.startsWith("color=")) option = option.substring("color=".length());
             try { color = BossBar.Color.valueOf(option.toUpperCase(Locale.ROOT)); }
@@ -72,13 +73,31 @@ public final class CountdownCommand implements CommandExecutor, TabCompleter {
                 return true;
             }
         }
-        String title = String.join(" ", Arrays.copyOfRange(args, index, args.length)).trim();
+        int commandIndex = -1;
+        boolean marker = false;
+        for (int i = index; i < args.length; i++) {
+            if (args[i].equalsIgnoreCase("--command")) { commandIndex = i; marker = true; break; }
+            if (args[i].startsWith("/")) { commandIndex = i; break; }
+        }
+        String finishCommand = null;
+        if (commandIndex >= 0) {
+            int first = commandIndex + (marker ? 1 : 0);
+            finishCommand = String.join(" ", Arrays.copyOfRange(args, first, args.length)).trim();
+            String raw = finishCommand.startsWith("/") ? finishCommand.substring(1).trim() : finishCommand;
+            if (raw.isEmpty() || raw.startsWith("/") || finishCommand.length() > 512
+                    || finishCommand.codePoints().anyMatch(Character::isISOControl)) {
+                messages.send(sender, "countdown.invalid-command");
+                return true;
+            }
+        }
+        int titleEnd = commandIndex < 0 ? args.length : commandIndex;
+        String title = String.join(" ", Arrays.copyOfRange(args, index, titleEnd)).trim();
         if (title.isEmpty()) title = "Countdown";
         if (title.length() > CountdownService.MAX_TITLE_LENGTH || title.codePoints().anyMatch(Character::isISOControl)) {
             messages.send(sender, "countdown.invalid-title", Map.of("limit", Integer.toString(CountdownService.MAX_TITLE_LENGTH)));
             return true;
         }
-        long id = countdowns.create(seconds, title, color);
+        long id = countdowns.create(seconds, title, color, finishCommand);
         if (id == CountdownService.FULL) {
             messages.send(sender, "countdown.full", Map.of("limit", Integer.toString(CountdownService.MAX_ACTIVE)));
         } else if (id == CountdownService.UNAVAILABLE) {
@@ -91,7 +110,7 @@ public final class CountdownCommand implements CommandExecutor, TabCompleter {
     }
 
     private void usage(CommandSender sender, String label) {
-        messages.send(sender, "countdown.usage", Map.of("command", "/" + label));
+        messages.send(sender, "countdown.usage-command", Map.of("command", "/" + label));
     }
 
     private void list(CommandSender sender) {

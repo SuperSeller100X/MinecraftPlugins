@@ -17,7 +17,16 @@ commands:
   eco:
     description: Economy — balance, pay, top and admin money management.
     usage: /<command> [balance|pay|top|give|take|set|reset|help] [player] [amount]
-    aliases: [balance, bal, money]
+  balance:
+    description: View your balance or another player's balance.
+    usage: /<command> [player]
+    aliases: [bal, money]
+  pay:
+    description: Send money to an online player.
+    usage: /<command> <player> <amount>
+  baltop:
+    description: View the money leaderboard.
+    usage: /<command>
   sell:
     description: Sell deposited items to the server at their sell prices.
     usage: /<command>
@@ -79,9 +88,13 @@ commands:
     aliases: [bc]
   countdown:
     description: Create and manage operator-only countdown bossbars.
-    usage: /<command> <time> [--color] [title] | list | stop [id|all]
+    usage: /<command> <time> [--color] [title] [--command /command...] | list | stop [id|all]
     aliases: [bossbartimer]
     permission: veltryx.admin.countdown
+  vote:
+    description: Vote in active polls or create and close them as an operator.
+    usage: /<command> [list|create <question> <option1> <option2> [options...] [--time 5m]|close <id>|<id> <option>]
+    permission: veltryx.vote
   clearchat:
     description: Clear the chat for everyone.
     usage: /<command>
@@ -136,15 +149,23 @@ commands:
   tpa:
     description: Ask a player to let you teleport to them (own cooldown per player).
     usage: /<command> <player>
+    permission: veltryx.tpa
   tpahere:
     description: Ask a player to teleport to you (own cooldown per player).
     usage: /<command> <player>
+    permission: veltryx.tpa
+  tpaccept:
+    description: Accept your most recent teleport request.
+    usage: /<command>
+    aliases: [tpyes]
+    permission: veltryx.tpa
   tp:
     description: Accept a teleport request — or teleport to a player (staff).
     usage: /<command> [player]
   tphere:
-    description: Accept a teleport-here request — or pull a player to you (staff).
+    description: Ask a player to teleport to you, or accept a request with no argument.
     usage: /<command> [player]
+    permission: veltryx.tpa
   shard:
     description: Shard currency and shops — buy shard equipment and custom spawners.
     usage: /<command> <balance|pay|top|shop|spawners|toggle|info>
@@ -168,6 +189,7 @@ permissions:
       veltryx.order: true
       veltryx.home: true
       veltryx.tpa: true
+      veltryx.vote: true
       veltryx.tp: true
       veltryx.shards: true
       veltryx.shards.admin: true
@@ -224,14 +246,17 @@ permissions:
   veltryx.shards.admin:
     description: Give or set shard balances (/shard give, /shard set).
     default: op
+  veltryx.vote:
+    description: View active votes and cast or change a ballot; operators manage votes.
+    default: true
   veltryx.tpa:
-    description: Send and accept teleport requests (/tpa, /tpahere, /tp).
+    description: Send and accept teleport requests (/tpa, /tpahere, /tphere, /tpaccept).
     default: true
   veltryx.tp:
-    description: Instant staff teleports (/tp <player>, /tphere <player>).
+    description: Instant staff teleport (/tp <player>).
     default: op
   veltryx.eco.balance:
-    description: Check your own balance.
+    description: Check your own or another player's balance.
     default: true
   veltryx.eco.pay:
     description: Pay money to another player.

@@ -12,7 +12,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
-import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -197,7 +196,7 @@ public final class FoliaRankDisplayTest {
         void verifyOwner() { if (!id.equals(OWNER.get())) { wrongOwner++; throw new IllegalStateException("wrong region for " + name); } }
     }
     private static final class Client {
-        final Map<Rank, Set<String>> teams = new EnumMap<>(Rank.class);
+        final Map<Rank, Set<String>> teams = new HashMap<>();
         final Map<UUID, Component> tabs = new HashMap<>();
     }
     private static final class Packets implements RankPackets {

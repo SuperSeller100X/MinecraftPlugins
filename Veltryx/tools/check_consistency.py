@@ -43,7 +43,23 @@ def parse_yaml_keys(text: str) -> dict[str, str]:
     result: dict[str, str] = {}
     stack: list[tuple[int, str]] = []
     for raw_line in text.splitlines():
-        line = raw_line.split("#", 1)[0].rstrip() if not raw_line.lstrip().startswith("#") else ""
+        # A # inside a quoted YAML scalar is text, not a comment.
+        quote = None
+        escaped = False
+        end = len(raw_line)
+        for i, char in enumerate(raw_line):
+            if escaped:
+                escaped = False
+            elif quote == '"' and char == "\\":
+                escaped = True
+            elif quote is not None and char == quote:
+                quote = None
+            elif quote is None and char in "\"'":
+                quote = char
+            elif quote is None and char == "#" and (i == 0 or raw_line[i - 1].isspace()):
+                end = i
+                break
+        line = raw_line[:end].rstrip()
         if not line.strip():
             continue
         indent = len(line) - len(line.lstrip())
@@ -132,8 +148,9 @@ for key, sites in sorted(used_messages.items()):
             warn(f"message '{key}' ({name}) passes placeholders not in the template: {sorted(missing)}")
 
 for key in sorted(message_keys):
-    # Kept for existing customized messages.yml files from before sign search.
-    if key in {"prefix", "shop.search-prompt", "shop.quick-search-prompt"}:
+    # Legacy templates are retained for existing customized messages.yml files.
+    if key in {"prefix", "shop.search-prompt", "shop.quick-search-prompt", "countdown.usage",
+               "rank.invalid-rank", "tpa.received", "tpa.received-here", "tpa.pulled", "tpa.pulled-you"}:
         continue
     if key not in used_messages and not key.startswith("ban-screen"):
         warn(f"messages.yml key '{key}' is never referenced from Java")

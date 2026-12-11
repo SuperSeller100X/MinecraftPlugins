@@ -63,9 +63,12 @@ public final class RankCommand implements CommandExecutor, TabCompleter {
             usage(sender, label);
             return true;
         }
-        Rank rank = Rank.parse(args[2]);
+        Rank rank = ranks.findRank(args[2]);
         if (rank == null) {
-            messages.send(sender, "rank.invalid-rank");
+            messages.send(sender, "rank.invalid-rank-list", Map.of("ranks",
+                    ranks.definitions().stream().map(r -> r.displayName().equalsIgnoreCase(r.name())
+                            ? r.displayName() : r.name().toLowerCase(Locale.ROOT))
+                            .collect(java.util.stream.Collectors.joining(", "))));
             return true;
         }
         long duration = args.length == 4 ? duration(args[3]) : RankStore.PERMANENT;
@@ -84,7 +87,7 @@ public final class RankCommand implements CommandExecutor, TabCompleter {
             messages.send(sender, "rank.invalid-duration");
         } else if (result == RankStore.Result.UNAVAILABLE) {
             messages.send(sender, "rank.unavailable");
-        } else if (duration == RankStore.PERMANENT || rank == Rank.PLAYER) {
+        } else if (duration == RankStore.PERMANENT || rank.name().equals("PLAYER")) {
             messages.send(sender, "rank.set-permanent", Map.of("player", Players.name(target, args[1]),
                     "rank", rank.displayName()));
         } else {
@@ -118,7 +121,10 @@ public final class RankCommand implements CommandExecutor, TabCompleter {
             if (args.length == 2) {
                 for (Player player : Bukkit.getOnlinePlayers()) options.add(player.getName());
             } else if (args.length == 3) {
-                for (Rank rank : Rank.values()) options.add(rank.displayName());
+                for (Rank rank : ranks.definitions()) {
+                    options.add(rank.displayName().equalsIgnoreCase(rank.name())
+                            ? rank.displayName() : rank.name().toLowerCase(Locale.ROOT));
+                }
             } else if (args.length == 4) {
                 options.addAll(List.of("30s", "30m", "1h", "1d", "7d", "perm"));
             }

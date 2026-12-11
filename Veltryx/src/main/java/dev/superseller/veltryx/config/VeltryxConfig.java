@@ -272,9 +272,8 @@ public final class VeltryxConfig {
         return Math.max(4, config.getInt("anticheat.xray.sweep-radius", 12));
     }
 
-    public boolean xrayHideExposed() {
-        return config.getBoolean("anticheat.xray.hide-exposed", true);
-    }
+    /** Legacy option is ignored: an exposed ore must always stay visible. */
+    public boolean xrayHideExposed() { return false; }
 
     public int xrayScanYMin() {
         return config.getInt("anticheat.xray.scan-y-min", -64);

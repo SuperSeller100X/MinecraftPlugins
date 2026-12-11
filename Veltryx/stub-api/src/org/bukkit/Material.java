@@ -210,6 +210,7 @@ public enum Material {
             default -> false;
         };
     }
+    public boolean isOccluding() { return this == STONE || this == DEEPSLATE || this == NETHERRACK; }
     public boolean isAir() { return this == AIR; }
     public boolean isLegacy() { return false; }
     public boolean isItem() { return this != AIR && this != WATER && this != LAVA && this != POWDER_SNOW

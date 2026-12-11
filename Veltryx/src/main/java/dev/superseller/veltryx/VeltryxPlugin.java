@@ -10,6 +10,8 @@ import dev.superseller.veltryx.config.Messages;
 import dev.superseller.veltryx.config.VeltryxConfig;
 import dev.superseller.veltryx.countdown.CountdownCommand;
 import dev.superseller.veltryx.countdown.CountdownService;
+import dev.superseller.veltryx.vote.VoteService;
+import dev.superseller.veltryx.vote.VoteCommand;
 import dev.superseller.veltryx.economy.EconomyListener;
 import dev.superseller.veltryx.economy.EconomyService;
 import dev.superseller.veltryx.home.HomeCommand;
@@ -30,6 +32,7 @@ import dev.superseller.veltryx.punish.OffendCommand;
 import dev.superseller.veltryx.punish.WarnCommand;
 import dev.superseller.veltryx.punish.WarnService;
 import dev.superseller.veltryx.rank.RankCommand;
+import dev.superseller.veltryx.rank.RankCatalog;
 import dev.superseller.veltryx.rank.RankDisplayService;
 import dev.superseller.veltryx.rank.RankStore;
 import dev.superseller.veltryx.rules.RuleAgreementStore;
@@ -87,6 +90,7 @@ public final class VeltryxPlugin extends JavaPlugin {
     private FreezeService freeze;
     private ChatListener chatListener;
     private CountdownService countdowns;
+    private VoteService votes;
     private RulesService rules;
     private RankStore ranks;
     private RankDisplayService rankDisplay;
@@ -148,6 +152,7 @@ public final class VeltryxPlugin extends JavaPlugin {
             stage = "ranks";
             ranks = new RankStore(getDataFolder().toPath().resolve("ranks.properties"), getLogger());
             ranks.load();
+            reloadRankCatalog();
             rankDisplay = new RankDisplayService(ranks, getLogger());
 
             stage = "services";
@@ -162,6 +167,7 @@ public final class VeltryxPlugin extends JavaPlugin {
             chatListener = new ChatListener(messages, mutes);
             chatListener.setSlowchatSeconds(0);
             countdowns = new CountdownService();
+            votes = new VoteService(messages);
             ReportService reports = new ReportService(store, messages);
             offendGui = new OffendGui(config, messages, bans, anticheat);
             susGui = new SusGui(anticheat, bans, freeze, config, messages, offendGui);
@@ -241,6 +247,7 @@ public final class VeltryxPlugin extends JavaPlugin {
             rules.promptOnlinePlayers();
             stage = "countdown timer";
             countdowns.start();
+            votes.start();
 
             getLogger().info("Veltryx " + getPluginMeta().getVersion() + " enabled on "
                     + (PlatformScheduler.isFolia() ? "Folia" : "Paper/Purpur")
@@ -274,6 +281,35 @@ public final class VeltryxPlugin extends JavaPlugin {
         mergeResource("config.yml");
         mergeResource("messages.yml");
         mergeResource("sell-prices.yml");
+        copyResourceIfMissing("ranks.yml");
+    }
+
+    // This is a user-editable catalog, not a set of defaults to merge: a
+    // deliberately removed rank must not reappear on the next reload.
+    private void copyResourceIfMissing(String name) {
+        java.nio.file.Path path = getDataFolder().toPath().resolve(name);
+        if (java.nio.file.Files.exists(path)) return;
+        String contents = readResource(name);
+        if (contents == null) { getLogger().severe("Missing bundled " + name); return; }
+        try {
+            java.nio.file.Files.createDirectories(path.getParent());
+            java.nio.file.Files.writeString(path, contents, java.nio.charset.StandardCharsets.UTF_8,
+                    java.nio.file.StandardOpenOption.CREATE_NEW);
+        } catch (java.nio.file.FileAlreadyExistsException ignored) {
+            // Another initialization created it without overwriting any edits.
+        } catch (java.io.IOException | SecurityException ex) {
+            getLogger().log(Level.SEVERE, "Could not create " + name, ex);
+        }
+    }
+
+    private void reloadRankCatalog() {
+        try {
+            ranks.setCatalog(RankCatalog.load(getDataFolder().toPath().resolve("ranks.yml")));
+            if (rankDisplay != null) rankDisplay.refreshDefinitions();
+        } catch (java.io.IOException | org.bukkit.configuration.InvalidConfigurationException
+                | IllegalArgumentException ex) {
+            getLogger().log(Level.SEVERE, "Could not load ranks.yml; keeping the previous rank definitions", ex);
+        }
     }
 
     private void mergeResource(String name) {
@@ -333,6 +369,7 @@ public final class VeltryxPlugin extends JavaPlugin {
         if (rankDisplay != null) rankDisplay.shutdown();
         if (ranks != null) ranks.close();
         if (countdowns != null) countdowns.shutdown();
+        if (votes != null) votes.shutdown();
         EconomyRegistry.unregister();
         if (preferences != null) preferences.save();
         if (store != null) {
@@ -348,6 +385,7 @@ public final class VeltryxPlugin extends JavaPlugin {
         reloadConfig();
         config.reload(getConfig());
         messages.reload();
+        reloadRankCatalog();
         anticheat.reload();
     }
 
@@ -371,6 +409,9 @@ public final class VeltryxPlugin extends JavaPlugin {
         bind("rules", rulesCommand, rulesCommand);
         EcoCommand ecoCommand = new EcoCommand(economy, messages, config);
         bind("eco", ecoCommand, ecoCommand);
+        bind("balance", ecoCommand, ecoCommand);
+        bind("pay", ecoCommand, ecoCommand);
+        bind("baltop", ecoCommand, ecoCommand);
         SellCommand sellCommand = new SellCommand(sellGui, messages);
         bind("sell", sellCommand, sellCommand);
         var auctionCommand = new dev.superseller.veltryx.market.AuctionCommand(auctionGui, ahService, messages, virtualSign);
@@ -396,6 +437,7 @@ public final class VeltryxPlugin extends JavaPlugin {
         TpaCommand tpaCommand = new TpaCommand(tpaService, messages, config);
         bind("tpa", tpaCommand, tpaCommand);
         bind("tpahere", tpaCommand, tpaCommand);
+        bind("tpaccept", tpaCommand, tpaCommand);
         bind("tp", tpaCommand, tpaCommand);
         bind("tphere", tpaCommand, tpaCommand);
         OffendCommand offendCommand = new OffendCommand(config, messages, bans, anticheat, offendGui);
@@ -429,6 +471,8 @@ public final class VeltryxPlugin extends JavaPlugin {
         bind("broadcast", staffCommands, staffCommands);
         CountdownCommand countdownCommand = new CountdownCommand(countdowns, messages);
         bind("countdown", countdownCommand, countdownCommand);
+        VoteCommand voteCommand = new VoteCommand(votes, messages);
+        bind("vote", voteCommand, voteCommand);
         bind("clearchat", staffCommands, staffCommands);
         bind("slowchat", staffCommands, staffCommands);
         bind("vanish", staffCommands, staffCommands);
@@ -450,6 +494,7 @@ public final class VeltryxPlugin extends JavaPlugin {
         register(marketPricePrompt); // private price input runs before chat moderation
         register(chatListener);
         register(countdowns);
+        register(votes);
         register(vanish);
         register(freeze);
         register(susGui);

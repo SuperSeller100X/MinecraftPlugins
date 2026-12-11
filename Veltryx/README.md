@@ -61,17 +61,35 @@ tools, and custom spawners.
 
 - `/rank` shows your own rank and, for a temporary assignment, its remaining
   time. Everyone starts as **Player** (no assigned rank), including operators.
-  The other labels are **Owner**, **Admin**, **Moderator** and **Contributor**.
-- Operators and the console can use `/rank set <player> <rank> [time]`. The
-  target can be online or a player the server has seen before; rank names are
+  Default labels are **Player**, **Owner**, **Admin**, **Moderator**,
+  **Contributor** and **OG**.
+- Operators and the console can use `/rank set <player> <rank-id> [time]`. The
+  target can be online or a player the server has seen before; IDs are
   case-insensitive. For example, `/rank set Alex Moderator 7d` lasts seven days,
-  and `/rank set Alex Admin` is permanent. Time is optional; it accepts seconds
-  as a plain number or `s`, `m`, `h`, `d`, `w` suffixes (e.g. `30s`, `2h`,
-  `1w`), or `perm`. A temporary rank expires to **Player**, not the previous
-  rank. A new assignment replaces the old one. Setting **Player** removes the
-  assignment immediately, even if a duration is supplied. If another plugin
-  owns `/rank`, use `/veltryx:rank` instead.
-- All five labels, including **`[Player]`**, appear above player heads, in
+  `/rank set Alex OG` is permanent, and `/rank set Alex Player` removes an
+  assignment. Optional time accepts seconds as a plain number, `s`, `m`, `h`,
+  `d` or `w` suffixes (e.g. `30s`, `2h`, `1w`), or `perm`. A temporary rank
+  expires to **Player**, not the previous rank. If another plugin owns
+  `/rank`, use `/veltryx:rank` instead.
+- Edit `plugins/Veltryx/ranks.yml` to add, remove or rename **available labels**,
+  then use `/veltryx reload` or restart. The file does not assign players:
+  continue to use `/rank set` for that. For example:
+
+  ```yaml
+  ranks:
+    player: "Player"     # required default ID
+    og: "OG"
+    vip: "VIP Plus"      # assigned with /rank set Alex vip
+  ```
+
+  IDs use 1–12 ASCII letters, digits or underscores; labels are plain text,
+  1–32 characters. Up to 64 IDs are supported. `player` is required; other
+  IDs may be removed. The file is copied only when absent, not merged with
+  defaults, so removed entries do not reappear. Invalid edits keep the previous
+  catalog and are logged. If an assigned ID is removed, the player displays
+  as Player without deleting the saved assignment; restoring the ID restores
+  any assignment that has not expired.
+- Configured labels, including **`[Player]`**, appear above player heads, in
   chat (for example `[Player] <Alex> hello`), and in the Tab player list.
   Assignment updates online displays; temporary ranks revert to Player on
   expiry (the head/Tab refresh normally takes about a second). These
@@ -96,16 +114,51 @@ tools, and custom spawners.
   everyone as Player. Timed ranks use wall-clock deadlines and are checked when
   read, including after a restart; they do not require players to be online.
 
+### 🗳️ Voting (`/vote`)
+
+```text
+/vote create "Next event?" PvP Build "Treasure hunt" --time 5m
+/vote list
+/vote 1 PvP
+/vote 1 3
+/vote close 1
+```
+
+Operators or the console create and close votes; ordinary players can list
+and cast them with `veltryx.vote` (default true). A bossbar for online players,
+including new arrivals, contains the question, options and counts; long text
+may be truncated by the client, so use `/vote list` for the full details.
+Creation reports an ID; use that ID, or a quoted question, to vote. Select an
+option by name or its 1-based number. Each player gets one ballot per vote and
+may change it while the vote remains open. Closing announces the final counts.
+
+Quote questions or options containing spaces. There can be up to eight active
+votes, each with 2–8 distinct options; questions are limited to 48 characters
+and options to 20. `--time` is optional: without it, an operator closes the
+vote manually. A timed vote closes after 1 second to 30 days; use a single
+value such as `30s`, `5m`, `1h30m` or `01:30`. Votes and ballots are held in
+memory and are **not resumed after a server/plugin restart**. If another plugin
+claims `/vote`, use `/veltryx:vote`. On Folia, close votes before hot-unloading
+and wait for the bars to disappear; otherwise marked stale bars are cleaned up
+on the next enable or reconnect.
+
 ### 💰 Economy (`/eco`)
 
 Exact cent-based balances (no floating point drift), persistent across
 restarts and shared by every future Veltryx module through the public
 `VeltryxEconomy` API.
 
-- `/eco` · `/bal` · `/balance` · `/money` — check your balance
-- `/eco pay <player> <amount>` — pay online players (`1.5k`, `2m`, `$1,000` all parse)
-- `/eco top` — money leaderboard
-- `/eco give|take|set <player> <amount>` and `/eco reset <player>` — admin management
+- `/bal [player]` · `/balance [player]` · `/money [player]` — check your own
+  balance or that of a player the server has seen before.
+- `/pay <player> <amount>` — pay an online player (`1.5k`, `2m`, `$1,000` all parse).
+- `/baltop` — money leaderboard.
+- `/eco [balance|pay|top|give|take|set|reset]` remains the economy hub;
+  `/eco pay` and `/eco top` still work, as do the old multi-argument
+  `/bal pay ...` and `/bal balance <player>` forms. A single `/bal` argument
+  is now a player name: use `/baltop` or `/eco top` for the leaderboard.
+- `/eco give|take|set <player> <amount>` and `/eco reset <player>` — admin management.
+  If another plugin claims a command, use its `veltryx:`-prefixed form, for
+  example `/veltryx:pay`. Explicit permission denials still apply.
 - Starting balance for new players and configurable minimum transfer.
   `/eco` amounts support case-insensitive `k/m/b/t/q/d/g/l`, where the
   multipliers are respectively **10³/10⁶/10⁹/10¹²/10¹⁵/10¹⁸/10²¹/10²⁴**.
@@ -371,11 +424,17 @@ instead of repeatedly failing. Rank labels remain available independently.
   Veltryx data before upgrading. Charging and saving slot capacity are
   separate writes: failures attempt a refund, but a crash between them can
   require administrator reconciliation.
-- **`/tpa <player>`, `/tpahere <player>`** — teleport requests, accepted with
-  **`/tp`** (expires after 60s). The 10s send cooldown is tracked **per
-  player**: you can ask several players at once, but the same player only
-  every 10 seconds (ask A, wait 5s, ask B → A is ready again in 5s, B in
-  10s). `/tp <player>` / `/tphere <player>` are instant staff teleports.
+- **`/tpa <player>`** asks to go to them; **`/tpahere <player>`** and
+  **`/tphere <player>`** ask them to come to you. All three are requests,
+  even when sent by an operator: the recipient must use **`/tpaccept`**.
+  The legacy no-argument `/tp` and `/tphere` also accept the newest request,
+  but `/tp` may belong to Minecraft or another plugin; `/veltryx:tpaccept`
+  is the unambiguous form. `/tp <player>` remains an instant staff teleport
+  requiring `veltryx.tp`.
+- Requests use `veltryx.tpa` (default true, subject to explicit permission
+  overrides), expire after 60s by default and replace older requests to the
+  same recipient. The default 10s send cooldown is **per target**: asking B
+  does not reset the cooldown for A. Both durations are configurable.
 
 ### 🛡️ Anti-cheat
 
@@ -428,17 +487,23 @@ checks on your server before relying on automatic punishment.
   24 hours is **banned instead** — permanent for hacking (fly, speed, jesus,
   …), 30 days for xray/esp. Kicking alone used to reset the violation levels,
   which is why hacks mostly just got kicked; now repeat offenders are banned.
-- **Anti-xray (obfuscation):** **every** ore (configurable) is sent to clients
-  as stone the moment the client receives the chunk — X-Ray texture packs and
-  ESP overlays show plain stone across the whole view distance, with **no
-  visible flash** (the fakes are queued right behind the chunk packet itself,
-  so ore positions can never be cached). Ore becomes visible again only when a
-  player is close enough to legitimately see it (`reveal-radius: 5`) or digs it
-  out — once seen it is never re-hidden, so nothing flickers. Client-side only;
-  combine with Paper's built-in anti-xray for belt and braces.
+- **Anti-xray (obfuscation):** only ores surrounded on all six sides by
+  occluding blocks are faked as stone. Ores exposed to air, water, glass or
+  another non-occluding block stay visible; the old `hide-exposed: true`
+  setting is ignored. Breaks, placements, explosions, pistons, falling blocks,
+  fading and burning trigger exposure rechecks for affected viewers; eligible player
+  movement also rechecks nearby ores. At
+  unloaded or unowned Folia region boundaries the plugin conservatively leaves
+  ore visible. An ore restored from a fake is not re-hidden for that player
+  during that session. This is **best-effort client-side block faking**, not packet-level chunk
+  obfuscation: flashes, caching and delayed updates from other plugins' direct
+  world edits remain possible. Use a correctly configured server-level
+  anti-xray for stronger protection. Reconnect after disabling obfuscation to
+  clear fake blocks already sent to clients.
 - **X-Ray detection:** every broken ore is scored by how hidden it was
-  (0–6 exposed faces). Players who keep pulling ores out of solid rock at an
-  impossible ratio get flagged and escalated like any other check.
+  (0–6 exposed faces). Unknown or unowned neighbouring blocks count as
+  exposed rather than suspicious. Players who keep pulling ores out of solid
+  rock at an impossible ratio get flagged and escalated like any other check.
 - Creative and spectator players, and players with
   `veltryx.anticheat.bypass`, are not checked. Vehicle/gliding/riptide states,
   levitation and slow falling are considered by movement checks.
@@ -501,7 +566,7 @@ A chest GUI listing every online player sorted by **suspicion score**
 | `/notes <player> add\|list\|clear` | Persistent staff notes |
 | `/report <player> <reason>` · `/reports` | Player reports + staff review queue with resolve |
 | `/broadcast <msg>` (`/bc`) | Formatted server announcements |
-| `/countdown <time> [--color] [title]` (`/bossbartimer`) | Operator-only countdown bossbars |
+| `/countdown <time> [--color] [title] [--command /command...]` (`/bossbartimer`) | Operator-only countdown bossbars and optional completion command |
 | `/clearchat` (`/cc`) | Clear chat for non-staff |
 | `/slowchat [seconds\|off]` | Slow down chat (staff bypass) |
 | `/ping [player]` · `/tps` | Diagnostics |
@@ -518,6 +583,8 @@ vanishes when the timer finishes. For example:
 /countdown 5 minutes --red &cServer restart
 /countdown 1h30m --blue &bTreasure hunt
 /countdown 01:30 Break ends
+/countdown 5m --red Event --command /say The event starts now!
+/countdown 30s Ready /say Go!
 /countdown list
 /countdown stop 1
 /countdown stop all
@@ -534,6 +601,14 @@ command requires both operator status and `veltryx.admin.countdown`; granting
 the permission alone does not allow a non-op to use it. If another plugin
 claims `/countdown`, use `/veltryx:countdown` instead. Minecraft's built-in
 `/bossbar` command is left untouched.
+
+An optional `--command` and everything after it form **one command line**,
+run as the server console when the countdown naturally reaches zero. A
+slash-prefixed token after the title can also start the command. The leading
+slash is optional with `--command`; line breaks and commands over 512
+characters are rejected. The command is queued once on the global scheduler;
+stopping a countdown before it expires does not run it. Only trust operators
+with this capability, and test commands that require a player or Folia region.
 
 Countdowns use elapsed real time, although display updates can be delayed by
 server lag. They are held in memory, not resumed after a plugin/server restart;
@@ -678,7 +753,10 @@ between players (`/shard pay`) or given by staff (`/shard give`).
 |---|---|---|
 | `/rules` [de\|en\|agree] | none | all players |
 | `/rank` · `/rank set <player> <rank> [time]` | none / operator status | all players / op |
-| `/eco` (`/bal`, `/balance`, `/money`) | `veltryx.eco.balance` / `.pay` / `.top` / `.admin` | true / op |
+| `/eco` · `/bal` · `/balance` · `/money` · `/pay` · `/baltop` | `veltryx.eco.balance` / `.pay` / `.top` / `.admin` | true / op |
+| `/vote` [list\|id option\|create\|close] | `veltryx.vote`; create/close also require operator status | true / op |
+| `/tpa` · `/tpahere` · `/tphere` · `/tpaccept` | `veltryx.tpa` | true |
+| `/tp <player>` | `veltryx.tp` | op |
 | `/bounty` [player [add amount]] | `veltryx.bounty` | true |
 | `/sell` | `veltryx.sell` | true |
 | `/shard` (`/shardtools`, `/st`) <balance\|pay\|top\|shop\|spawners\|toggle\|info> | `veltryx.shards` (give/set: `veltryx.shards.admin`) | true / op |
@@ -718,7 +796,8 @@ Every command has tab completion.
 
 > **Configuration upgrades:** On start and reload the plugin tries to add new
 > default keys to existing `config.yml` and `messages.yml` while keeping
-> existing values. `sell-prices.yml` is separately editable; missing bundled
+> existing values. `ranks.yml` is copied only if missing: edit it to define
+> labels, not assignments. `sell-prices.yml` is separately editable; missing bundled
 > defaults may be merged in, but no generic price is invented for unknown materials. The runtime message loader also
 > falls back to bundled templates for missing keys, without
 > replacing custom translations. Invalid YAML is reported in the server log;
@@ -807,9 +886,11 @@ mvn -B clean verify        # JDK 25 required — output: target/vx-0.8-beta.jar
 ```
 
 Offline development fallback: the bundled Eclipse compiler and compile-only
-API stubs build the plugin and run the smoke/regression tests. This is **not**
-a real Paper compile or server test; its jar does not include the SQLite JDBC
-driver. Use the Maven jar for deployment:
+API stubs run the smoke/regression tests. Its jar is **test-only and must not be
+deployed**: the stub-compiled classes can be binary-incompatible with real
+Paper/Adventure, and the jar does not include SQLite JDBC. Supplying a real
+Paper classpath below tests a separate compilation; it does not change the
+stub-compiled jar. Use the Maven jar for deployment:
 
 ```bash
 cd Veltryx
@@ -834,8 +915,8 @@ JAVA_BIN=/path/to/java25 PAPER_YAML_CLASSPATH='/path/paper-api.jar:/path/depende
 
 This exercises the API's YAML parser and file synchronization, not a live
 server. To also compile the plugin against a supplied Paper API and test the
-countdown, rules and rank descriptors, commands, chat/Tab components, RTP click
-events, Adventure books and text/bossbar objects, provide the API and all compile/runtime
+vote, countdown, rules and rank descriptors, commands, chat/Tab components,
+RTP click events, Adventure books and text/bossbar objects, provide the API and all compile/runtime
 dependency jars as an explicit classpath:
 
 ```bash

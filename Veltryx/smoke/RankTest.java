@@ -2,6 +2,7 @@ package dev.superseller.veltryx.smoke;
 
 import dev.superseller.veltryx.config.Messages;
 import dev.superseller.veltryx.rank.Rank;
+import dev.superseller.veltryx.rank.RankCatalog;
 import dev.superseller.veltryx.rank.RankCommand;
 import dev.superseller.veltryx.rank.RankStore;
 import java.lang.reflect.InvocationHandler;
@@ -43,6 +44,7 @@ public final class RankTest {
         Path dir = Files.createTempDirectory("veltryx-ranks-");
         try {
             basicStorage(dir.resolve("basic"));
+            catalogCases(dir.resolve("catalog"));
             failureCases(dir.resolve("failures"));
             concurrency(dir.resolve("concurrent"));
             commandCases(dir.resolve("commands"));
@@ -120,6 +122,42 @@ public final class RankTest {
         eq("invalid duration leaves previous rank unchanged", cleared.view(a).rank(), Rank.PLAYER);
     }
 
+    private static void catalogCases(Path root) throws Exception {
+        Files.createDirectories(root);
+        Path yml = root.resolve("ranks.yml"), file = root.resolve("ranks.properties");
+        Files.copy(RESOURCES.resolve("ranks.yml"), yml);
+        RankCatalog defaults = RankCatalog.load(yml);
+        eq("shipped YAML includes OG", defaults.get("og"), Rank.OG);
+        eq("shipped YAML has six ranks", defaults.all().size(), 6);
+        AtomicLong clock = new AtomicLong(1_000_000L);
+        RankStore store = new RankStore(file, LOG, clock::get); store.load(); store.setCatalog(defaults);
+        UUID player = UUID.randomUUID();
+        eq("OG can be assigned", store.set(player, store.findRank("oG"), RankStore.PERMANENT), RankStore.Result.SAVED);
+        eq("OG is displayed", store.view(player).rank(), Rank.OG);
+        Files.writeString(yml, "ranks:\n  player: 'Player'\n  og: 'Original Gangster'\n  vip_plus: 'VIP Plus'\n");
+        RankCatalog custom = RankCatalog.load(yml); store.setCatalog(custom);
+        eq("existing id uses reloaded label", store.view(player).rank().displayName(), "Original Gangster");
+        Rank vip = store.findRank("VIP_PLUS");
+        check("new ID is case-insensitive", vip != null && vip.displayName().equals("VIP Plus"));
+        eq("custom rank can be assigned", store.set(player, vip, 10), RankStore.Result.SAVED);
+        RankStore restarted = new RankStore(file, LOG, clock::get); restarted.load(); restarted.setCatalog(custom);
+        eq("custom rank survives restart", restarted.view(player).rank(), vip);
+        restarted.setCatalog(defaults);
+        eq("removed ID displays Player", restarted.view(player).rank(), Rank.PLAYER);
+        check("unknown assignment is retained on disk", Files.readString(file).contains("VIP_PLUS"));
+        restarted.setCatalog(custom);
+        eq("re-added ID restores assignment", restarted.view(player).rank(), vip);
+        clock.addAndGet(10_000L);
+        eq("custom temporary rank expires to Player", restarted.view(player).rank(), Rank.PLAYER);
+        for (String invalid : List.of("ranks:\n  og: OG\n", "ranks:\n  player: Player\n  Player: Other\n",
+                "ranks:\n  player: Player\n  id-too-long-for-team: Nope\n", "ranks:\n  player: Player\n  bad: ''\n")) {
+            Files.writeString(yml, invalid);
+            boolean rejected = false;
+            try { RankCatalog.load(yml); } catch (IllegalArgumentException | org.bukkit.configuration.InvalidConfigurationException ex) { rejected = true; }
+            check("invalid catalog rejected without rewrite", rejected && Files.readString(yml).equals(invalid));
+        }
+    }
+
     private static void failureCases(Path root) throws Exception {
         AtomicLong clock = new AtomicLong(10_000L);
         Path file = root.resolve("ranks.properties");
@@ -146,7 +184,7 @@ public final class RankTest {
         eq("new instance sees last successful save", reenabled.view(a).rank(), Rank.ADMIN);
 
         String[] bad = {
-            "not-a-uuid=ADMIN,-1\n", a + "=UNKNOWN,-1\n", a + "=PLAYER,-1\n",
+            "not-a-uuid=ADMIN,-1\n", a + "=INVALID!, -1\n", a + "=PLAYER,-1\n",
             a + "=ADMIN,0\n", a + "=ADMIN,-2\n", a + "=ADMIN,not-a-time\n",
             a + "=ADMIN,-1,extra\n", a + "=ADMIN\\u12xz\n"
         };
@@ -233,7 +271,7 @@ public final class RankTest {
         }
         run(command, op.player, "set", "Alice", "Invisible");
         eq("invalid rank leaves prior value", ranks.view(alice.id).rank(), Rank.OWNER);
-        check("invalid rank lists valid names", op.last().contains("Player, Owner, Admin, Moderator, Contributor"));
+        check("invalid rank explains available IDs", op.last().contains("Available rank IDs:"));
         run(command, op.player, "set", "Alice");
         check("missing arguments show usage", op.last().contains(" set "));
         run(command, op.player, "set", "Alice", "Admin", "1h", "extra");

@@ -114,22 +114,36 @@ public final class PlatformScheduler {
 
     /** Runs a task on the given player's owning region thread on the next tick. */
     public static void runForPlayer(Player player, Runnable task) {
-        if (player == null || !player.isOnline()) {
-            return;
-        }
+        tryRunForPlayer(player, task);
+    }
+
+    /** Schedule player work, reporting failure to callers that coalesce tasks. */
+    public static boolean tryRunForPlayer(Player player, Runnable task) {
+        return tryRunForPlayer(player, task, null);
+    }
+
+    /**
+     * The optional callback runs if an accepted entity task is retired before
+     * execution. It must only perform lightweight thread-safe cleanup: Paper
+     * invokes it in critical scheduler code, not on the player's region.
+     */
+    public static boolean tryRunForPlayer(Player player, Runnable task, Runnable retired) {
+        if (player == null || !player.isOnline()) return false;
         if (entityRun != null) {
             try {
                 Object scheduler = entitySchedulerGet.invoke(player);
-                entityRun.invoke(scheduler, plugin, (Consumer<Object>) t -> task.run(), (Runnable) null);
-                return;
+                // A null result means the entity was already retired; in that
+                // case Paper does not invoke either callback.
+                return entityRun.invoke(scheduler, plugin, (Consumer<Object>) t -> task.run(), retired) != null;
             } catch (Throwable e) {
                 logger.warning("Entity scheduler failed, using Bukkit scheduler: " + e.getMessage());
             }
         }
         try {
-            Bukkit.getScheduler().runTask(plugin, task);
+            return Bukkit.getScheduler().runTask(plugin, task) != null;
         } catch (Throwable e) {
             logger.warning("Bukkit scheduler unavailable: " + e.getMessage());
+            return false;
         }
     }
 

@@ -29,7 +29,7 @@ public final class TpaService {
     private final Map<UUID, Map<UUID, Long>> sentAt = new HashMap<>();
 
     /** Millis still to wait before {@code from} may send {@code to} again. */
-    public long cooldownLeftMillis(UUID from, UUID to, long nowMillis, long cooldownMillis) {
+    public synchronized long cooldownLeftMillis(UUID from, UUID to, long nowMillis, long cooldownMillis) {
         Map<UUID, Long> targets = sentAt.get(from);
         if (targets == null) {
             return 0L;
@@ -41,8 +41,17 @@ public final class TpaService {
         return Math.max(0L, last + cooldownMillis - nowMillis);
     }
 
+    /** Atomically check the cooldown and create a request across Folia regions. */
+    public synchronized long trySend(UUID from, UUID to, boolean here, long nowMillis, long cooldownMillis) {
+        long left = cooldownLeftMillis(from, to, nowMillis, cooldownMillis);
+        if (left > 0) return left;
+        recordSend(from, to, nowMillis);
+        send(from, to, here, nowMillis);
+        return 0L;
+    }
+
     /** Records a send towards the counterpart (starts the cooldown). */
-    public void recordSend(UUID from, UUID to, long nowMillis) {
+    public synchronized void recordSend(UUID from, UUID to, long nowMillis) {
         sentAt.computeIfAbsent(from, key -> new HashMap<>()).put(to, nowMillis);
     }
 
@@ -52,19 +61,19 @@ public final class TpaService {
      * @param here false = the sender wants to come over, true = the sender
      *             wants the target to come over
      */
-    public Request send(UUID from, UUID to, boolean here, long nowMillis) {
+    public synchronized Request send(UUID from, UUID to, boolean here, long nowMillis) {
         Request request = new Request(from, to, here, nowMillis);
         pending.put(to, request);
         return request;
     }
 
     /** Takes (removes) the pending request for the target, or {@code null}. */
-    public Request takePending(UUID target) {
+    public synchronized Request takePending(UUID target) {
         return pending.remove(target);
     }
 
     /** The currently pending request for the target, or {@code null}. */
-    public Request peekPending(UUID target) {
+    public synchronized Request peekPending(UUID target) {
         return pending.get(target);
     }
 }

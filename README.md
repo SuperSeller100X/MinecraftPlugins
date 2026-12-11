@@ -303,12 +303,15 @@ balances, and YAML **or** SQLite storage.
 - **`/rules`** — virtual German/English rule book; all players must agree once
   before playing. See [Veltryx's rules and agreement documentation](Veltryx/README.md#-server-rules-and-agreement-rules)
   for storage and integration limits.
-- **`/rank`** shows your rank. Operators can use `/rank set <player> <rank> [time]`
-  for Player, Owner, Admin, Moderator or Contributor. Labels (including `[Player]`)
-  appear above heads, in chat and in Tab. Timed ranks expire to Player; labels
-  do not grant permissions or operator status. See the
-  [rank documentation](Veltryx/README.md#-ranks-rank) for display compatibility.
-- `/eco` (`/bal`, `/balance`, `/money`) — `balance` · `pay <player> <amount>` · `top` · admin `give|take|set|reset`
+- **`/rank`** shows your rank; operators assign labels with `/rank set <player> <id> [time]`.
+  Edit `plugins/Veltryx/ranks.yml` to add or remove available labels, including
+  the default OG. Labels (including `[Player]`) appear above heads, in chat and
+  in Tab. Timed ranks expire to Player and grant no permissions or operator
+  status. See the [rank documentation](Veltryx/README.md#-ranks-rank).
+- **`/vote`** — operators create timed or manually closed polls, displayed on
+  bossbars; players vote with `/vote <id> <option>`.
+- `/bal [player]` · `/pay <player> <amount>` · `/baltop`; `/eco` retains its
+  balance, pay, top and admin commands.
 - **`/sell`** — sell only items placed in the tray using explicit, editable
   per-material base prices in `sell-prices.yml`. Filled containers are returned
   after selling eligible contents. Spawners and other custom items are
@@ -340,8 +343,9 @@ balances, and YAML **or** SQLite storage.
   xray/esp), so repeat offenders don't just get kicked forever. Fly detection
   catches slow "no-fall" descents and bobbing too (~0.8s), speed only reports
   grounded movement (airborne = Fly), and Jesus is surface-only — divers and
-  sea-floor walkers never flag. Anti-xray is client-side and flash-free (ores
-  ride behind the chunk packet). **Server authority without lag feel**:
+  sea-floor walkers never flag. Anti-xray fakes only enclosed ores; its
+  client-side updates are best-effort rather than packet-level protection.
+  **Server authority without lag feel**:
   impossible movement is clamped smoothly (no rubber-band, players never bug
   out), isolated lag corrections are ignored entirely, and confirmed flight
   gets a gentle gravity pull — corrections never feed violation levels, so
@@ -351,8 +355,8 @@ balances, and YAML **or** SQLite storage.
 - `/ah` browses searchable, sortable listings; the double-chest Your listings
   screen accepts items and a sign-entered total price, preserving their data.
   `/order` browses buy orders with total escrow and buyer collection (see the
-  module README before upgrading). `/home`/`/sethome`/`/homes` and
-  `/tpa`/`/tpahere`/`/tp` provide homes and teleport requests.
+  module README before upgrading). `/home`/`/sethome`/`/homes` provide homes;
+  `/tpa`, `/tpahere` and `/tphere` send requests accepted with `/tpaccept`.
 - **Shards (`/shard`)** — a second currency earned **1 shard per minute** of
   play (*"you earned 1 shard for playing the server"*). The shard shop sells
   the **Shard Spear** (native Lunge III, 90% less Lunge exhaustion),
@@ -388,15 +392,17 @@ balances, and YAML **or** SQLite storage.
   Back up economy data before upgrading and do not downgrade large balances.
 - Admin toolbox: `/lookup`, `/freeze`, `/vanish`, `/staffchat`, `/mute`/`/unmute`,
   `/warn`/`/warns` (auto-escalation), `/notes`, `/report`/`/reports`, `/broadcast`,
-  `/clearchat`, `/slowchat`, `/ping`, `/tps`, `/veltryx reload`
+  `/countdown` (optionally runs a console command at zero), `/clearchat`,
+  `/slowchat`, `/ping`, `/tps`, `/veltryx reload`
 - Full `veltryx.*` permission tree, TabCompleter everywhere, MiniMessage `messages.yml`,
   Folia-safe scheduling, `VeltryxEconomy` developer API. Config and messages
   **auto-update** with new default keys after plugin updates while keeping your values.
 
 See [Veltryx/README.md](Veltryx/README.md) for full commands, permissions, configuration,
 storage and API details. Build with `mvn -B clean verify` in `Veltryx/` (JDK 25 required);
-an offline stub build + regression tests run via `./build.sh` (not a real Paper
-validation and no shaded SQLite driver). Offline consistency checks:
+an offline stub build + regression tests run via `./build.sh`. Its jar is
+**test-only, not deployable**: stub bytecode can be incompatible with the real
+API, and SQLite is not shaded. Offline consistency checks:
 `cd Veltryx && python3 tools/check_consistency.py`. A CI workflow template is
 included at `Veltryx/.github/workflows/build.yml`; copy it to the repo root
 `.github/workflows/` to activate it (requires GitHub workflow permission).

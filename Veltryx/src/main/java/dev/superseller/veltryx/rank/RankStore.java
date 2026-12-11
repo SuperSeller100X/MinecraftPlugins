@@ -30,14 +30,13 @@ public final class RankStore {
     /** Duration marker for a rank which does not expire. */
     public static final long PERMANENT = Long.MAX_VALUE;
     private static final long NO_EXPIRY = -1L;
-    private static final View DEFAULT = new View(Rank.PLAYER, PERMANENT);
 
     public enum Result { SAVED, INVALID_DURATION, UNAVAILABLE }
 
     /** Remaining seconds are rounded up; {@link #PERMANENT} means no expiry. */
     public record View(Rank rank, long remainingSeconds) { }
 
-    private record Assignment(Rank rank, long expiresAt) {
+    private record Assignment(String rankId, long expiresAt) {
         boolean expired(long now) { return expiresAt != NO_EXPIRY && now >= expiresAt; }
     }
 
@@ -47,6 +46,7 @@ public final class RankStore {
     private final Map<UUID, Assignment> assignments = new HashMap<>();
     // Never replace an unreadable or malformed file with an incomplete snapshot.
     private boolean readable;
+    private RankCatalog catalog = RankCatalog.defaults();
 
     public RankStore(Path file, Logger logger) {
         this(file, logger, System::currentTimeMillis);
@@ -72,12 +72,14 @@ public final class RankStore {
                 if (!id.toString().equals(key)) throw new IllegalArgumentException("Invalid UUID: " + key);
                 String[] parts = data.getProperty(key).split(",", -1);
                 if (parts.length != 2) throw new IllegalArgumentException("Invalid rank entry: " + key);
-                Rank rank = Rank.valueOf(parts[0]);
+                String rankId = parts[0];
+                if (!Rank.validId(rankId) || !rankId.equals(rankId.toUpperCase(java.util.Locale.ROOT)))
+                    throw new IllegalArgumentException("Invalid rank id: " + rankId);
                 long expiresAt = Long.parseLong(parts[1]);
-                if (rank == Rank.PLAYER || (expiresAt != NO_EXPIRY && expiresAt <= 0)) {
+                if (rankId.equals("PLAYER") || (expiresAt != NO_EXPIRY && expiresAt <= 0)) {
                     throw new IllegalArgumentException("Invalid rank entry: " + key);
                 }
-                loaded.put(id, new Assignment(rank, expiresAt));
+                loaded.put(id, new Assignment(rankId, expiresAt));
             }
             assignments.putAll(loaded);
             readable = true;
@@ -90,6 +92,14 @@ public final class RankStore {
         }
     }
 
+    /** Atomically replace the validated definitions; assignments remain intact. */
+    public synchronized void setCatalog(RankCatalog catalog) {
+        this.catalog = Objects.requireNonNull(catalog, "catalog");
+    }
+
+    public synchronized Rank findRank(String id) { return catalog.get(id); }
+    public synchronized java.util.List<Rank> definitions() { return catalog.all(); }
+
     /** Wait for in-flight writes and reject new operations during plugin unload. */
     public synchronized void close() {
         readable = false;
@@ -100,17 +110,20 @@ public final class RankStore {
         Objects.requireNonNull(player, "player");
         if (!readable) return null;
         Assignment assignment = assignments.get(player);
-        if (assignment == null) return DEFAULT;
+        if (assignment == null) return new View(catalog.player(), PERMANENT);
         long now = now();
         if (assignment.expired(now)) {
             // Once observed expired it cannot reappear within this process, even
             // if the system clock is later adjusted backwards.
             assignments.remove(player);
-            return DEFAULT;
+            return new View(catalog.player(), PERMANENT);
         }
-        if (assignment.expiresAt() == NO_EXPIRY) return new View(assignment.rank(), PERMANENT);
+        Rank rank = catalog.get(assignment.rankId());
+        // Removed definitions never erase assignments; they can be restored later.
+        if (rank == null) return new View(catalog.player(), PERMANENT);
+        if (assignment.expiresAt() == NO_EXPIRY) return new View(rank, PERMANENT);
         long remaining = 1L + (assignment.expiresAt() - now - 1L) / 1000L;
-        return new View(assignment.rank(), remaining);
+        return new View(rank, remaining);
     }
 
     /**
@@ -121,7 +134,7 @@ public final class RankStore {
     public synchronized Result set(UUID player, Rank rank, long durationSeconds) {
         Objects.requireNonNull(player, "player");
         Objects.requireNonNull(rank, "rank");
-        if (!readable) return Result.UNAVAILABLE;
+        if (!readable || !rank.equals(catalog.get(rank.name()))) return Result.UNAVAILABLE;
 
         long now = now();
         long expiresAt = NO_EXPIRY;
@@ -137,11 +150,11 @@ public final class RankStore {
 
         Map<UUID, Assignment> next = new HashMap<>(assignments);
         next.entrySet().removeIf(entry -> entry.getValue().expired(now));
-        if (rank == Rank.PLAYER) next.remove(player);
-        else next.put(player, new Assignment(rank, expiresAt));
+        if (rank.name().equals("PLAYER")) next.remove(player);
+        else next.put(player, new Assignment(rank.name(), expiresAt));
         Properties data = new Properties();
         next.forEach((id, assignment) -> data.setProperty(id.toString(),
-                assignment.rank().name() + "," + assignment.expiresAt()));
+                assignment.rankId() + "," + assignment.expiresAt()));
 
         Path temp = null;
         try {

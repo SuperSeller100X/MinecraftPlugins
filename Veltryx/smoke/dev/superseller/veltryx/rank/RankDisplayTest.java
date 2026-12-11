@@ -11,7 +11,6 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.Deque;
-import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -52,7 +51,7 @@ public final class RankDisplayTest {
 
             for (Session viewer : List.of(alice, bob, carol)) {
                 Client client = packets.client(viewer);
-                check("five teams per viewer", client.teams.size() == 5);
+                check("configured teams per viewer", client.teams.size() == Rank.values().length);
                 check("default players are all on Player team", client.teams.get(Rank.PLAYER).equals(Set.of("Alice", "Bob", "Carol")));
                 for (Session target : List.of(alice, bob, carol)) {
                     eq("default tab label", text(client.tabs.get(target.id)), "[Player] ");
@@ -123,7 +122,7 @@ public final class RankDisplayTest {
             Session rejoined = new Session("Bob", bob.id);
             packets.forget(bob);
             join(service, rejoined); scheduler.drain();
-            check("rejoined viewer receives all teams", packets.client(rejoined).teams.size() == 5);
+            check("rejoined viewer receives all teams", packets.client(rejoined).teams.size() == Rank.values().length);
             check("existing viewers see rejoined target", packets.client(alice).teams.get(Rank.PLAYER).contains("Bob"));
             eq("rejoined viewer sees persisted owner", text(packets.client(rejoined).tabs.get(carol.id)), "[Owner] ");
 
@@ -161,6 +160,30 @@ public final class RankDisplayTest {
                     invalidPackets.client(alice).teams.values().stream().allMatch(Set::isEmpty)
                             && invalidPackets.client(alice).tabs.isEmpty());
             invalidPackets.shutdown = true; unavailable.shutdown();
+
+            Path definitions = dir.resolve("ranks.yml");
+            Files.writeString(definitions, "ranks:\n  player: Player\n  vip: VIP\n");
+            RankStore custom = new RankStore(dir.resolve("custom.properties"), LOG, clock::get);
+            custom.load(); custom.setCatalog(RankCatalog.load(definitions));
+            Rank vip = custom.findRank("vip"); custom.set(carol.id, vip, RankStore.PERMANENT);
+            ClientPackets dynamicPackets = new ClientPackets();
+            RankDisplayService dynamic = new RankDisplayService(custom, dynamicPackets, scheduler, LOG);
+            join(dynamic, alice); join(dynamic, carol); scheduler.drain();
+            check("custom rank has a client team", dynamicPackets.client(alice).teams.get(vip).contains("Carol"));
+            eq("custom rank reaches Tab", text(dynamicPackets.client(alice).tabs.get(carol.id)), "[VIP] ");
+            Files.writeString(definitions, "ranks:\n  player: Player\n  vip: 'VIP Plus'\n");
+            custom.setCatalog(RankCatalog.load(definitions)); dynamic.refreshDefinitions(); scheduler.drain();
+            Rank renamed = custom.findRank("vip");
+            check("changed label removes the old team before creating a replacement", !dynamicPackets.client(alice).teams.containsKey(vip)
+                    && dynamicPackets.client(alice).teams.get(renamed).contains("Carol"));
+            eq("changed label reaches Tab", text(dynamicPackets.client(alice).tabs.get(carol.id)), "[VIP Plus] ");
+            Files.writeString(definitions, "ranks:\n  player: Player\n");
+            custom.setCatalog(RankCatalog.load(definitions)); dynamic.refreshDefinitions(); scheduler.drain();
+            check("removed rank returns to Player without erasing assignment", dynamicPackets.client(alice).teams.get(Rank.PLAYER).contains("Carol"));
+            eq("removed rank resets Tab", text(dynamicPackets.client(alice).tabs.get(carol.id)), "[Player] ");
+            custom.close(); dynamic.refreshDefinitions(); scheduler.drain();
+            eq("rank data becoming unavailable restores existing Tab label", text(dynamicPackets.client(alice).tabs.get(carol.id)), "Custom Carol");
+            dynamicPackets.shutdown = true; dynamic.shutdown();
 
             Session retrying = new Session("Retrying");
             ClientPackets retryPackets = new ClientPackets(); retryPackets.failCreateOnce = Rank.ADMIN;
@@ -255,7 +278,7 @@ public final class RankDisplayTest {
         }
     }
     private static final class Client {
-        final Map<Rank, Set<String>> teams = new EnumMap<>(Rank.class);
+        final Map<Rank, Set<String>> teams = new HashMap<>();
         final Map<UUID, Component> tabs = new HashMap<>();
         final Set<UUID> restoredNull = new HashSet<>();
     }

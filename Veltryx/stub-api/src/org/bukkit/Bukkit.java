@@ -42,7 +42,12 @@ public final class Bukkit {
     public static Player getPlayer(UUID id) { for (Player p : testOnlinePlayers) if (p.getUniqueId().equals(id)) return p; return null; }
     @Deprecated public static OfflinePlayer getOfflinePlayer(String name) { return testOfflinePlayerLookup == null ? null : testOfflinePlayerLookup.apply(name); }
     public static OfflinePlayer getOfflinePlayer(java.util.UUID id) { return null; }
-    public static ConsoleCommandSender getConsoleSender() { return null; }
+    public static ConsoleCommandSender testConsoleSender;
+    public static java.util.function.BiPredicate<org.bukkit.command.CommandSender, String> testCommandDispatcher;
+    public static ConsoleCommandSender getConsoleSender() { return testConsoleSender; }
+    public static boolean dispatchCommand(org.bukkit.command.CommandSender sender, String command) {
+        return testCommandDispatcher != null && testCommandDispatcher.test(sender, command);
+    }
     public static BukkitScheduler getScheduler() { return testScheduler; }
     public static double[] getTPS() { return null; }
     public static Inventory createInventory(InventoryHolder owner, int size, Component title) { return testInventoryFactory == null ? null : testInventoryFactory.apply(owner, size); }

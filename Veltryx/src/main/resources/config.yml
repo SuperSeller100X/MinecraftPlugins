@@ -200,13 +200,13 @@ anticheat:
   # Anti-xray: hidden ores are sent to clients as stone (client-side only).
   xray:
     obfuscation: true
-    # Client-side block faking: every ore is sent as stone the moment the
-    # client receives the chunk (no visible flash), and revealed again when a
-    # player is close enough to legitimately see it.
+    # Client-side block faking: only fully enclosed ores are hidden. Ores
+    # exposed to air, water, glass or other non-occluding blocks stay visible.
+    # This is best-effort and is not packet-level chunk obfuscation.
     reveal-radius: 5           # blocks — ore this close to a player is shown real
     sweep-radius: 12           # blocks — safety re-fake around players
     update-interval-ms: 500    # near-area sweep cadence
-    hide-exposed: true         # hide ALL ores (strong); false = only fully buried ones
+    hide-exposed: false        # legacy setting; ignored so exposed ores stay visible
     scan-y-min: -64
     scan-y-max: 80
     # X-Ray detection statistics (ore hiddenness per mining window).

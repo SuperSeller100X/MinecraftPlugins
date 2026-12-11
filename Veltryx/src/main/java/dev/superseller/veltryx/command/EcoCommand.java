@@ -39,6 +39,25 @@ public final class EcoCommand implements CommandExecutor, TabCompleter {
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        String commandName = command == null || command.getName() == null ? "eco"
+                : command.getName().toLowerCase(Locale.ROOT);
+        // Retain the old /bal pay|balance|give|take|set|reset forms when they
+        // have additional arguments. A single argument is always a player name,
+        // including names such as "pay"; /eco remains the full economy hub.
+        boolean legacyBalanceSubcommand = commandName.equals("balance") && args.length > 1
+                && switch (args[0].toLowerCase(Locale.ROOT)) {
+                    case "balance", "bal", "pay", "give", "take", "set", "reset" -> true;
+                    default -> false;
+                };
+        // Separate commands share the same validation and transaction path as
+        // /eco. Aliases resolve to their registered command's canonical name.
+        if (!legacyBalanceSubcommand && (commandName.equals("balance") || commandName.equals("pay") || commandName.equals("baltop"))) {
+            String sub = commandName.equals("baltop") ? "top" : commandName;
+            String[] forwarded = new String[args.length + 1];
+            forwarded[0] = sub;
+            System.arraycopy(args, 0, forwarded, 1, args.length);
+            args = forwarded;
+        }
         String sub = args.length == 0 ? "balance" : args[0].toLowerCase(Locale.ROOT);
         switch (sub) {
             case "balance", "bal" -> balance(sender, args);
@@ -53,11 +72,11 @@ public final class EcoCommand implements CommandExecutor, TabCompleter {
     }
 
     private void balance(CommandSender sender, String[] args) {
+        if (!sender.hasPermission("veltryx.eco.balance")) {
+            messages.send(sender, "general.no-permission");
+            return;
+        }
         if (args.length >= 2) {
-            if (!sender.hasPermission("veltryx.eco.admin")) {
-                messages.send(sender, "general.no-permission");
-                return;
-            }
             OfflinePlayer target = lookupOffline(args[1]);
             if (target == null) {
                 messages.send(sender, "general.player-not-found", Map.of("input", args[1]));
@@ -70,10 +89,6 @@ public final class EcoCommand implements CommandExecutor, TabCompleter {
         }
         if (!(sender instanceof Player player)) {
             messages.send(sender, "general.players-only");
-            return;
-        }
-        if (!sender.hasPermission("veltryx.eco.balance")) {
-            messages.send(sender, "general.no-permission");
             return;
         }
         messages.send(player, "economy.balance-self",
@@ -123,10 +138,12 @@ public final class EcoCommand implements CommandExecutor, TabCompleter {
                     Map.of("amount", economy.format(amount)));
             return;
         }
+        String senderName = player.getName(), formatted = economy.format(amount);
         messages.send(player, "economy.pay-sent",
-                Map.of("player", target.getName(), "amount", economy.format(amount)));
-        messages.send(target, "economy.pay-received",
-                Map.of("player", player.getName(), "amount", economy.format(amount)));
+                Map.of("player", target.getName(), "amount", formatted));
+        dev.superseller.veltryx.util.PlatformScheduler.runForPlayer(target,
+                () -> messages.send(target, "economy.pay-received",
+                        Map.of("player", senderName, "amount", formatted)));
     }
 
     private void top(CommandSender sender) {
@@ -218,11 +235,19 @@ public final class EcoCommand implements CommandExecutor, TabCompleter {
         }
         @SuppressWarnings("deprecation")
         OfflinePlayer offline = Bukkit.getOfflinePlayer(name);
-        return offline.hasPlayedBefore() || offline.isOnline() ? offline : null;
+        return offline != null && (offline.hasPlayedBefore() || offline.isOnline()) ? offline : null;
     }
 
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
+        String commandName = command == null || command.getName() == null ? "eco"
+                : command.getName().toLowerCase(Locale.ROOT);
+        if (commandName.equals("balance") || commandName.equals("pay")) {
+            String permission = "veltryx.eco.balance";
+            if (commandName.equals("pay")) permission = "veltryx.eco.pay";
+            return args.length == 1 && sender.hasPermission(permission) ? filter(onlineNames(), args[0]) : List.of();
+        }
+        if (commandName.equals("baltop")) return List.of();
         if (args.length == 1) {
             List<String> options = new ArrayList<>(SUBS);
             if (!sender.hasPermission("veltryx.eco.admin")) {
