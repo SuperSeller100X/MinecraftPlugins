@@ -482,7 +482,7 @@ public final class SpawnerTest {
         check("region repair fixture created", store.create(identity) && store.bind(identity, position) && items.configure(block, identity));
         block.spawner.spawnCount = 8; block.spawner.nearby = 12;
         SpawnerListener listener = new SpawnerListener(items, store, new SpawnerLootGui(store, messages), messages, quiet);
-        Field folia = PlatformScheduler.class.getDeclaredField("folia");
+        Field folia = PlatformScheduler.class.getDeclaredField("regionScheduling");
         Field getter = PlatformScheduler.class.getDeclaredField("regionSchedulerGet");
         Field run = PlatformScheduler.class.getDeclaredField("regionRun");
         folia.setAccessible(true); getter.setAccessible(true); run.setAccessible(true);
@@ -1183,7 +1183,7 @@ public final class SpawnerTest {
     }
 
     private static void testRegionScheduler(World world) throws Exception {
-        Field folia = PlatformScheduler.class.getDeclaredField("folia");
+        Field folia = PlatformScheduler.class.getDeclaredField("regionScheduling");
         Field getter = PlatformScheduler.class.getDeclaredField("regionSchedulerGet");
         Field run = PlatformScheduler.class.getDeclaredField("regionRun");
         folia.setAccessible(true); getter.setAccessible(true); run.setAccessible(true);

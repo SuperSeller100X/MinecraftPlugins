@@ -30,6 +30,7 @@ public final class Bukkit {
         return testEntityOwnership == null || testEntityOwnership.test(entity);
     }
     public static Server getServer() { return null; }
+    public static String getMinecraftVersion() { return "26.3"; }
     public static Collection<? extends Player> getOnlinePlayers() { return testOnlinePlayers; }
     public static java.util.List<World> getWorlds() { return testWorlds; }
     public static org.bukkit.scoreboard.ScoreboardManager testScoreboardManager;

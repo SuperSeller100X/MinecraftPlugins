@@ -18,6 +18,8 @@ public class StubItemMeta implements Damageable {
     private Integer maxDamage;
     private org.bukkit.NamespacedKey itemModel;
     private Integer customModelData;
+    private Integer maxStack;
+    private org.bukkit.inventory.meta.components.StubEquippableComponent equippable;
     private final Map<Enchantment,Integer> enchants = new HashMap<>();
     private final StubPersistentDataContainer pdc = new StubPersistentDataContainer();
     public void displayName(Component name) { this.name = name; }
@@ -34,6 +36,10 @@ public class StubItemMeta implements Damageable {
     public boolean hasItemModel() { return itemModel != null; }
     public org.bukkit.NamespacedKey getItemModel() { return itemModel; }
     public void setItemModel(org.bukkit.NamespacedKey model) { itemModel = model; }
+    public boolean hasEquippable() { return equippable != null; }
+    public org.bukkit.inventory.meta.components.EquippableComponent getEquippable() { return equippable == null ? new org.bukkit.inventory.meta.components.StubEquippableComponent() : equippable.copy(); }
+    public void setEquippable(org.bukkit.inventory.meta.components.EquippableComponent component) { equippable = component == null ? null : ((org.bukkit.inventory.meta.components.StubEquippableComponent) component).copy(); }
+    public void setMaxStackSize(Integer max) { maxStack = max; }
     public boolean hasCustomModelDataComponent() { return customModelData != null; }
     public void setCustomModelData(Integer data) { customModelData = data; }
     public Integer testCustomModelData() { return customModelData; }
@@ -52,6 +58,7 @@ public class StubItemMeta implements Damageable {
         catch (ReflectiveOperationException e) { result = new StubItemMeta(); }
         result.name=name; result.itemName=itemName; result.lore=new ArrayList<>(lore); result.damage=damage; result.maxDamage=maxDamage; result.itemModel=itemModel;
         result.customModelData=customModelData; result.unbreakable=unbreakable; result.customAttributes=customAttributes;
+        result.maxStack=maxStack; result.equippable=equippable == null ? null : equippable.copy();
         result.enchants.putAll(enchants); result.pdc.values.putAll(pdc.values);
         if (this instanceof StubEnchantmentStorageMeta a && result instanceof StubEnchantmentStorageMeta b) b.stored.putAll(a.stored);
         if (this instanceof StubBundleMeta a && result instanceof StubBundleMeta b) b.setItems(a.getItems());

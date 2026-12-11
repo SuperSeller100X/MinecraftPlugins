@@ -97,6 +97,12 @@ public final class VeltryxPlugin extends JavaPlugin {
     private SusGui susGui;
     private OffendGui offendGui;
     private dev.superseller.veltryx.shop.SellPrices sellPrices;
+    private dev.superseller.veltryx.christmas.ChristmasClock christmasClock;
+    private dev.superseller.veltryx.christmas.ChristmasProgress christmasProgress;
+    private dev.superseller.veltryx.christmas.SnowViewService snowView;
+    private dev.superseller.veltryx.christmas.AdventCommand adventCommand;
+    private dev.superseller.veltryx.collectibles.CollectiblesGui collectiblesGui;
+    private dev.superseller.veltryx.collectibles.CollectibleProtection collectibleProtection;
     private dev.superseller.veltryx.bounty.BountyService bountyService;
     private dev.superseller.veltryx.bounty.BountyGui bountyGui;
     private dev.superseller.veltryx.util.VirtualSignPrompt virtualSign;
@@ -173,7 +179,10 @@ public final class VeltryxPlugin extends JavaPlugin {
             susGui = new SusGui(anticheat, bans, freeze, config, messages, offendGui);
             offendGui.attach(susGui);
             sellPrices = new dev.superseller.veltryx.shop.SellPrices(getDataFolder().toPath().resolve("sell-prices.yml"));
-            sellGui = new SellGui(new dev.superseller.veltryx.shop.SellService(economy, sellPrices), messages);
+            christmasClock = new dev.superseller.veltryx.christmas.ChristmasClock();
+            snowView = new dev.superseller.veltryx.christmas.SnowViewService(christmasClock, getLogger(), config::christmasSnowEnabled);
+            sellGui = new SellGui(new dev.superseller.veltryx.shop.SellService(economy, sellPrices,
+                    () -> christmasClock.eventActive() ? config.christmasSellBonusPercent() : 0), messages);
             bountyService = new dev.superseller.veltryx.bounty.BountyService(store, economy);
             bountyGui = new dev.superseller.veltryx.bounty.BountyGui(bountyService);
             virtualSign = new dev.superseller.veltryx.util.VirtualSignPrompt();
@@ -187,6 +196,16 @@ public final class VeltryxPlugin extends JavaPlugin {
             shardCatalog = new dev.superseller.veltryx.shards.ShardCatalog();
             shardItems = new dev.superseller.veltryx.shards.ShardItems(this);
             shardService = new dev.superseller.veltryx.shards.ShardService(store);
+            christmasProgress = new dev.superseller.veltryx.christmas.ChristmasProgress(
+                    getDataFolder().toPath().resolve("christmas-progress.properties"), christmasClock, getLogger());
+            christmasProgress.load();
+            var advent = new dev.superseller.veltryx.christmas.AdventService(christmasClock, christmasProgress, store, shardService, getLogger());
+            adventCommand = new dev.superseller.veltryx.christmas.AdventCommand(christmasClock, advent, messages);
+            var collectibles = new dev.superseller.veltryx.collectibles.CollectibleCatalog();
+            var collectibleItems = new dev.superseller.veltryx.collectibles.CollectibleItems(store);
+            collectiblesGui = new dev.superseller.veltryx.collectibles.CollectiblesGui(
+                    collectibles, collectibleItems, store, christmasProgress, messages);
+            collectibleProtection = new dev.superseller.veltryx.collectibles.CollectibleProtection(collectibleItems, christmasProgress);
             shardShopGui = new dev.superseller.veltryx.shards.ShardShopGui(
                     shardCatalog, shardItems, shardService, messages);
             var spawnerItems = new dev.superseller.veltryx.spawner.SpawnerItems(this);
@@ -242,6 +261,8 @@ public final class VeltryxPlugin extends JavaPlugin {
 
             stage = "listeners";
             registerListeners(reports);
+            collectibleProtection.start();
+            snowView.start();
             rankDisplay.start();
             // This also gates players already online when the plugin is enabled or reloaded.
             rules.promptOnlinePlayers();
@@ -370,6 +391,8 @@ public final class VeltryxPlugin extends JavaPlugin {
         if (ranks != null) ranks.close();
         if (countdowns != null) countdowns.shutdown();
         if (votes != null) votes.shutdown();
+        if (christmasProgress != null) christmasProgress.close();
+        if (snowView != null) snowView.stop();
         EconomyRegistry.unregister();
         if (preferences != null) preferences.save();
         if (store != null) {
@@ -414,6 +437,8 @@ public final class VeltryxPlugin extends JavaPlugin {
         bind("baltop", ecoCommand, ecoCommand);
         SellCommand sellCommand = new SellCommand(sellGui, messages);
         bind("sell", sellCommand, sellCommand);
+        bind("adventcalender", adventCommand, null);
+        bind("collectibles", collectiblesGui, null);
         var auctionCommand = new dev.superseller.veltryx.market.AuctionCommand(auctionGui, ahService, messages, virtualSign);
         bind("ah", auctionCommand, auctionCommand);
         var bountyCommand = new dev.superseller.veltryx.bounty.BountyCommand(bountyService, bountyGui, messages);
@@ -499,6 +524,10 @@ public final class VeltryxPlugin extends JavaPlugin {
         register(freeze);
         register(susGui);
         register(offendGui);
+        register(collectibleProtection);
+        register(snowView);
+        register(adventCommand);
+        register(collectiblesGui);
         register(sellGui);
         register(homesGui);
         register(auctionGui);

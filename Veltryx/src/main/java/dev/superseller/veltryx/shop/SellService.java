@@ -25,6 +25,7 @@ public final class SellService {
     private static final int MAX_DEPTH = 16, MAX_ITEMS = 20_000;
     private final EconomyService economy;
     private final SellPrices prices;
+    private final java.util.function.IntSupplier bonusPercent;
     public record Result(int sold, BigInteger earned, String failKey) {
         public boolean ok() { return failKey == null; }
         private static Result fail(String key) { return new Result(0, BigInteger.ZERO, key); }
@@ -36,8 +37,16 @@ public final class SellService {
         final List<ItemStack> returned = new ArrayList<>(), consumed = new ArrayList<>();
         Plan(Map<String, Long> prices) { this.prices = prices; }
     }
-    public SellService(EconomyService economy, SellPrices prices) { this.economy = economy; this.prices = prices; }
+    public SellService(EconomyService economy, SellPrices prices) { this(economy, prices, () -> 0); }
+    public SellService(EconomyService economy, SellPrices prices, java.util.function.IntSupplier bonusPercent) {
+        this.economy = economy; this.prices = prices; this.bonusPercent = java.util.Objects.requireNonNull(bonusPercent, "bonusPercent");
+    }
     public SellPrices prices() { return prices; }
+    /** Apply one percentage to the complete sale, rounded half up to the nearest cent. */
+    public static BigInteger withBonus(BigInteger cents, int percent) {
+        if (cents.signum() < 0 || percent < 0 || percent > 100) throw new IllegalArgumentException("Invalid sale bonus");
+        return cents.add(cents.multiply(BigInteger.valueOf(percent)).add(BigInteger.valueOf(50)).divide(BigInteger.valueOf(100)));
+    }
     public BigInteger balance(Player p) { return economy.getBalanceExact(p.getUniqueId()); }
     public long unit(ItemStack stack) { return unit(stack, prices.snapshot()); }
     private long unit(ItemStack stack, Map<String, Long> priceSnapshot) {
@@ -143,6 +152,11 @@ public final class SellService {
             return new Result(0, BigInteger.ZERO, "shop.transaction-error");
         }
         if (plan.sold == 0) return new Result(0, BigInteger.ZERO, "sell.nothing-sellable");
+        try { plan.earned = withBonus(plan.earned, bonusPercent.getAsInt()); }
+        catch (RuntimeException ex) {
+            LOG.log(Level.SEVERE, "Could not calculate sale bonus; nothing sold", ex);
+            return Result.fail("shop.transaction-error");
+        }
         ItemStack[] before = player.getInventory().getStorageContents().clone();
         for (int i = 0; i < before.length; i++) if (before[i] != null) before[i] = before[i].clone();
         try {

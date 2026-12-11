@@ -75,6 +75,16 @@ public final class VeltryxConfig {
         return Math.max(1, config.getInt("economy.baltop-size", 10));
     }
 
+    /** Percentage added to server /sell proceeds during December. */
+    public int christmasSellBonusPercent() {
+        return Math.max(0, Math.min(100, config.getInt("christmas.sell-bonus-percent", 10)));
+    }
+
+    /** Permit disabling the visual snow overlay without disabling the rest of Veltryx. */
+    public boolean christmasSnowEnabled() {
+        return config.getBoolean("christmas.snow-enabled", true);
+    }
+
     // ---------------------------------------------------------- scoreboard
 
     public boolean scoreboardEnabled() {

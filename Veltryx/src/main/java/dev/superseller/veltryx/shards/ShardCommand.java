@@ -127,8 +127,9 @@ public final class ShardCommand implements CommandExecutor, TabCompleter {
         }
         messages.send(player, "shards.pay-sent",
                 Map.of("amount", String.valueOf(amount), "player", target.getName()));
-        messages.send(target, "shards.pay-received",
-                Map.of("amount", String.valueOf(amount), "player", player.getName()));
+        String senderName = player.getName();
+        dev.superseller.veltryx.util.PlatformScheduler.runForPlayer(target, () -> messages.send(target, "shards.pay-received",
+                Map.of("amount", String.valueOf(amount), "player", senderName)));
         return true;
     }
 
@@ -201,8 +202,7 @@ public final class ShardCommand implements CommandExecutor, TabCompleter {
             return true;
         }
         if (set) {
-            service.take(target.getUniqueId(), service.balance(target.getUniqueId()));
-            service.give(target.getUniqueId(), amount);
+            service.set(target.getUniqueId(), amount);
         } else {
             service.give(target.getUniqueId(), amount);
         }

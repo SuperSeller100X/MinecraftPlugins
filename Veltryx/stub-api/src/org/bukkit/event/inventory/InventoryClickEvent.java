@@ -18,6 +18,7 @@ public class InventoryClickEvent extends Event implements Cancellable {
     public boolean isShiftClick() { return false; }
     public int getSlot() { return 0; }
     public int getRawSlot() { return 0; }
+    public int getHotbarButton() { return -1; }
     public org.bukkit.inventory.InventoryView getView() { return null; }
     public org.bukkit.entity.HumanEntity getWhoClicked() { return null; }
     @Override public void setCancelled(boolean cancelled) { this.cancelled = cancelled; }

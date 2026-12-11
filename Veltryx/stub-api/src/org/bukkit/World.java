@@ -16,6 +16,7 @@ public interface World {
     default void playSound(Location location, String sound, SoundCategory category, float volume, float pitch) {}
     boolean hasStorm();
     boolean isChunkLoaded(int x, int z);
+    default Chunk getChunkAt(int x, int z) { return null; }
     default Location getSpawnLocation() { return null; }
     int getMinHeight();
     int getMaxHeight();

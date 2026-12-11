@@ -22,6 +22,12 @@ economy:
   # Entries on /eco top.
   baltop-size: 10
 
+christmas:
+  # December 1–31 in Europe/Berlin. Set to 5 for a 5% /sell bonus.
+  sell-bonus-percent: 10
+  # Client-only biome snow overlay and extended visible snowfall. Reload to change.
+  snow-enabled: true
+
 # The stats display: a scoreboard on the right side of the screen with
 # cash, shards, deaths, kills and playtime. Other players see only cash
 # below a player's name; no stats are added to the tab list. Rank labels

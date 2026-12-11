@@ -4,10 +4,14 @@ on:
   push:
     paths:
       - 'Veltryx/**'
+      - 'assets/christmas_hat.*'
+      - 'ShardTools/resourcepack.zip'
       - '.github/workflows/veltryx.yml'
   pull_request:
     paths:
       - 'Veltryx/**'
+      - 'assets/christmas_hat.*'
+      - 'ShardTools/resourcepack.zip'
       - '.github/workflows/veltryx.yml'
   workflow_dispatch:
 
@@ -31,6 +35,8 @@ jobs:
           cache: maven
       - name: Consistency checks
         run: python3 tools/check_consistency.py
+      - name: Validate combined resource pack
+        run: python3 tools/build_resourcepack.py --check
       - name: Offline regression tests
         run: |
           JAVA_BIN="$(command -v java)" ./build.sh

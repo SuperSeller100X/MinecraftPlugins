@@ -10,6 +10,11 @@ import org.bukkit.plugin.Plugin;
 
 public interface Player extends HumanEntity, OfflinePlayer, org.bukkit.command.CommandSender {
     int getPing();
+    default java.util.Set<Long> getSentChunkKeys() { return java.util.Set.of(); }
+    default boolean isChunkSent(long key) { return getSentChunkKeys().contains(key); }
+    default org.bukkit.WeatherType getPlayerWeather() { return null; }
+    default void setPlayerWeather(org.bukkit.WeatherType type) {}
+    default void resetPlayerWeather() {}
     GameMode getGameMode();
     boolean isFlying();
     org.bukkit.inventory.PlayerInventory getInventory();

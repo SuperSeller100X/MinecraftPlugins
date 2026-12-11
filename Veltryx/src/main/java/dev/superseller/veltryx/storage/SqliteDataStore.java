@@ -53,6 +53,10 @@ public final class SqliteDataStore implements DataStore {
     private final ConcurrentMap<String, String> homeIcons = new ConcurrentHashMap<>();
     private final ConcurrentMap<UUID, Integer> homePurchased = new ConcurrentHashMap<>();
     private final ConcurrentMap<UUID, Long> shards = new ConcurrentHashMap<>();
+    private record AdventKey(UUID owner, int year) { }
+    private record CollectibleKey(UUID owner, String id) { }
+    private final ConcurrentMap<AdventKey, Integer> advent = new ConcurrentHashMap<>();
+    private final java.util.Set<CollectibleKey> collectibles = ConcurrentHashMap.newKeySet();
     private final ConcurrentMap<UUID, long[]> stats = new ConcurrentHashMap<>();   // [kills, deaths]
 
     private final Object lock = new Object();
@@ -109,6 +113,10 @@ public final class SqliteDataStore implements DataStore {
                     statement.execute("CREATE TABLE IF NOT EXISTS vel_home_capacity (owner TEXT PRIMARY KEY, purchased INTEGER NOT NULL)");
                     statement.execute("CREATE TABLE IF NOT EXISTS vel_shards ("
                             + "uuid TEXT PRIMARY KEY, shards INTEGER)");
+                    statement.execute("CREATE TABLE IF NOT EXISTS vel_advent ("
+                            + "uuid TEXT NOT NULL, year INTEGER NOT NULL, claimed INTEGER NOT NULL, PRIMARY KEY(uuid, year))");
+                    statement.execute("CREATE TABLE IF NOT EXISTS vel_collectibles ("
+                            + "uuid TEXT NOT NULL, collectible TEXT NOT NULL, PRIMARY KEY(uuid, collectible))");
                     statement.execute("CREATE TABLE IF NOT EXISTS vel_stats ("
                             + "uuid TEXT PRIMARY KEY, kills INTEGER, deaths INTEGER)");
                     boolean exactBalanceColumn = false;
@@ -305,9 +313,28 @@ public final class SqliteDataStore implements DataStore {
             rs = statement.executeQuery("SELECT uuid, shards FROM vel_shards");
             while (rs.next()) {
                 UUID uuid = parseUuid(rs.getString(1));
-                if (uuid != null) {
-                    shards.put(uuid, rs.getLong(2));
-                }
+                long amount = rs.getLong(2);
+                if (uuid == null || rs.wasNull() || amount < 0) throw new SQLException("Invalid shard balance");
+                shards.put(uuid, amount);
+            }
+            advent.clear(); collectibles.clear();
+            rs = statement.executeQuery("SELECT uuid, year, claimed FROM vel_advent");
+            while (rs.next()) {
+                UUID owner = parseUuid(rs.getString(1)); int year = rs.getInt(2), mask = rs.getInt(3);
+                try {
+                    DataStore.validateAdvent(owner, year, 1, 0L, null);
+                    if (mask < 0 || (mask & ~0xFFFFFF) != 0) throw new IllegalArgumentException("invalid mask");
+                    advent.put(new AdventKey(owner, year), mask);
+                } catch (IllegalArgumentException ex) { throw new SQLException("Invalid Advent entry", ex); }
+            }
+            rs = statement.executeQuery("SELECT uuid, collectible FROM vel_collectibles");
+            while (rs.next()) {
+                UUID owner = parseUuid(rs.getString(1)); String id = rs.getString(2);
+                try {
+                    DataStore.validateAdvent(owner, 2000, 1, 0L, id);
+                    if (id == null) throw new IllegalArgumentException("missing id");
+                    collectibles.add(new CollectibleKey(owner, id));
+                } catch (IllegalArgumentException ex) { throw new SQLException("Invalid collectible", ex); }
             }
             rs = statement.executeQuery("SELECT uuid, kills, deaths FROM vel_stats");
             while (rs.next()) {
@@ -781,20 +808,122 @@ public final class SqliteDataStore implements DataStore {
 
     @Override
     public long shards(UUID uuid) {
-        return shards.getOrDefault(uuid, 0L);
+        synchronized (lock) { return shards.getOrDefault(uuid, 0L); }
     }
 
     @Override
     public void setShards(UUID uuid, long amount) {
-        shards.put(uuid, amount);
-        execute("INSERT INTO vel_shards (uuid, shards) VALUES (?, ?)"
-                        + " ON CONFLICT(uuid) DO UPDATE SET shards = excluded.shards",
-                uuid.toString(), amount);
+        if (uuid == null || amount < 0) throw new IllegalArgumentException("Invalid shard balance");
+        synchronized (lock) {
+            if (connection == null) throw new IllegalStateException("SQLite shard storage is unavailable");
+            try (PreparedStatement ps = connection.prepareStatement("INSERT INTO vel_shards (uuid, shards) VALUES (?, ?)"
+                    + " ON CONFLICT(uuid) DO UPDATE SET shards = excluded.shards")) {
+                ps.setString(1, uuid.toString()); ps.setLong(2, amount); ps.executeUpdate();
+                shards.put(uuid, amount);
+            } catch (SQLException ex) { throw new IllegalStateException("Could not persist shards", ex); }
+        }
     }
 
     @Override
     public java.util.Map<UUID, Long> shardBalances() {
-        return new java.util.HashMap<>(shards);
+        // The in-memory transfer publishes two balances under this lock.
+        synchronized (lock) { return new java.util.HashMap<>(shards); }
+    }
+
+    @Override public boolean transferShards(UUID from, UUID to, long amount) {
+        DataStore.validateShardTransfer(from, to, amount);
+        synchronized (lock) {
+            if (connection == null) throw new IllegalStateException("SQLite shard storage is unavailable");
+            long source = shards.getOrDefault(from, 0L), target = shards.getOrDefault(to, 0L);
+            if (source < amount || amount > Long.MAX_VALUE - target) return false;
+            boolean transactionFinished = false;
+            try {
+                connection.setAutoCommit(false);
+                try (PreparedStatement ps = connection.prepareStatement("INSERT INTO vel_shards(uuid, shards) VALUES(?, ?)"
+                        + " ON CONFLICT(uuid) DO UPDATE SET shards=excluded.shards")) {
+                    ps.setString(1, from.toString()); ps.setLong(2, source - amount); ps.executeUpdate();
+                    ps.setString(1, to.toString()); ps.setLong(2, target + amount); ps.executeUpdate();
+                }
+                connection.commit(); transactionFinished = true;
+            } catch (SQLException | RuntimeException ex) {
+                try { connection.rollback(); transactionFinished = true; }
+                catch (SQLException | RuntimeException rollback) { ex.addSuppressed(rollback); }
+                throw new IllegalStateException("Could not persist shard transfer", ex);
+            } finally { finishShardTransaction(transactionFinished); }
+            shards.put(from, source - amount); shards.put(to, target + amount);
+            return true;
+        }
+    }
+
+    @Override public int adventClaims(UUID player, int year) {
+        synchronized (lock) { return advent.getOrDefault(new AdventKey(player, year), 0); }
+    }
+    @Override public boolean ownsCollectible(UUID player, String id) {
+        synchronized (lock) { return collectibles.contains(new CollectibleKey(player, id)); }
+    }
+    @Override public boolean claimAdvent(UUID player, int year, int day, long reward, String collectible) {
+        return claimAdvent(player, year, day, reward, collectible, () -> true) == AdventClaim.CLAIMED;
+    }
+    @Override public AdventClaim claimAdvent(UUID player, int year, int day, long reward, String collectible,
+                                              java.util.function.BooleanSupplier currentDate) {
+        DataStore.validateAdvent(player, year, day, reward, collectible);
+        java.util.Objects.requireNonNull(currentDate, "currentDate");
+        synchronized (lock) {
+            if (connection == null) throw new IllegalStateException("SQLite shard storage is unavailable");
+            if (!currentDate.getAsBoolean()) return AdventClaim.STALE_DATE;
+            AdventKey key = new AdventKey(player, year);
+            int before = advent.getOrDefault(key, 0), bit = 1 << (day - 1);
+            if ((before & bit) != 0) return AdventClaim.ALREADY_CLAIMED;
+            long current = shards.getOrDefault(player, 0L);
+            if (reward > Long.MAX_VALUE - current) throw new IllegalStateException("Shard balance limit reached");
+            boolean transactionFinished = false;
+            try {
+                connection.setAutoCommit(false);
+                if (reward > 0) try (PreparedStatement ps = connection.prepareStatement(
+                        "INSERT INTO vel_shards(uuid, shards) VALUES(?, ?) ON CONFLICT(uuid) DO UPDATE SET shards=excluded.shards")) {
+                    ps.setString(1, player.toString()); ps.setLong(2, current + reward); ps.executeUpdate();
+                }
+                try (PreparedStatement ps = connection.prepareStatement(
+                        "INSERT INTO vel_advent(uuid, year, claimed) VALUES(?, ?, ?) ON CONFLICT(uuid,year) DO UPDATE SET claimed=excluded.claimed")) {
+                    ps.setString(1, player.toString()); ps.setInt(2, year); ps.setInt(3, before | bit); ps.executeUpdate();
+                }
+                if (collectible != null) try (PreparedStatement ps = connection.prepareStatement(
+                        "INSERT OR IGNORE INTO vel_collectibles(uuid, collectible) VALUES(?, ?)")) {
+                    ps.setString(1, player.toString()); ps.setString(2, collectible); ps.executeUpdate();
+                }
+                // Roll back even after writing SQL rows if the date changed while waiting on I/O.
+                if (!currentDate.getAsBoolean()) {
+                    connection.rollback(); transactionFinished = true; return AdventClaim.STALE_DATE;
+                }
+                connection.commit(); transactionFinished = true;
+            } catch (SQLException | RuntimeException ex) {
+                try { connection.rollback(); transactionFinished = true; }
+                catch (SQLException | RuntimeException rollback) { ex.addSuppressed(rollback); }
+                throw new IllegalStateException("Could not persist Advent claim", ex);
+            } finally { finishShardTransaction(transactionFinished); }
+            if (reward > 0) shards.put(player, current + reward);
+            advent.put(key, before | bit);
+            if (collectible != null) collectibles.add(new CollectibleKey(player, collectible));
+            return AdventClaim.CLAIMED;
+        }
+    }
+
+    /** Called with the SQLite lock held; never reuse an indeterminate transaction. */
+    private void finishShardTransaction(boolean finished) {
+        // Enabling auto-commit after a failed rollback could COMMIT a partial
+        // transfer or stale reward. Close instead, including after an Error.
+        if (!finished) { abandonShardConnection(new IllegalStateException("Shard transaction could not be rolled back")); return; }
+        if (connection != null) {
+            try { connection.setAutoCommit(true); }
+            catch (SQLException | RuntimeException ex) { abandonShardConnection(ex); }
+        }
+    }
+    private void abandonShardConnection(Throwable cause) {
+        Connection failed = connection;
+        connection = null;
+        if (failed != null) try { failed.close(); }
+        catch (SQLException | RuntimeException close) { cause.addSuppressed(close); }
+        logger.log(Level.SEVERE, "SQLite connection was abandoned after a shard transaction failure; other data may not be saved. Stop the server and check storage before restarting", cause);
     }
 
     @Override

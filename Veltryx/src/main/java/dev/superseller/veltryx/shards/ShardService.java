@@ -38,11 +38,18 @@ public final class ShardService {
         return data.shards(id);
     }
 
-    public void give(UUID id, long amount) {
+    public synchronized void give(UUID id, long amount) {
         if (amount > 0) {
             data.setShards(id, dev.superseller.veltryx.util.Money.addSaturated(data.shards(id), amount));
             onChange.accept(id);
         }
+    }
+
+    /** Replace a balance as one operation, without racing a concurrent Advent reward. */
+    public synchronized void set(UUID id, long amount) {
+        if (amount < 0) throw new IllegalArgumentException("Negative shard balance");
+        data.setShards(id, amount);
+        onChange.accept(id);
     }
 
     public synchronized boolean take(UUID id, long amount) {
@@ -54,18 +61,42 @@ public final class ShardService {
         return true;
     }
 
+    /** Claim and credit/unlock atomically with the backend's persistent Advent record. */
+    public synchronized boolean claimAdvent(UUID id, int year, int day, long amount, String collectible) {
+        return claimAdvent(id, year, day, amount, collectible, () -> true) == DataStore.AdventClaim.CLAIMED;
+    }
+
+    /** Recheck the date under the backend transaction lock and before commit. */
+    public synchronized DataStore.AdventClaim claimAdvent(UUID id, int year, int day, long amount, String collectible,
+                                                         java.util.function.BooleanSupplier currentDate) {
+        DataStore.AdventClaim result = data.claimAdvent(id, year, day, amount, collectible, currentDate);
+        if (result == DataStore.AdventClaim.CLAIMED && amount > 0) {
+            try { onChange.accept(id); }
+            catch (RuntimeException ex) { java.util.logging.Logger.getLogger(ShardService.class.getName())
+                    .log(java.util.logging.Level.WARNING, "Shard display refresh failed after Advent reward", ex); }
+        }
+        return result;
+    }
+
     /** Pays shards to another player. Neither player needs to be online. */
-    public Result pay(UUID from, UUID to, long amount) {
+    public synchronized Result pay(UUID from, UUID to, long amount) {
         if (amount <= 0) {
             return new Result(false, "shards.pay-bad-amount");
         }
         if (from.equals(to)) {
             return new Result(false, "shards.pay-self");
         }
-        if (!take(from, amount)) {
-            return new Result(false, "shards.not-enough");
+        if (data.shards(from) < amount) return new Result(false, "shards.not-enough");
+        if (amount > Long.MAX_VALUE - data.shards(to)) return new Result(false, "shards.pay-limit");
+        try {
+            if (!data.transferShards(from, to, amount)) return new Result(false, "shards.not-enough");
+        } catch (RuntimeException ex) {
+            java.util.logging.Logger.getLogger(ShardService.class.getName()).log(java.util.logging.Level.SEVERE, "Could not persist shard transfer", ex);
+            return new Result(false, "shards.storage-error");
         }
-        give(to, amount);
+        try { onChange.accept(from); onChange.accept(to); }
+        catch (RuntimeException ex) { java.util.logging.Logger.getLogger(ShardService.class.getName())
+                .log(java.util.logging.Level.WARNING, "Shard display refresh failed after transfer", ex); }
         return new Result(true, null);
     }
 

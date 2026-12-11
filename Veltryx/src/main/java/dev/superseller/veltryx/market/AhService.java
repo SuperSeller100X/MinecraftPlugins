@@ -45,6 +45,8 @@ public final class AhService {
         ItemStack hand = seller.getInventory().getItemInMainHand();
         if (hand == null || hand.getType() == Material.AIR || hand.getAmount() <= 0)
             return Result.fail("ah.hold-item", Map.of());
+        if (dev.superseller.veltryx.collectibles.CollectibleItems.containsBound(hand))
+            return Result.fail("collectibles.bound", Map.of());
         if (hand.getType().isLegacy() || !hand.getType().isItem())
             return Result.fail("ah.unknown-item", Map.of("item", hand.getType().name()));
         if (hand.getAmount() > 23040) return Result.fail("ah.bad-amount", Map.of());
@@ -91,6 +93,8 @@ public final class AhService {
     /** Persist an exact item from a GUI slot as a private, reclaimable draft. */
     public synchronized Result createDraft(Player seller, ItemStack stack) {
         if (stack == null || stack.getAmount() <= 0 || stack.getType().isAir()) return Result.fail("ah.hold-item", Map.of());
+        if (dev.superseller.veltryx.collectibles.CollectibleItems.containsBound(stack))
+            return Result.fail("collectibles.bound", Map.of());
         if (stack.getType().isLegacy() || !stack.getType().isItem())
             return Result.fail("ah.unknown-item", Map.of("item", stack.getType().name()));
         if (stack.getAmount() > 23040) return Result.fail("ah.bad-amount", Map.of());

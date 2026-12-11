@@ -9,6 +9,7 @@ import dev.superseller.veltryx.model.BuyOrder;
 import dev.superseller.veltryx.model.AhListing;
 import dev.superseller.veltryx.shop.SellPrices;
 import dev.superseller.veltryx.shop.SellService;
+import dev.superseller.veltryx.storage.DataStore;
 import dev.superseller.veltryx.storage.SqliteDataStore;
 import dev.superseller.veltryx.util.Money;
 import java.math.BigInteger;
@@ -35,6 +36,11 @@ public final class SqliteIntegrationTest {
             run(dir.resolve("old.db"));
             testBountyTransactions(dir.resolve("bounty.db"));
             testHighValueSale(dir.resolve("high-value-sale.db"));
+            testAdventTransactions(dir.resolve("advent.db"));
+            testAdventRollbackFailure(dir.resolve("advent-rollback.db"));
+            testTransferRollbackFailure(dir.resolve("transfer-rollback.db"));
+            testPostCommitResetFailure(dir.resolve("advent-reset.db"), true);
+            testPostCommitResetFailure(dir.resolve("transfer-reset.db"), false);
         }
         finally {try(var paths=Files.walk(dir)){paths.sorted(Comparator.reverseOrder()).forEach(p -> {try {Files.deleteIfExists(p);}catch(Exception ignored){}});}}
         System.out.println("SQLite integration: "+passed+" passed, "+failed+" failed.");
@@ -82,6 +88,206 @@ public final class SqliteIntegrationTest {
         eq("SQLite payer debit persists",disk.getBalanceExact(payer),balance.subtract(amount));disk.close();
     }
 
+    private static void testAdventTransactions(Path file) throws Exception {
+        String url="jdbc:sqlite:"+file.toAbsolutePath();
+        Logger log=Logger.getLogger("sqlite-advent-test"); log.setLevel(java.util.logging.Level.OFF);
+        UUID player=UUID.randomUUID();
+        SqliteDataStore store=new SqliteDataStore(file.toFile(),log); store.load();
+        store.setShards(player,100);
+        testShardReadIsolation(store,player);
+        UUID stale=UUID.randomUUID();
+        var checks=new java.util.concurrent.atomic.AtomicInteger();
+        eq("SQLite rejects a date change after SQL writes",
+                store.claimAdvent(stale,2026,24,25,"christmas_hat",()->checks.getAndIncrement()==0), DataStore.AdventClaim.STALE_DATE);
+        eq("SQLite stale claim has no cached bit",store.adventClaims(stale,2026),0);
+        eq("SQLite stale claim has no cached reward",store.shards(stale),0L);
+        check("SQLite stale claim has no cached ownership",!store.ownsCollectible(stale,"christmas_hat"));
+        var staleDisk=new SqliteDataStore(file.toFile(),log); staleDisk.load();
+        eq("SQLite stale claim has no disk bit",staleDisk.adventClaims(stale,2026),0);
+        eq("SQLite stale claim has no disk reward",staleDisk.shards(stale),0L);
+        check("SQLite stale claim has no disk ownership",!staleDisk.ownsCollectible(stale,"christmas_hat")); staleDisk.close();
+        checks.set(0); boolean guardFailed=false;
+        try { store.claimAdvent(stale,2026,24,25,"christmas_hat",()->{
+            if(checks.getAndIncrement()==0)return true;
+            throw new IllegalStateException("injected clock failure");
+        }); } catch(IllegalStateException expected) { guardFailed=true; }
+        check("SQLite clock failure is reported",guardFailed);
+        staleDisk=new SqliteDataStore(file.toFile(),log); staleDisk.load();
+        eq("SQLite clock failure rolls back disk claim",staleDisk.adventClaims(stale,2026),0);
+        eq("SQLite clock failure rolls back disk reward",staleDisk.shards(stale),0L);
+        check("SQLite clock failure rolls back disk ownership",!staleDisk.ownsCollectible(stale,"christmas_hat")); staleDisk.close();
+        try(Connection db=DriverManager.getConnection(url);Statement st=db.createStatement()) {
+            st.execute("CREATE TRIGGER deny_advent BEFORE INSERT ON vel_advent BEGIN SELECT RAISE(ABORT, 'blocked'); END");
+        }
+        boolean failed=false;
+        try { store.claimAdvent(player,2026,1,25,null); } catch(IllegalStateException expected) { failed=true; }
+        check("SQLite failed claim is reported",failed);
+        eq("SQLite failed claim rolls back shard cache",store.shards(player),100L);
+        eq("SQLite failed claim leaves no bit",store.adventClaims(player,2026),0);
+        var disk=new SqliteDataStore(file.toFile(),log); disk.load();
+        eq("SQLite failed claim rolls back shard on disk",disk.shards(player),100L);
+        eq("SQLite failed claim leaves disk mask empty",disk.adventClaims(player,2026),0); disk.close();
+        try(Connection db=DriverManager.getConnection(url);Statement st=db.createStatement()) { st.execute("DROP TRIGGER deny_advent"); }
+        check("SQLite claim succeeds after repair",store.claimAdvent(player,2026,1,25,null));
+        check("SQLite repeat claim cannot pay again",!store.claimAdvent(player,2026,1,25,null));
+        eq("SQLite exactly one reward",store.shards(player),125L);
+        try(Connection db=DriverManager.getConnection(url);Statement st=db.createStatement()) {
+            st.execute("CREATE TRIGGER deny_collectible BEFORE INSERT ON vel_collectibles BEGIN SELECT RAISE(ABORT, 'blocked'); END");
+        }
+        failed=false;
+        try { store.claimAdvent(player,2026,24,0,"christmas_hat"); } catch(IllegalStateException expected) { failed=true; }
+        check("SQLite failed hat unlock is reported",failed);
+        check("SQLite failed hat does not publish ownership",!store.ownsCollectible(player,"christmas_hat"));
+        check("SQLite failed hat rolls back claim bit",(store.adventClaims(player,2026)&(1<<23))==0);
+        disk=new SqliteDataStore(file.toFile(),log); disk.load();
+        check("SQLite failed hat also rolls back disk ownership",!disk.ownsCollectible(player,"christmas_hat"));
+        check("SQLite failed hat also rolls back disk bit",(disk.adventClaims(player,2026)&(1<<23))==0); disk.close();
+        try(Connection db=DriverManager.getConnection(url);Statement st=db.createStatement()) { st.execute("DROP TRIGGER deny_collectible"); }
+        check("SQLite hat unlock succeeds after repair",store.claimAdvent(player,2026,24,0,"christmas_hat"));
+        disk=new SqliteDataStore(file.toFile(),log); disk.load();
+        check("SQLite ownership persisted immediately",disk.ownsCollectible(player,"christmas_hat"));
+        check("SQLite day-24 bit persisted immediately",(disk.adventClaims(player,2026)&(1<<23))!=0);
+        eq("SQLite payout persisted immediately",disk.shards(player),125L); disk.close();
+        UUID recipient=UUID.randomUUID(); store.setShards(recipient,20L);
+        try(Connection db=DriverManager.getConnection(url);Statement st=db.createStatement()) {
+            st.execute("CREATE TRIGGER deny_shard_recipient BEFORE UPDATE ON vel_shards WHEN NEW.uuid='"+recipient
+                    +"' BEGIN SELECT RAISE(ABORT, 'blocked'); END");
+        }
+        failed=false; try { store.transferShards(player,recipient,10); } catch(IllegalStateException expected) { failed=true; }
+        check("SQLite failed two-account shard transfer is reported",failed);
+        eq("SQLite failed shard transfer restores source",store.shards(player),125L);
+        eq("SQLite failed shard transfer restores recipient",store.shards(recipient),20L);
+        disk=new SqliteDataStore(file.toFile(),log); disk.load();
+        eq("SQLite failed shard transfer rolls back source on disk",disk.shards(player),125L);
+        eq("SQLite failed shard transfer rolls back recipient on disk",disk.shards(recipient),20L); disk.close();
+        try(Connection db=DriverManager.getConnection(url);Statement st=db.createStatement()) { st.execute("DROP TRIGGER deny_shard_recipient"); }
+        check("SQLite shard transfer succeeds after repair",store.transferShards(player,recipient,10));
+        disk=new SqliteDataStore(file.toFile(),log); disk.load();
+        eq("SQLite shard debit persists",disk.shards(player),115L); eq("SQLite shard credit persists",disk.shards(recipient),30L);
+        disk.close(); store.close();
+    }
+
+    private static void testAdventRollbackFailure(Path file) throws Exception {
+        Logger log=Logger.getLogger("sqlite-advent-rollback-test"); log.setLevel(java.util.logging.Level.OFF);
+        SqliteDataStore store=new SqliteDataStore(file.toFile(),log); store.load();
+        var field=SqliteDataStore.class.getDeclaredField("connection"); field.setAccessible(true);
+        Connection real=(Connection)field.get(store); boolean[] autoCommitEnabled={false};
+        Connection broken=(Connection)java.lang.reflect.Proxy.newProxyInstance(Connection.class.getClassLoader(),
+                new Class<?>[]{Connection.class},(proxy,method,args)->{
+                    if(method.getName().equals("rollback"))throw new java.sql.SQLException("injected rollback failure");
+                    if(method.getName().equals("setAutoCommit")&&Boolean.TRUE.equals(args[0]))autoCommitEnabled[0]=true;
+                    try{return method.invoke(real,args);}catch(java.lang.reflect.InvocationTargetException ex){throw ex.getCause();}
+                });
+        field.set(store,broken); UUID player=UUID.randomUUID(); var checks=new java.util.concurrent.atomic.AtomicInteger();
+        boolean failed=false;
+        try { store.claimAdvent(player,2026,24,25,"christmas_hat",()->checks.getAndIncrement()==0); }
+        catch(IllegalStateException expected) { failed=true; }
+        check("SQLite rollback failure is reported",failed);
+        check("SQLite never enables auto-commit after rollback failure",!autoCommitEnabled[0]);
+        check("SQLite abandons the failed connection",field.get(store)==null&&real.isClosed());
+        failed=false; try { store.claimAdvent(player,2026,24,25,"christmas_hat"); }
+        catch(IllegalStateException expected) { failed=true; }
+        check("SQLite refuses subsequent claims on the failed connection",failed);
+        SqliteDataStore disk=new SqliteDataStore(file.toFile(),log); disk.load();
+        eq("SQLite abandoned transaction did not commit its claim",disk.adventClaims(player,2026),0);
+        eq("SQLite abandoned transaction did not commit shards",disk.shards(player),0L);
+        check("SQLite abandoned transaction did not commit ownership",!disk.ownsCollectible(player,"christmas_hat"));
+        disk.close(); store.close();
+    }
+
+    private static void testTransferRollbackFailure(Path file) throws Exception {
+        Logger log=Logger.getLogger("sqlite-transfer-rollback-test"); log.setLevel(java.util.logging.Level.OFF);
+        SqliteDataStore store=new SqliteDataStore(file.toFile(),log); store.load();
+        UUID source=UUID.randomUUID(), target=UUID.randomUUID(); store.setShards(source,100); store.setShards(target,20);
+        var field=SqliteDataStore.class.getDeclaredField("connection"); field.setAccessible(true);
+        Connection real=(Connection)field.get(store); boolean[] autoCommitEnabled={false};
+        var writes=new java.util.concurrent.atomic.AtomicInteger();
+        Connection broken=(Connection)java.lang.reflect.Proxy.newProxyInstance(Connection.class.getClassLoader(),
+                new Class<?>[]{Connection.class},(proxy,method,args)->{
+                    if(method.getName().equals("rollback"))throw new java.sql.SQLException("injected rollback failure");
+                    if(method.getName().equals("setAutoCommit")&&Boolean.TRUE.equals(args[0]))autoCommitEnabled[0]=true;
+                    try {
+                        Object value=method.invoke(real,args);
+                        if(method.getName().equals("prepareStatement")&&value instanceof java.sql.PreparedStatement statement)
+                            return java.lang.reflect.Proxy.newProxyInstance(java.sql.PreparedStatement.class.getClassLoader(),
+                                    new Class<?>[]{java.sql.PreparedStatement.class},(p,m,a)->{
+                                        if(m.getName().equals("executeUpdate")&&writes.incrementAndGet()==2)
+                                            throw new java.sql.SQLException("injected recipient write failure");
+                                        try{return m.invoke(statement,a);}catch(java.lang.reflect.InvocationTargetException ex){throw ex.getCause();}
+                                    });
+                        return value;
+                    } catch(java.lang.reflect.InvocationTargetException ex){throw ex.getCause();}
+                });
+        field.set(store,broken); boolean failed=false;
+        try { store.transferShards(source,target,10); } catch(IllegalStateException expected) { failed=true; }
+        check("SQLite transfer rollback failure is reported",failed);
+        check("SQLite never enables auto-commit after a failed transfer rollback",!autoCommitEnabled[0]);
+        check("SQLite abandons the failed transfer connection",field.get(store)==null&&real.isClosed());
+        failed=false; try { store.transferShards(source,target,10); } catch(IllegalStateException expected) { failed=true; }
+        check("SQLite refuses further transfers on the failed connection",failed);
+        SqliteDataStore disk=new SqliteDataStore(file.toFile(),log); disk.load();
+        eq("SQLite abandoned transfer leaves source unchanged",disk.shards(source),100L);
+        eq("SQLite abandoned transfer leaves recipient unchanged",disk.shards(target),20L);
+        disk.close(); store.close();
+    }
+
+    /** A reset failure after commit abandons the connection, but the committed reward remains successful. */
+    private static void testPostCommitResetFailure(Path file, boolean adventClaim) throws Exception {
+        Logger log=Logger.getLogger("sqlite-reset-failure-test"); log.setLevel(java.util.logging.Level.OFF);
+        SqliteDataStore store=new SqliteDataStore(file.toFile(),log); store.load();
+        UUID source=UUID.randomUUID(), target=UUID.randomUUID();
+        store.setShards(source,100); store.setShards(target,20);
+        var field=SqliteDataStore.class.getDeclaredField("connection"); field.setAccessible(true);
+        Connection real=(Connection)field.get(store);
+        Connection broken=(Connection)java.lang.reflect.Proxy.newProxyInstance(Connection.class.getClassLoader(),
+                new Class<?>[]{Connection.class},(proxy,method,args)->{
+                    if(method.getName().equals("setAutoCommit")&&Boolean.TRUE.equals(args[0]))
+                        throw new java.sql.SQLException("injected post-commit reset failure");
+                    try{return method.invoke(real,args);}catch(java.lang.reflect.InvocationTargetException ex){throw ex.getCause();}
+                });
+        field.set(store,broken);
+        boolean ok=adventClaim ? store.claimAdvent(source,2026,24,25,"christmas_hat")
+                               : store.transferShards(source,target,10);
+        String type=adventClaim ? "claim" : "transfer";
+        check("SQLite committed "+type+" stays successful despite reset failure",ok);
+        check("SQLite abandons "+type+" connection after reset failure",field.get(store)==null&&real.isClosed());
+        eq("SQLite "+type+" publishes committed source balance",store.shards(source),adventClaim?125L:90L);
+        if(adventClaim) {
+            check("SQLite committed claim publishes ownership",store.ownsCollectible(source,"christmas_hat"));
+            check("SQLite committed claim publishes its bit",(store.adventClaims(source,2026)&(1<<23))!=0);
+        } else eq("SQLite committed transfer publishes recipient balance",store.shards(target),30L);
+        boolean refused=false;
+        try { store.transferShards(source,target,1); } catch(IllegalStateException expected) { refused=true; }
+        check("SQLite refuses writes after "+type+" reset failure",refused);
+        SqliteDataStore disk=new SqliteDataStore(file.toFile(),log); disk.load();
+        eq("SQLite committed "+type+" source is durable",disk.shards(source),adventClaim?125L:90L);
+        if(adventClaim) {
+            check("SQLite committed claim ownership survives restart",disk.ownsCollectible(source,"christmas_hat"));
+            check("SQLite committed claim bit survives restart",(disk.adventClaims(source,2026)&(1<<23))!=0);
+        } else eq("SQLite committed transfer recipient is durable",disk.shards(target),30L);
+        disk.close(); store.close();
+    }
+
+    private static void testShardReadIsolation(SqliteDataStore store, UUID player) throws Exception {
+        var field=SqliteDataStore.class.getDeclaredField("lock");field.setAccessible(true);Object lock=field.get(store);
+        var pool=java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var started=new java.util.concurrent.CountDownLatch(2);
+            java.util.concurrent.Future<Long> one;
+            java.util.concurrent.Future<java.util.Map<UUID,Long>> all;
+            synchronized(lock) {
+                one=pool.submit(()->{started.countDown();return store.shards(player);});
+                all=pool.submit(()->{started.countDown();return store.shardBalances();});
+                check("SQLite shard readers started",started.await(2,java.util.concurrent.TimeUnit.SECONDS));
+                boolean blocked=false;try{one.get(150,java.util.concurrent.TimeUnit.MILLISECONDS);}catch(java.util.concurrent.TimeoutException expected){blocked=true;}
+                check("SQLite balance waits for an atomic transfer",blocked);
+                blocked=false;try{all.get(150,java.util.concurrent.TimeUnit.MILLISECONDS);}catch(java.util.concurrent.TimeoutException expected){blocked=true;}
+                check("SQLite leaderboard waits for an atomic transfer",blocked);
+            }
+            eq("SQLite balance resumes after transfer lock",one.get(2,java.util.concurrent.TimeUnit.SECONDS),100L);
+            eq("SQLite leaderboard resumes after transfer lock",all.get(2,java.util.concurrent.TimeUnit.SECONDS).get(player),100L);
+        } finally {pool.shutdownNow();}
+    }
     private static void testHighValueSale(Path file) throws Exception {
         String url="jdbc:sqlite:"+file.toAbsolutePath();
         Logger log=Logger.getLogger("sqlite-sell-test"); log.setLevel(java.util.logging.Level.OFF);

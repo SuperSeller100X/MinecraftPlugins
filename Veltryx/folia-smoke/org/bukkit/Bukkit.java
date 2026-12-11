@@ -17,6 +17,7 @@ public final class Bukkit {
     public static java.util.function.BiPredicate<Integer, Integer> testChunkOwnership;
     public static BukkitScheduler testFallback;
     public static Collection<? extends Player> testPlayers = List.of();
+    public static List<World> testWorlds = List.of();
     public static Predicate<Entity> testOwnership;
     public static GlobalRegionScheduler getGlobalRegionScheduler() { return testGlobal; }
     public static RegionScheduler getRegionScheduler() { return testRegion; }
@@ -25,6 +26,7 @@ public final class Bukkit {
     }
     public static BukkitScheduler getScheduler() { return testFallback; }
     public static Collection<? extends Player> getOnlinePlayers() { return testPlayers; }
+    public static List<World> getWorlds() { return testWorlds; }
     public static Player getPlayerExact(String name) {
         for (Player player : testPlayers) if (player.getName().equals(name)) return player;
         return null;
@@ -40,5 +42,5 @@ public final class Bukkit {
         return testCommand != null && testCommand.test(sender, command);
     }
     @Deprecated public static OfflinePlayer getOfflinePlayer(String name) { return null; }
-    public static boolean isOwnedByCurrentRegion(Entity entity) { return testOwnership.test(entity); }
+    public static boolean isOwnedByCurrentRegion(Entity entity) { return testOwnership == null || testOwnership.test(entity); }
 }

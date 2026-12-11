@@ -39,8 +39,12 @@ public final class PlatformScheduler {
     private static Method regionRun;
     private static Method asyncSchedulerGet;
     private static Method asyncRunNow;
+    private static Method paperTaskCancel;
 
-    private static boolean folia = false;
+    // Paper also exposes the region scheduler APIs; API availability is not a
+    // reliable way to identify whether the server itself is Folia.
+    private static boolean regionScheduling = false;
+    private static boolean runningFolia = false;
 
     private PlatformScheduler() {
     }
@@ -48,6 +52,12 @@ public final class PlatformScheduler {
     public static void init(JavaPlugin pl) {
         plugin = pl;
         logger = pl.getLogger();
+        try {
+            Class.forName("io.papermc.paper.threadedregions.RegionizedServer", false, PlatformScheduler.class.getClassLoader());
+            runningFolia = true;
+        } catch (ClassNotFoundException | LinkageError ignored) {
+            runningFolia = false;
+        }
         try {
             entitySchedulerGet = Player.class.getMethod("getScheduler");
             Class<?> entityScheduler =
@@ -66,10 +76,10 @@ public final class PlatformScheduler {
                     org.bukkit.plugin.Plugin.class, Consumer.class, long.class, long.class);
             globalRunDelayed = globalScheduler.getMethod("runDelayed",
                     org.bukkit.plugin.Plugin.class, Consumer.class, long.class);
-            folia = true;
+            regionScheduling = true;
         } catch (Throwable ignored) {
             globalRun = null;
-            folia = false;
+            regionScheduling = false;
         }
         try {
             regionSchedulerGet = Bukkit.class.getMethod("getRegionScheduler");
@@ -78,6 +88,11 @@ public final class PlatformScheduler {
         } catch (Throwable ignored) {
             regionSchedulerGet = null;
             regionRun = null;
+        }
+        try {
+            paperTaskCancel = Class.forName("io.papermc.paper.threadedregions.scheduler.ScheduledTask").getMethod("cancel");
+        } catch (ReflectiveOperationException | LinkageError ignored) {
+            paperTaskCancel = null;
         }
         try {
             asyncSchedulerGet = Bukkit.class.getMethod("getAsyncScheduler");
@@ -89,14 +104,14 @@ public final class PlatformScheduler {
         }
     }
 
-    /** True when running on Folia (region schedulers present). */
+    /** True on Folia, not merely on Paper exposing Folia-compatible schedulers. */
     public static boolean isFolia() {
-        return folia;
+        return runningFolia;
     }
 
     /** Runs next tick on the region owning a fixed block location (not an entity). */
     public static void runForLocation(Location location, Runnable task) {
-        if (folia) {
+        if (regionScheduling) {
             if (regionSchedulerGet == null || regionRun == null) {
                 throw new IllegalStateException("Region scheduler is unavailable");
             }
@@ -110,6 +125,69 @@ public final class PlatformScheduler {
             }
         }
         Bukkit.getScheduler().runTask(plugin, task);
+    }
+
+    /**
+     * Schedule cancellable work for a fixed region. A null result means the
+     * task was not accepted. Unlike a global fallback, this never runs world
+     * access on the wrong thread when a region scheduler fails.
+     */
+    public static Cancellable tryRunForLocationCancellable(Location location, Runnable task) {
+        if (regionScheduling) {
+            if (regionSchedulerGet == null || regionRun == null || paperTaskCancel == null) return null;
+            try {
+                Object scheduled = regionRun.invoke(regionSchedulerGet.invoke(null), plugin, location,
+                        (Consumer<Object>) ignored -> task.run());
+                return paperCancellable(scheduled);
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError ex) {
+                logger.warning("Region scheduler unavailable: " + ex.getMessage());
+                return null;
+            }
+        }
+        try {
+            org.bukkit.scheduler.BukkitTask scheduled = Bukkit.getScheduler().runTask(plugin, task);
+            return scheduled == null ? null : scheduled::cancel;
+        } catch (RuntimeException | LinkageError ex) {
+            logger.warning("Bukkit scheduler unavailable: " + ex.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Schedule cancellable player-region work. The retirement callback has the
+     * same restrictions as {@link #tryRunForPlayer(Player, Runnable, Runnable)}.
+     * A failed Folia entity scheduler never falls back to the global thread.
+     */
+    public static Cancellable tryRunForPlayerCancellable(Player player, Runnable task, Runnable retired) {
+        if (player == null || !player.isOnline()) return null;
+        if (entityRun != null && paperTaskCancel != null) {
+            try {
+                Object scheduler = entitySchedulerGet.invoke(player);
+                Object scheduled = entityRun.invoke(scheduler, plugin, (Consumer<Object>) ignored -> task.run(), retired);
+                return paperCancellable(scheduled);
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError ex) {
+                logger.warning("Entity scheduler unavailable: " + ex.getMessage());
+                if (regionScheduling) return null;
+            }
+        } else if (regionScheduling) return null;
+        try {
+            org.bukkit.scheduler.BukkitTask scheduled = Bukkit.getScheduler().runTask(plugin, task);
+            return scheduled == null ? null : scheduled::cancel;
+        } catch (RuntimeException | LinkageError ex) {
+            logger.warning("Bukkit scheduler unavailable: " + ex.getMessage());
+            return null;
+        }
+    }
+
+    private static Cancellable paperCancellable(Object scheduled) {
+        if (scheduled == null) return null;
+        Method cancel = paperTaskCancel;
+        return () -> {
+            try { cancel.invoke(scheduled); }
+            catch (ReflectiveOperationException | RuntimeException | LinkageError ex) {
+                logger.warning("Could not cancel scheduled task: " + ex.getMessage());
+            }
+        };
     }
 
     /** Runs a task on the given player's owning region thread on the next tick. */

@@ -193,6 +193,52 @@ public interface DataStore {
     /** Every stored shard balance (snapshot copies). */
     java.util.Map<UUID, Long> shardBalances();
 
+    /** Atomically persist both sides of a shard transfer; false if funds/space are insufficient. */
+    default boolean transferShards(UUID from, UUID to, long amount) {
+        throw new UnsupportedOperationException("Atomic shard transfers are unavailable");
+    }
+
+    static void validateShardTransfer(UUID from, UUID to, long amount) {
+        if (from == null || to == null || from.equals(to) || amount <= 0) throw new IllegalArgumentException("Invalid shard transfer");
+    }
+
+    /** Claimed Advent days for a player/year, with bit zero representing December 1. */
+    default int adventClaims(UUID player, int year) { return 0; }
+
+    /** Whether the player permanently owns a collectible. */
+    default boolean ownsCollectible(UUID player, String collectible) { return false; }
+
+    /** Validate persistent Advent keys before they reach either backend. */
+    static void validateAdvent(UUID player, int year, int day, long amount, String collectible) {
+        if (player == null || year < 1900 || year > 9999 || day < 1 || day > 24 || amount < 0
+                || (collectible != null && !collectible.matches("[a-z0-9_]{1,32}"))) {
+            throw new IllegalArgumentException("Invalid Advent claim");
+        }
+    }
+
+    /** Result of a guarded Advent transaction. */
+    enum AdventClaim { CLAIMED, ALREADY_CLAIMED, STALE_DATE }
+
+    /**
+     * Atomically claim one Advent day and its shard or collectible reward.
+     * Returns false if that day was already claimed. Failure must not publish
+     * either the claim or the reward. Implementations without this facility fail closed.
+     */
+    default boolean claimAdvent(UUID player, int year, int day, long shards, String collectible) {
+        throw new UnsupportedOperationException("Advent storage is unavailable");
+    }
+
+    /**
+     * As above, but check eligibility while holding the storage lock and again
+     * immediately before commit. The callback must be cheap and must not access
+     * this store. A stale check rolls back the entire claim and reward. A clock
+     * can still cross midnight after the final check as the commit completes.
+     */
+    default AdventClaim claimAdvent(UUID player, int year, int day, long shards, String collectible,
+                                    java.util.function.BooleanSupplier currentDate) {
+        throw new UnsupportedOperationException("Guarded Advent storage is unavailable");
+    }
+
     // --------------------------------------------------------------- stats
 
     /** PVP kill count of a player (0 when unknown). */

@@ -7,5 +7,6 @@ public interface OfflinePlayer {
     String getName();
     boolean isOnline();
     boolean hasPlayedBefore();
+    default long getLastLogin() { return 0L; }
     default void incrementStatistic(Statistic statistic, Material material) {}
 }

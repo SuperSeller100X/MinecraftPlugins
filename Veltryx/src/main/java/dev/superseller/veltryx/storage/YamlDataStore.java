@@ -41,6 +41,7 @@ public final class YamlDataStore implements DataStore {
     private final Object economyLock = new Object();
     private final Object marketLock = new Object();
     private final Object homeLock = new Object();
+    private final Object shardLock = new Object();
     private volatile boolean loaded;
 
     private final ConcurrentMap<UUID, Account> accounts = new ConcurrentHashMap<>();
@@ -58,6 +59,10 @@ public final class YamlDataStore implements DataStore {
     private final ConcurrentMap<String, String> homeIcons = new ConcurrentHashMap<>();
     private final ConcurrentMap<UUID, Integer> homePurchased = new ConcurrentHashMap<>();
     private final ConcurrentMap<UUID, Long> shards = new ConcurrentHashMap<>();
+    private record AdventKey(UUID owner, int year) { }
+    private record CollectibleKey(UUID owner, String id) { }
+    private final ConcurrentMap<AdventKey, Integer> advent = new ConcurrentHashMap<>();
+    private final java.util.Set<CollectibleKey> collectibles = ConcurrentHashMap.newKeySet();
     private final ConcurrentMap<UUID, long[]> stats = new ConcurrentHashMap<>();   // [kills, deaths]
 
     public YamlDataStore(File folder, Logger logger) {
@@ -224,12 +229,43 @@ public final class YamlDataStore implements DataStore {
             }
         }
 
-        shards.clear();
-        YamlConfiguration shardFile = read("shards.yml");
+        shards.clear(); advent.clear(); collectibles.clear();
+        YamlConfiguration shardFile = readShards();
         for (String uuidKey : shardFile.getKeys(false)) {
+            if (uuidKey.equals("_advent") || uuidKey.equals("_collectibles")) continue;
             UUID uuid = parseUuid(uuidKey);
-            if (uuid != null) {
-                shards.put(uuid, shardFile.getLong(uuidKey, 0L));
+            if (uuid == null || !uuid.toString().equals(uuidKey)) throw new IllegalStateException("Invalid shard owner " + uuidKey);
+            try {
+                long amount = Long.parseLong(shardFile.getString(uuidKey, ""));
+                if (amount < 0) throw new NumberFormatException("negative shard balance");
+                shards.put(uuid, amount);
+            } catch (NumberFormatException ex) { throw new IllegalStateException("Invalid shard balance for " + uuidKey, ex); }
+        }
+        ConfigurationSection claims = shardFile.getConfigurationSection("_advent");
+        if (claims == null && shardFile.getKeys(false).contains("_advent")) throw new IllegalStateException("Invalid Advent section");
+        if (claims != null) for (String ownerKey : claims.getKeys(false)) {
+            UUID owner = parseUuid(ownerKey);
+            ConfigurationSection years = claims.getConfigurationSection(ownerKey);
+            if (owner == null || !owner.toString().equals(ownerKey) || years == null) throw new IllegalStateException("Invalid Advent owner " + ownerKey);
+            for (String yearKey : years.getKeys(false)) {
+                try {
+                    int year = Integer.parseInt(yearKey), mask = Integer.parseInt(years.getString(yearKey, ""));
+                    DataStore.validateAdvent(owner, year, 1, 0L, null);
+                    if (mask < 0 || (mask & ~0xFFFFFF) != 0 || !Integer.toString(year).equals(yearKey)) throw new NumberFormatException("invalid mask/year");
+                    advent.put(new AdventKey(owner, year), mask);
+                } catch (IllegalArgumentException ex) { throw new IllegalStateException("Invalid Advent entry " + ownerKey + "/" + yearKey, ex); }
+            }
+        }
+        ConfigurationSection owned = shardFile.getConfigurationSection("_collectibles");
+        if (owned == null && shardFile.getKeys(false).contains("_collectibles")) throw new IllegalStateException("Invalid collectibles section");
+        if (owned != null) for (String ownerKey : owned.getKeys(false)) {
+            UUID owner = parseUuid(ownerKey);
+            ConfigurationSection entries = owned.getConfigurationSection(ownerKey);
+            if (owner == null || !owner.toString().equals(ownerKey) || entries == null) throw new IllegalStateException("Invalid collectible owner " + ownerKey);
+            for (String id : entries.getKeys(false)) {
+                if (!id.matches("[a-z0-9_]{1,32}") || !"true".equalsIgnoreCase(entries.getString(id, "")))
+                    throw new IllegalStateException("Invalid collectible " + ownerKey + "/" + id);
+                collectibles.add(new CollectibleKey(owner, id));
             }
         }
 
@@ -432,11 +468,10 @@ public final class YamlDataStore implements DataStore {
             catch (RuntimeException ex) { logger.log(Level.SEVERE, "Could not save market data", ex); }
         }
 
-        YamlConfiguration shardFile = new YamlConfiguration();
-        for (java.util.Map.Entry<UUID, Long> e : shards.entrySet()) {
-            shardFile.set(e.getKey().toString(), e.getValue());
+        synchronized (shardLock) {
+            try { saveShards(); }
+            catch (RuntimeException ex) { logger.log(Level.SEVERE, "Could not save shard and Advent data", ex); }
         }
-        write("shards.yml", shardFile);
 
         YamlConfiguration statsFile = new YamlConfiguration();
         for (java.util.Map.Entry<UUID, long[]> e : stats.entrySet()) {
@@ -571,17 +606,97 @@ public final class YamlDataStore implements DataStore {
 
     @Override
     public long shards(UUID uuid) {
-        return shards.getOrDefault(uuid, 0L);
+        // A failed transaction rolls its tentative balance back while holding
+        // this lock; readers must not observe that transient value.
+        synchronized (shardLock) { return shards.getOrDefault(uuid, 0L); }
     }
 
     @Override
     public void setShards(UUID uuid, long amount) {
-        shards.put(uuid, amount);
+        if (uuid == null || amount < 0) throw new IllegalArgumentException("Invalid shard balance");
+        synchronized (shardLock) { shards.put(uuid, amount); }
     }
 
     @Override
     public java.util.Map<UUID, Long> shardBalances() {
-        return new java.util.HashMap<>(shards);
+        synchronized (shardLock) { return new java.util.HashMap<>(shards); }
+    }
+
+    @Override public boolean transferShards(UUID from, UUID to, long amount) {
+        DataStore.validateShardTransfer(from, to, amount);
+        synchronized (shardLock) {
+            if (!loaded) throw new IllegalStateException("Shard data is unavailable");
+            Long oldFrom = shards.get(from), oldTo = shards.get(to);
+            long source = oldFrom == null ? 0L : oldFrom, target = oldTo == null ? 0L : oldTo;
+            if (source < amount || amount > Long.MAX_VALUE - target) return false;
+            shards.put(from, source - amount); shards.put(to, target + amount);
+            try { saveShards(); }
+            catch (RuntimeException ex) {
+                if (oldFrom == null) shards.remove(from); else shards.put(from, oldFrom);
+                if (oldTo == null) shards.remove(to); else shards.put(to, oldTo);
+                throw ex;
+            }
+            return true;
+        }
+    }
+
+    @Override public int adventClaims(UUID player, int year) {
+        synchronized (shardLock) { return advent.getOrDefault(new AdventKey(player, year), 0); }
+    }
+    @Override public boolean ownsCollectible(UUID player, String id) {
+        synchronized (shardLock) { return collectibles.contains(new CollectibleKey(player, id)); }
+    }
+    @Override public boolean claimAdvent(UUID player, int year, int day, long reward, String collectible) {
+        return claimAdvent(player, year, day, reward, collectible, () -> true) == AdventClaim.CLAIMED;
+    }
+    @Override public AdventClaim claimAdvent(UUID player, int year, int day, long reward, String collectible,
+                                              java.util.function.BooleanSupplier currentDate) {
+        DataStore.validateAdvent(player, year, day, reward, collectible);
+        java.util.Objects.requireNonNull(currentDate, "currentDate");
+        synchronized (shardLock) {
+            if (!loaded) throw new IllegalStateException("Shard data is unavailable");
+            if (!currentDate.getAsBoolean()) return AdventClaim.STALE_DATE;
+            AdventKey key = new AdventKey(player, year);
+            int before = advent.getOrDefault(key, 0), bit = 1 << (day - 1);
+            if ((before & bit) != 0) return AdventClaim.ALREADY_CLAIMED;
+            Long oldShards = shards.get(player);
+            long current = oldShards == null ? 0L : oldShards;
+            if (reward > Long.MAX_VALUE - current) throw new IllegalStateException("Shard balance limit reached");
+            CollectibleKey owned = collectible == null ? null : new CollectibleKey(player, collectible);
+            boolean added = owned != null && collectibles.add(owned);
+            advent.put(key, before | bit);
+            if (reward > 0) shards.put(player, current + reward);
+            boolean committed = false;
+            try { committed = saveShards(currentDate); }
+            finally {
+                if (!committed) {
+                    if (before == 0) advent.remove(key); else advent.put(key, before);
+                    if (oldShards == null) shards.remove(player); else shards.put(player, oldShards);
+                    if (added) collectibles.remove(owned);
+                }
+            }
+            return committed ? AdventClaim.CLAIMED : AdventClaim.STALE_DATE;
+        }
+    }
+
+    /** Shards, day claims and ownership share one atomic replacement. */
+    private void saveShards() { saveShards(() -> true); }
+    private boolean saveShards(java.util.function.BooleanSupplier currentDate) {
+        if (!loaded) throw new IllegalStateException("Shard data has not loaded safely");
+        YamlConfiguration yaml = new YamlConfiguration();
+        shards.forEach((id, value) -> yaml.set(id.toString(), value));
+        advent.forEach((key, mask) -> yaml.set("_advent." + key.owner() + "." + key.year(), mask));
+        collectibles.forEach(key -> yaml.set("_collectibles." + key.owner() + "." + key.id(), true));
+        try {
+            Files.createDirectories(folder.toPath());
+            java.nio.file.Path temp = folder.toPath().resolve("shards.yml.tmp"), target = folder.toPath().resolve("shards.yml");
+            yaml.save(temp.toFile());
+            // A long write can cross midnight. Do not publish a stale claim.
+            if (!currentDate.getAsBoolean()) { Files.deleteIfExists(temp); return false; }
+            // Claims and payouts must never be split by a non-atomic replacement.
+            Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            return true;
+        } catch (IOException | RuntimeException ex) { throw new IllegalStateException("Could not atomically persist shard/Advent data", ex); }
     }
 
     @Override
@@ -988,6 +1103,21 @@ public final class YamlDataStore implements DataStore {
         try { yaml.load(file); return yaml; }
         catch (IOException | org.bukkit.configuration.InvalidConfigurationException ex) {
             throw new IllegalStateException("Could not read homes.yml safely; restore from backup", ex);
+        }
+    }
+
+    private YamlConfiguration readShards() {
+        File file = new File(folder, "shards.yml");
+        YamlConfiguration yaml = new YamlConfiguration();
+        if (!file.exists()) return yaml;
+        try {
+            String text = Files.readString(file.toPath(), java.nio.charset.StandardCharsets.UTF_8);
+            if (dev.superseller.veltryx.util.YamlTextMerge.hasDuplicatePaths(text))
+                throw new IllegalStateException("Duplicate keys in shards.yml");
+            yaml.loadFromString(text);
+            return yaml;
+        } catch (IOException | org.bukkit.configuration.InvalidConfigurationException ex) {
+            throw new IllegalStateException("Could not read shards.yml safely; restore from backup", ex);
         }
     }
 

@@ -310,12 +310,21 @@ balances, and YAML **or** SQLite storage.
   status. See the [rank documentation](Veltryx/README.md#-ranks-rank).
 - **`/vote`** — operators create timed or manually closed polls, displayed on
   bossbars; players vote with `/vote <id> <option>`.
+- **Christmas** — `/adventcalender` (`/adventcalendar`) gives daily shard
+  rewards and unlocks a bound Christmas Hat on day 24. Yesterday's door needs
+  15 minutes online today, including day 24 catch-up on December 25. December
+  also brings a configurable `/sell` bonus and client-only snowfall outside
+  vanilla deserts. See the [Christmas event documentation](Veltryx/README.md#-christmas-event-adventcalender-collectibles)
+  for Berlin-time rules, storage and rendering limitations. The combined
+  [resource pack](Veltryx/resourcepack/README.md) contains both the hat and
+  Void Totem; hat appearance has not yet been visually verified.
 - `/bal [player]` · `/pay <player> <amount>` · `/baltop`; `/eco` retains its
   balance, pay, top and admin commands.
 - **`/sell`** — sell only items placed in the tray using explicit, editable
   per-material base prices in `sell-prices.yml`. Filled containers are returned
-  after selling eligible contents. Spawners and other custom items are
-  auction-only. `/shop`, `/store`, `/quickshop` and `/qs` are removed; the
+  after selling eligible contents. Many custom items can instead be auctioned,
+  but owner-bound collectibles cannot be traded. `/shop`, `/store`,
+  `/quickshop` and `/qs` are removed; the
   separate shard and spawner shops remain.
 - **`/bounty`** — browse player-head bounties, check a player or add money to
   their bounty. A player killer receives it; environmental and mob deaths do

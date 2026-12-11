@@ -8,6 +8,11 @@ import org.bukkit.command.CommandSender;
 /** Minimal Player with Paper's entity scheduler for the isolated Folia smoke test. */
 public interface Player extends HumanEntity, OfflinePlayer, CommandSender {
     EntityScheduler getScheduler();
+    java.util.Set<Long> getSentChunkKeys();
+    boolean isChunkSent(long key);
+    org.bukkit.WeatherType getPlayerWeather();
+    void setPlayerWeather(org.bukkit.WeatherType type);
+    void resetPlayerWeather();
     java.util.Locale locale();
     net.kyori.adventure.text.Component playerListName();
     java.util.concurrent.CompletableFuture<Boolean> teleportAsync(org.bukkit.Location location);

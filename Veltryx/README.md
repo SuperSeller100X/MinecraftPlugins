@@ -142,6 +142,55 @@ claims `/vote`, use `/veltryx:vote`. On Folia, close votes before hot-unloading
 and wait for the bars to disappear; otherwise marked stale bars are cleaned up
 on the next enable or reconnect.
 
+### 🎄 Christmas event (`/adventcalender`, `/collectibles`)
+
+- Dates use **Europe/Berlin**, independently of the server's local timezone or
+  Minecraft time. `/adventcalender` (also spelled `/adventcalendar`) opens 24
+  doors. From December 1–24, today's door is free; yesterday's requires
+  **15 minutes online today**, across sessions. Older and future doors cannot
+  be claimed. On December 25 the calendar stays open only to catch up day 24
+  under that same rule; it closes on December 26. Each door can be claimed once
+  per player per year. The day and eligibility are checked again on click.
+- Days 1–23 award **10 shards**, or **25 shards** on multiples of three.
+  Day 24 permanently unlocks the **Christmas Hat** collectible instead of
+  shards. `/collectibles` lists owned collectibles: select the hat, then
+  **Give**, to receive a UUID-bound head-slot item. Giving it again has a
+  per-player, per-collectible **10-minute** cooldown; an empty inventory slot
+  is needed. The cooldown is saved before delivery, so an exceptional delivery
+  failure may still consume it. Ownership remains after death and is not
+  restricted to December.
+- While Veltryx is enabled, bound items cannot be dropped, traded, sold,
+  auctioned, put into containers or moved to another player through normal
+  server events; valid items are retained on death. Unowned or invalid copies
+  are removed during inventory checks. As with other server-event protections,
+  plugins that ignore cancellation, external inventory editors and staff
+  commands can bypass this: test integrations on your server.
+- All December, `/sell` adds a configurable **10%** by default (`5` gives
+  5%, `0` disables it). The percentage applies to the full eligible sale,
+  rounded half-up to cents once, not to auctions or player payments. Reload
+  config changes with `/veltryx reload`.
+- December also enables a **client-only snowfall overlay** in normal worlds:
+  non-desert biome cells are presented as snowy plains, while vanilla
+  `minecraft:desert` cells remain desert. World biomes, weather and blocks are
+  not changed. Snow is shown during normal precipitation and extends an
+  observed storm visually by up to 90% of its observed duration. It does not
+  create snow layers in warm biomes; client biome colors and sounds can change.
+  Custom desert-like biomes are not automatically excluded. Set
+  `christmas.snow-enabled: false` and reload to disable this overlay and the
+  visual weather extension.
+- The overlay uses version-specific 26.3 biome packets. If unavailable, it is
+  disabled and a warning is logged. Biome restores on config reload capture
+  current data, but a hot plugin disable uses cached snapshots which may be
+  stale if another plugin changed a biome; reconnect to restore the current
+  server view. Personal-weather cleanup on Folia hot unload may also require a
+  reconnect or re-enable. Other weather or biome-packet plugins can conflict.
+  Paper packet behavior has been exercised headlessly; **visual appearance
+  and actual Folia behavior still need testing** on your server and client.
+- Host the combined **[Void Totem + Christmas Hat resource pack](resourcepack/README.md)**
+  at an HTTPS URL and set its URL and SHA-1 in `server.properties`. The hat's
+  icon and worn placement have not yet been visually verified in a 26.3 client.
+  Players without the pack do not see the custom models.
+
 ### 💰 Economy (`/eco`)
 
 Exact cent-based balances (no floating point drift), persistent across
@@ -201,7 +250,8 @@ restarts and shared by every future Veltryx module through the public
   sold as if empty.
 - Spawners, shard tools, renamed or lore-bearing items, and items with plugin
   tags, custom models, attributes or unbreakable data are not sold to the
-  server; list them in `/ah` instead. Named filled containers may still sell
+  server; many can be listed in `/ah` instead, but owner-bound collectibles
+  cannot. Named filled containers may still sell
   eligible contents because the container itself is returned. Containers with
   plugin identities or unknown block-entity data are left untouched. No
   generic test can identify every untagged third-party custom item, so audit
@@ -653,9 +703,11 @@ between players (`/shard pay`) or given by staff (`/shard give`).
 - A void rescue returns you to the last remembered grounded location in the
   current world, or that world's spawn if none is known; ensure the spawn is
   safe. A failed teleport refunds the totem in memory (not across a crash).
-- The Void Totem uses `shardtools:void_totem`. Host the updated
-  `ShardTools/resourcepack.zip`, configure the URL and SHA-1 in
-  `server.properties`, and have players accept the pack to see its model.
+- The Void Totem uses `shardtools:void_totem`. Host the combined
+  `Veltryx/resourcepack.zip`, configure its URL and SHA-1 in
+  `server.properties`, and have players accept it to see both the Void Totem
+  and Christmas Hat models. The original `ShardTools/resourcepack.zip` alone
+  does not contain the hat.
 - The weapons/tools self-destruct **24 real-time hours after purchase** —
   exactly like the ShardTools plugin — and warn you before they go.
 - `/shard toggle` turns the held tool's ability on or off (each tool
@@ -759,6 +811,8 @@ between players (`/shard pay`) or given by staff (`/shard give`).
 | `/tp <player>` | `veltryx.tp` | op |
 | `/bounty` [player [add amount]] | `veltryx.bounty` | true |
 | `/sell` | `veltryx.sell` | true |
+| `/adventcalender` (`/adventcalendar`) | `veltryx.adventcalendar` | true |
+| `/collectibles` | `veltryx.collectibles` | true |
 | `/shard` (`/shardtools`, `/st`) <balance\|pay\|top\|shop\|spawners\|toggle\|info> | `veltryx.shards` (give/set: `veltryx.shards.admin`) | true / op |
 | `/home` (`/h`) · `/homes` (`/hs`) · `/sethome` (`/sh`) · `/delhome` (`/dh`) · `/buyhome` (`/bh`) | `veltryx.home` | true |
 | `/settings` | `veltryx.settings` | true |
@@ -808,6 +862,9 @@ storage:
   type: yaml              # or "sqlite"
 economy:
   starting-balance: 100
+christmas:
+  sell-bonus-percent: 10  # 0–100; set to 5 for 5%
+  snow-enabled: true      # client-only overlay and extended visual snowfall
 anticheat:
   max-ping: 350           # skip checks above this ping
   min-tps: 18.0           # skip checks below this TPS
@@ -841,6 +898,27 @@ inject formatting).
 - `player-preferences.properties` — persistent per-player settings, including
   auction confirmation, regardless of economy storage mode. Legacy
   `quickshop-slots.properties` is no longer used.
+- Advent claim masks and collectible ownership live with shard balances in
+  `shards.yml` (YAML) or `veltryx.db` (SQLite). Back them up together with
+  player data; do not downgrade without a backup. Each claim and its reward
+  are committed together. YAML claims and shard transfers require atomic file
+  replacement; if the filesystem cannot provide it, they fail rather than
+  split a reward. Atomic replacement alone is not a power-loss durability
+  guarantee. Date checks run under the storage lock and immediately before
+  commit, though a commit already in progress can cross midnight. If SQLite
+  logs that a shard transaction failed and its connection was abandoned, stop
+  the server promptly, inspect storage and restart. The shared connection is
+  not reused; other SQLite-backed changes may also fail or remain in memory
+  only. A storage error can leave the outcome uncertain, so reconcile the
+  balances before retrying a transfer.
+- `christmas-progress.properties` stores daily online time and collectible
+  delivery cooldowns independently of the selected backend. Back it up too.
+  Live time is checkpointed every 100 ticks (about five seconds at 20 TPS) and
+  on quit/disable; a crash or
+  failed write can lose time since the last successful checkpoint. If the file
+  cannot be read, catch-up claims and collectible delivery fail closed until
+  it is repaired; current-day claims remain available. Delivery cooldowns
+  require atomic replacement. Edit or restore this file only while stopped.
 - `spawners/<uuid>.properties` — each purchased identity's type, parent link,
   location and 900 loot slots; written through separately from YAML/SQLite. The
   old mode field is read for compatibility but no longer controls behavior;
@@ -925,16 +1003,22 @@ PAPER_API_CLASSPATH="$(printf '%s:' /path/to/paper-and-dependencies/*.jar)" \
 ```
 
 These API tests do not start a live server. Use jars from a trusted
-distribution matching your server.
+distribution matching your server. To exercise the real 26.3 biome codec and
+packet constructors too, supply `NMS_SERVER_CLASSPATH` with the unpacked
+Paper server jar and its libraries, plus `PAPER_API_CLASSPATH` as above; this
+still does not launch a server.
 
-Offline consistency checks (message keys, permissions, command wiring):
+Offline consistency and combined resource-pack checks:
 
 ```bash
-cd Veltryx && python3 tools/check_consistency.py
+cd Veltryx
+python3 tools/check_consistency.py
+python3 tools/build_resourcepack.py --check
 ```
 
 The CI template at `Veltryx/.github/workflows/build.yml` runs consistency,
-offline regressions, SQLite integration and `mvn clean verify` on Temurin 25.
+resource-pack validation, offline regressions, SQLite integration and
+`mvn clean verify` on Temurin 25.
 Copy it to the repo root `.github/workflows/` to activate it; updating active
 workflows requires GitHub workflow permission.
 
