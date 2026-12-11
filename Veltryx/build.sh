@@ -52,6 +52,11 @@ find smoke -name '*.java' >target/smoke-sources.txt
 if [[ -n "${SQLITE_JDBC_JAR:-}" ]]; then
   "$JAVA_BIN" --enable-native-access=ALL-UNNAMED -cp "$OUT:$SMOKE_OUT:src/main/resources:$SQLITE_JDBC_JAR" dev.superseller.veltryx.smoke.SqliteIntegrationTest
 fi
+# Optional Paper YAML integration: the supplied real API and its dependencies
+# must precede the offline stubs. This does not start or test a Paper server.
+if [[ -n "${PAPER_YAML_CLASSPATH:-}" ]]; then
+  "$JAVA_BIN" -cp "$PAPER_YAML_CLASSPATH:$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.PaperYamlIntegrationTest
+fi
 
 VERSION="vx-0.0.7-beta"
 echo "==> assembling target/${VERSION}.jar"

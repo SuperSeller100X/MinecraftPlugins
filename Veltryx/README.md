@@ -74,6 +74,48 @@ restarts and shared by every future Veltryx module through the public
 - `/shop`, `/store`, `/quickshop` and `/qs` have been removed. The **shard
   shop and spawner shop remain** available via `/shard shop` and `/shard spawners`.
 
+#### Sell-price defaults and upgrades
+
+The bundled defaults balance natural rarity with repeatable farms and
+villager trades. For example, iron is **$0.09**, emerald **$0.75**, diamond
+**$4.00**, a totem **$4.50**, and a nether star **$20.00** per item. Diamond
+armor sold by villagers is valued below the diamonds used to craft it; the
+non-villager diamond spear and rare diamond nautilus armor retain higher
+values. Netherite equipment and the mace have bases intentionally below their
+rare ingredients to leave room for enchantment premiums; netherite equipment
+remains above diamond equipment. These are starting points, not guaranteed
+safe prices: discounts, custom loot
+and spawners, farm rates and other plugins can change returns. In particular,
+enchantments add **12% of base per total level** without a buy-price cap, and
+positive-priced items pay at least one cent. Test and tune prices against your
+own server's actual rates, especially large spawner farms.
+
+**Existing `sell-prices.yml` entries are never automatically repriced** —
+including old bundled values, customized prices and zeroes. New installations
+use the rebalanced list. On startup and `/veltryx reload`, synchronization can
+add missing bundled materials to an existing file; doing so may make a formerly
+unpriced material sellable. To keep a material disabled, set its price to
+`"0.00"` rather than deleting it. The bundled list includes non-survival
+materials, so audit it before enabling sales.
+
+To adopt the new defaults on an existing server, back up
+`plugins/Veltryx/sell-prices.yml` first. Extract the new template to a **separate**
+file, adjusting the jar path to your installed filename:
+
+```sh
+unzip -p plugins/vx-0.0.7-beta.jar sell-prices.yml > sell-prices.rebalanced.yml
+```
+
+Compare the two files and deliberately copy in the prices you want, preserving
+customizations and explicit zeroes, then run `/veltryx reload`. Replacing the
+whole existing file opts into all new defaults and discards all custom values;
+do that only if intended and after taking a backup. Custom prices from the old
+`shop.yml` are not imported. If a file uses inline maps, quoted or duplicate
+keys, invalid YAML, or another format that cannot be merged safely, Veltryx
+logs a warning and leaves it untouched; adjust it manually before retrying.
+Ordinary block mappings preserve existing values and comments. Filesystems
+without atomic replacement use a normal replacement; keep backups in either case.
+
 ### 🎯 Bounties (`/bounty`)
 
 - `/bounty` opens the paginated player-head board; `/bounty <player>` checks
@@ -615,6 +657,17 @@ dependencies it needs). This still does not run a Paper server:
 ```bash
 JAVA_BIN=/path/to/java25 SQLITE_JDBC_JAR=/absolute/path/sqlite-jdbc.jar ./build.sh
 ```
+
+To additionally test sell-price synchronization with Paper's actual YAML
+implementation, supply a classpath containing the Paper API and its YAML
+runtime dependencies (including SnakeYAML and Guava):
+
+```bash
+JAVA_BIN=/path/to/java25 PAPER_YAML_CLASSPATH='/path/paper-api.jar:/path/dependencies/*' ./build.sh
+```
+
+This exercises the API's YAML parser and file synchronization, not a live
+server. Use jars from a trusted distribution matching your server.
 
 Offline consistency checks (message keys, permissions, command wiring):
 

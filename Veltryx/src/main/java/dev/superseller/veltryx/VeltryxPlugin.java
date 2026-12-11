@@ -260,19 +260,25 @@ public final class VeltryxPlugin extends JavaPlugin {
                 java.nio.file.Files.writeString(file.toPath(), template);
                 return;
             }
-            String user = java.nio.file.Files.readString(file.toPath());
-            String merged;
+            boolean changed;
             try {
-                merged = name.equals("shop.yml")
-                        ? dev.superseller.veltryx.shop.ShopConfigMerge.merge(template, user)
-                        : dev.superseller.veltryx.util.YamlTextMerge.merge(template, user);
+                if (name.equals("sell-prices.yml")) {
+                    changed = dev.superseller.veltryx.shop.SellPriceMerge.updateFile(file.toPath(), template);
+                } else {
+                    String user = java.nio.file.Files.readString(file.toPath());
+                    String merged = switch (name) {
+                        case "shop.yml" -> dev.superseller.veltryx.shop.ShopConfigMerge.merge(template, user);
+                        default -> dev.superseller.veltryx.util.YamlTextMerge.merge(template, user);
+                    };
+                    changed = !merged.equals(user);
+                    if (changed) java.nio.file.Files.writeString(file.toPath(), merged);
+                }
             } catch (IllegalArgumentException ex) {
                 getLogger().warning("Left " + name + " untouched: " + ex.getMessage()
                         + ". Fix the file or merge new defaults manually.");
                 return;
             }
-            if (!merged.equals(user)) {
-                java.nio.file.Files.writeString(file.toPath(), merged);
+            if (changed) {
                 getLogger().info("Updated " + name + " with new default settings (your values were kept).");
             }
         } catch (java.io.IOException e) {

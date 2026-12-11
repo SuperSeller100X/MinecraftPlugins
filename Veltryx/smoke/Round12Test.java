@@ -75,6 +75,7 @@ public final class Round12Test {
         testCatalogAndSafety();
         testAdvancedCatalog();
         testMigrationAndMessages();
+        testSellPriceMigration();
         Path dir = Files.createTempDirectory("veltryx-round12-");
         try {
             testPersistence(dir);
@@ -86,6 +87,177 @@ public final class Round12Test {
         }
         System.out.println("Round 12: " + passed + " passed, " + failed + " failed.");
         if (failed > 0) System.exit(1);
+    }
+
+    private static void testSellPriceMigration() throws Exception {
+        String defaults = Files.readString(RES.resolve("sell-prices.yml"));
+        String old = "# Keep this comment\nprices: # my prices\n"
+                + "  diamond: \"19.73\" # custom, case-insensitive\n"
+                + "  STONE: \"0.00\"\n  CUSTOM_MATERIAL: \"8.12\"\n";
+        String merged = SellPriceMerge.merge(defaults, old);
+        YamlConfiguration yaml = new YamlConfiguration();
+        yaml.loadFromString(merged);
+        eq("sell upgrade keeps customized price", yaml.getString("prices.diamond"), "19.73");
+        check("sell upgrade does not add a second case variant", yaml.getString("prices.DIAMOND") == null);
+        eq("sell upgrade keeps explicit zero", yaml.getString("prices.STONE"), "0.00");
+        eq("sell upgrade keeps unknown custom key", yaml.getString("prices.CUSTOM_MATERIAL"), "8.12");
+        check("sell upgrade keeps comments", merged.contains("# Keep this comment") && merged.contains("# custom, case-insensitive"));
+        check("sell upgrade adds missing bundled material", yaml.getString("prices.IRON_INGOT") != null);
+        eq("sell upgrade is idempotent", SellPriceMerge.merge(defaults, merged), merged);
+        String oldBundled = "prices:\n  DIAMOND: \"4.00\"\n  EMERALD: \"3.50\"\n";
+        String upgraded = SellPriceMerge.merge(defaults, oldBundled);
+        yaml.loadFromString(upgraded);
+        eq("existing old default is not silently repriced", yaml.getString("prices.EMERALD"), "3.50");
+        check("old file gains new defaults", yaml.getString("prices.IRON_INGOT") != null);
+        for (String unsupported : List.of(
+                "prices: {}\n",
+                "prices: {DIAMOND: '19.73'}\n",
+                "prices: 'do not replace me'\n",
+                "prices:\n  \"DIAMOND\": '19.73'\n",
+                "\"prices\":\n  DIAMOND: '19.73'\n",
+                "prices:\n  DIAMOND: '1'\n  diamond: '2'\n",
+                "prices:\n  DIAMOND: '1'\n  DIAMOND: '2'\n",
+                "not a YAML mapping\n")) {
+            boolean refused = false;
+            try { SellPriceMerge.merge(defaults, unsupported); }
+            catch (IllegalArgumentException expected) { refused = true; }
+            check("unsafe sell upgrade is refused: " + unsupported, refused);
+        }
+        boolean inlineParent = false;
+        try { YamlTextMerge.merge("outer:\n  new: 1\n", "outer: {old: 2}\n"); }
+        catch (IllegalArgumentException expected) { inlineParent = true; }
+        check("generic merge refuses children under an inline mapping", inlineParent);
+        String fourSpaces = "prices:\n    DIAMOND: '19.73'\n    STONE: '0'\n";
+        String indented = SellPriceMerge.merge(defaults, fourSpaces);
+        check("sell merge matches four-space siblings", indented.contains("\n    IRON_INGOT: \"0.09\""));
+        eq("four-space sell merge is idempotent", SellPriceMerge.merge(defaults, indented), indented);
+        String shallow = YamlTextMerge.merge("outer:\n    old: 1\n    new:\n        nested: 2\n", "outer:\n  old: 1\n");
+        check("generic merge can reduce indentation", shallow.contains("\n  new:\n      nested: 2\n"));
+        eq("reduced indentation is idempotent", YamlTextMerge.merge("outer:\n    old: 1\n    new:\n        nested: 2\n", shallow), shallow);
+
+        Path dir = Files.createTempDirectory("veltryx-sell-sync-");
+        try {
+            Path file = dir.resolve("sell-prices.yml");
+            Files.writeString(file, old);
+            check("file synchronization adds missing prices", SellPriceMerge.updateFile(file, defaults));
+            String saved = Files.readString(file);
+            SellPrices active = new SellPrices(file);
+            SellService selling = new SellService(null, active);
+            eq("synchronized lower-case custom price is active", active.cents(Material.DIAMOND), 1973L);
+            eq("synchronized zero still disables sale", selling.unit(new ItemStack(Material.STONE)), 0L);
+            eq("newly inserted default becomes sellable", selling.unit(new ItemStack(Material.IRON_INGOT)), 9L);
+            check("repeated synchronization makes no change", !SellPriceMerge.updateFile(file, defaults));
+            eq("repeated synchronization preserves exact bytes", Files.readString(file), saved);
+            String inline = "prices: {DIAMOND: '19.73'}\n";
+            Files.writeString(file, inline);
+            boolean refused = false;
+            try { SellPriceMerge.updateFile(file, defaults); }
+            catch (IllegalArgumentException expected) { refused = true; }
+            check("inline file synchronization is refused", refused);
+            eq("refused synchronization leaves file untouched", Files.readString(file), inline);
+            try (var files = Files.list(dir)) {
+                eq("synchronization leaves no temporary file", files.count(), 1L);
+            }
+            Files.writeString(file, old);
+            Set<java.nio.file.attribute.PosixFilePermission> permissions = Set.of(
+                    java.nio.file.attribute.PosixFilePermission.OWNER_READ,
+                    java.nio.file.attribute.PosixFilePermission.OWNER_WRITE,
+                    java.nio.file.attribute.PosixFilePermission.GROUP_READ);
+            boolean posix = false;
+            try { Files.setPosixFilePermissions(file, permissions); posix = true; }
+            catch (UnsupportedOperationException ignored) { }
+            Path link = dir.resolve("linked-prices.yml");
+            boolean linked = false;
+            try { Files.createSymbolicLink(link, file.getFileName()); linked = true; }
+            catch (UnsupportedOperationException | FileSystemException | SecurityException ignored) { }
+            check("linked or ordinary file is synchronized", SellPriceMerge.updateFile(linked ? link : file, defaults));
+            if (linked) check("synchronization preserves symbolic link", Files.isSymbolicLink(link));
+            if (posix) eq("synchronization preserves POSIX permissions", Files.getPosixFilePermissions(file), permissions);
+        } finally {
+            try (var paths = Files.walk(dir)) {
+                paths.sorted(Comparator.reverseOrder()).forEach(path -> { try { Files.deleteIfExists(path); } catch (Exception ignored) { } });
+            }
+        }
+    }
+
+    private static void testRebalancedSellPrices(SellPrices prices) {
+        eq("renewable iron anchor", prices.cents(Material.IRON_INGOT), 9L);
+        eq("renewable emerald anchor", prices.cents(Material.EMERALD), 75L);
+        eq("diamond mining anchor", prices.cents(Material.DIAMOND), 400L);
+        eq("gunpowder farm anchor", prices.cents(Material.GUNPOWDER), 7L);
+        eq("sugar cane farm anchor", prices.cents(Material.SUGAR_CANE), 4L);
+        eq("moss farm anchor", prices.cents(Material.MOSS_BLOCK), 2L);
+        eq("sculk farm anchor", prices.cents(Material.SCULK), 6L);
+        eq("raid totem anchor", prices.cents(Material.TOTEM_OF_UNDYING), 450L);
+        eq("shulker farm anchor", prices.cents(Material.SHULKER_SHELL), 400L);
+        eq("wither star anchor", prices.cents(Material.NETHER_STAR), 2000L);
+        check("rare deepslate emerald ore remains worth more than ordinary ore",
+                prices.cents(Material.DEEPSLATE_EMERALD_ORE) > prices.cents(Material.EMERALD_ORE));
+        check("villager diamond armor has a sensible progression",
+                prices.cents(Material.DIAMOND_BOOTS) > prices.cents(Material.IRON_BOOTS)
+                && prices.cents(Material.DIAMOND_BOOTS) < prices.cents(Material.DIAMOND_HELMET)
+                && prices.cents(Material.DIAMOND_HELMET) < prices.cents(Material.DIAMOND_LEGGINGS)
+                && prices.cents(Material.DIAMOND_LEGGINGS) < prices.cents(Material.DIAMOND_CHESTPLATE)
+                && prices.cents(Material.DIAMOND_CHESTPLATE) < prices.cents(Material.DIAMOND));
+        eq("five enchantment levels affect the actual diamond base",
+                ItemValue.valueCents(prices.cents(Material.DIAMOND_CHESTPLATE), 0, 5, 1.0), 200L);
+        check("non-villager spear and rare nautilus armor keep exploration value",
+                prices.cents(Material.DIAMOND_SWORD) < prices.cents(Material.DIAMOND_SPEAR)
+                && prices.cents(Material.DIAMOND_SPEAR) < prices.cents(Material.DIAMOND_HORSE_ARMOR)
+                && prices.cents(Material.DIAMOND_HORSE_ARMOR) < prices.cents(Material.DIAMOND_NAUTILUS_ARMOR));
+        check("mace crafting leaves room for 20 enchantment levels",
+                ItemValue.valueCents(prices.cents(Material.MACE), 0, 20, 1.0)
+                        <= prices.cents(Material.HEAVY_CORE) + prices.cents(Material.BREEZE_ROD));
+        eq("netherite ingot anchor", prices.cents(Material.NETHERITE_INGOT), 8000L);
+        check("netherite armor progression is above diamond equipment",
+                prices.cents(Material.NETHERITE_BOOTS) > prices.cents(Material.DIAMOND_BOOTS)
+                && prices.cents(Material.NETHERITE_BOOTS) < prices.cents(Material.NETHERITE_HELMET)
+                && prices.cents(Material.NETHERITE_HELMET) < prices.cents(Material.NETHERITE_LEGGINGS)
+                && prices.cents(Material.NETHERITE_LEGGINGS) < prices.cents(Material.NETHERITE_CHESTPLATE));
+        eq("netherite chestplate base budgets for enchantments", prices.cents(Material.NETHERITE_CHESTPLATE), 2900L);
+        for (Material[] upgrade : List.of(
+                new Material[]{Material.DIAMOND_BOOTS, Material.NETHERITE_BOOTS},
+                new Material[]{Material.DIAMOND_HELMET, Material.NETHERITE_HELMET},
+                new Material[]{Material.DIAMOND_LEGGINGS, Material.NETHERITE_LEGGINGS},
+                new Material[]{Material.DIAMOND_CHESTPLATE, Material.NETHERITE_CHESTPLATE},
+                new Material[]{Material.DIAMOND_AXE, Material.NETHERITE_AXE},
+                new Material[]{Material.DIAMOND_HOE, Material.NETHERITE_HOE},
+                new Material[]{Material.DIAMOND_PICKAXE, Material.NETHERITE_PICKAXE},
+                new Material[]{Material.DIAMOND_SHOVEL, Material.NETHERITE_SHOVEL},
+                new Material[]{Material.DIAMOND_SWORD, Material.NETHERITE_SWORD},
+                new Material[]{Material.DIAMOND_SPEAR, Material.NETHERITE_SPEAR},
+                new Material[]{Material.DIAMOND_HORSE_ARMOR, Material.NETHERITE_HORSE_ARMOR},
+                new Material[]{Material.DIAMOND_NAUTILUS_ARMOR, Material.NETHERITE_NAUTILUS_ARMOR})) {
+            long ingredients = prices.cents(Material.NETHERITE_INGOT) + prices.cents(Material.NETHERITE_UPGRADE_SMITHING_TEMPLATE)
+                    + prices.cents(upgrade[0]);
+            check("netherite upgrade leaves room for 20 enchantment levels: " + upgrade[1],
+                    ItemValue.valueCents(prices.cents(upgrade[1]), 0, 20, 1.0) <= ingredients);
+        }
+        check("highly enchanted netherite boots remain below upgrade inputs at 23 levels",
+                ItemValue.valueCents(prices.cents(Material.NETHERITE_BOOTS), 0, 23, 1.0)
+                        <= prices.cents(Material.NETHERITE_INGOT) + prices.cents(Material.NETHERITE_UPGRADE_SMITHING_TEMPLATE)
+                        + prices.cents(Material.DIAMOND_BOOTS));
+        check("sulfur conversion and scarce cinnabar ordering",
+                prices.cents(Material.SULFUR) <= 4 * prices.cents(Material.SULFUR_SPIKE)
+                && prices.cents(Material.POTENT_SULFUR) <= 9 * prices.cents(Material.SULFUR)
+                && prices.cents(Material.CINNABAR) > prices.cents(Material.SULFUR));
+        check("signing a writable book does not add sale value",
+                prices.cents(Material.WRITTEN_BOOK) <= prices.cents(Material.WRITABLE_BOOK));
+        check("shell crafting does not add sale value",
+                prices.cents(Material.SHULKER_BOX) <= 2 * prices.cents(Material.SHULKER_SHELL) + prices.cents(Material.CHEST));
+        check("breeze rod conversion does not add sale value",
+                4 * prices.cents(Material.WIND_CHARGE) <= prices.cents(Material.BREEZE_ROD));
+        for (Material[] metal : List.of(
+                new Material[]{Material.IRON_NUGGET, Material.IRON_INGOT, Material.IRON_BLOCK, Material.RAW_IRON, Material.RAW_IRON_BLOCK},
+                new Material[]{Material.GOLD_NUGGET, Material.GOLD_INGOT, Material.GOLD_BLOCK, Material.RAW_GOLD, Material.RAW_GOLD_BLOCK},
+                new Material[]{Material.COPPER_NUGGET, Material.COPPER_INGOT, Material.COPPER_BLOCK, Material.RAW_COPPER, Material.RAW_COPPER_BLOCK})) {
+            long nugget = prices.cents(metal[0]), ingot = prices.cents(metal[1]), block = prices.cents(metal[2]);
+            long raw = prices.cents(metal[3]), rawBlock = prices.cents(metal[4]);
+            check("nugget/ingot conversions do not increase " + metal[1], ingot == 9 * nugget);
+            check("ingot/block conversions do not increase " + metal[2], block == 9 * ingot);
+            check("raw metal storage does not increase " + metal[3], rawBlock == 9 * raw);
+            check("smelting does not increase " + metal[3], ingot <= raw);
+        }
     }
 
     private static void testCatalogAndSafety() throws Exception {
@@ -755,6 +927,7 @@ public final class Round12Test {
     private static void testIndependentSelling(Path dir, TestWorld world, FakeScheduler scheduler, Messages messages) throws Exception {
         var prices=new SellPrices(RES.resolve("sell-prices.yml"));
         check("sell catalogue loads",prices.size()>1700);
+        testRebalancedSellPrices(prices);
         var explicit = new YamlConfiguration();
         explicit.loadFromString(Files.readString(RES.resolve("sell-prices.yml")));
         var materialPrices = explicit.getConfigurationSection("prices");

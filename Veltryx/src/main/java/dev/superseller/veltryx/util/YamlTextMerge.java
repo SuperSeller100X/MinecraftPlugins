@@ -2,9 +2,11 @@ package dev.superseller.veltryx.util;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -17,21 +19,32 @@ import java.util.regex.Pattern;
  * exactly as it was ("keep my configs"). Comment lines that belong to new
  * keys are copied along, and the operation is idempotent.
  *
- * <p>Limitations (fine for Veltryx's config/message files): single-line
- * {@code key: value} entries, sections ({@code key:}) and {@code #} comments;
- * no multi-line block scalars ({@code |}, {@code >}).
+ * <p>Limitations: single-line {@code key: value} entries, block sections
+ * ({@code key:}) and {@code #} comments; no multi-line block scalars
+ * ({@code |}, {@code >}). Adding children below an inline value is refused
+ * instead of producing invalid YAML.
  *
  * <p>This class is pure (no Bukkit) so it can be unit tested offline.
  */
 public final class YamlTextMerge {
 
     private static final Pattern KEY_LINE = Pattern.compile("^(\\s*)([A-Za-z0-9_.\\-]+):(?:\\s.*)?$");
+    private static final Pattern SECTION_LINE = Pattern.compile("^\\s*[A-Za-z0-9_.\\-]+:\\s*(?:#.*)?$");
 
     /** One key/section line with its full path and attached comment start. */
     private record Node(int indent, String path, int line, int commentStart) {
     }
 
     private YamlTextMerge() {
+    }
+
+    /** Detect duplicate simple-key paths before a YAML parser collapses them. */
+    public static boolean hasDuplicatePaths(String text) {
+        Set<String> seen = new HashSet<>();
+        for (Node node : parseNodes(text.split("\\n", -1))) {
+            if (!seen.add(node.path())) return true;
+        }
+        return false;
     }
 
     /**
@@ -85,6 +98,9 @@ public final class YamlTextMerge {
             int dot = node.path().lastIndexOf('.');
             String parentPath = dot < 0 ? null : node.path().substring(0, dot);
             boolean rootAppend = parentPath == null || !userPathLine.containsKey(parentPath);
+            if (!rootAppend && !SECTION_LINE.matcher(userLines[userPathLine.get(parentPath)]).matches()) {
+                throw new IllegalArgumentException("cannot add keys beneath the inline value at " + parentPath);
+            }
             int parentIndent = rootAppend ? -1 : indentOf(userLines[userPathLine.get(parentPath)]);
             blocks.add(new Block(start, end, parentPath, parentIndent, rootAppend));
         }
@@ -109,6 +125,13 @@ public final class YamlTextMerge {
                 int parentIndent = indentOf(userLines[parentLine]);
                 int defaultParentIndent = defaultParentIndent(nodes, block.parentPath());
                 delta = parentIndent - defaultParentIndent;
+                // YAML permits different indentation widths. Match existing
+                // siblings, not just the parent's position in each document.
+                int userChildIndent = directChildIndent(userNodes, block.parentPath());
+                int defaultChildIndent = directChildIndent(nodes, block.parentPath());
+                if (userChildIndent >= 0 && defaultChildIndent >= 0) {
+                    delta = userChildIndent - defaultChildIndent;
+                }
                 insertAt = Math.min(sectionEnd(userLines, parentLine, parentIndent), appendIndex);
             }
             List<String> lines = new ArrayList<>();
@@ -117,8 +140,9 @@ public final class YamlTextMerge {
             }
             for (int n = block.start(); n < block.end(); n++) {
                 String line = defaultLines[n];
-                if (delta > 0 && !line.trim().isEmpty()) {
-                    line = " ".repeat(delta) + line;
+                if (!line.trim().isEmpty()) {
+                    if (delta > 0) line = " ".repeat(delta) + line;
+                    else if (delta < 0) line = line.substring(Math.min(-delta, indentOf(line)));
                 }
                 lines.add(line);
             }
@@ -216,6 +240,28 @@ public final class YamlTextMerge {
             }
         }
         return 0;
+    }
+
+    /** Indentation of the first recognized immediate child of a mapping. */
+    private static int directChildIndent(List<Node> nodes, String parentPath) {
+        int parentIndent = -1;
+        for (Node node : nodes) {
+            if (node.path().equals(parentPath)) {
+                parentIndent = node.indent();
+                break;
+            }
+        }
+        // Dots can also be literal characters in a root-level key. Only a
+        // physically nested node establishes a mapping's indentation width.
+        if (parentIndent < 0) return -1;
+        String prefix = parentPath + ".";
+        for (Node node : nodes) {
+            if (node.indent() > parentIndent && node.path().startsWith(prefix)
+                    && node.path().indexOf('.', prefix.length()) < 0) {
+                return node.indent();
+            }
+        }
+        return -1;
     }
 
     private static int indentOf(String line) {
