@@ -5,6 +5,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
@@ -27,11 +29,12 @@ import dev.superseller.veltryx.util.Txt;
 
 /** A deposit tray: the gray panes are placeholders, not sellable items. */
 public final class SellGui implements Listener {
+    private static final Logger LOG = Logger.getLogger(SellGui.class.getName());
     private static final int INPUTS = 45, CONFIRM = 49;
     public static final class Holder implements InventoryHolder {
         final UUID owner;
         final ItemStack[] deposited = new ItemStack[INPUTS];
-        boolean returned;
+        volatile boolean finished;
         Inventory inventory;
         Holder(UUID owner) { this.owner = owner; }
         @Override public Inventory getInventory() { return inventory; }
@@ -47,12 +50,13 @@ public final class SellGui implements Listener {
         PlatformScheduler.runForPlayer(player, () -> {
             if (!player.hasPermission("veltryx.sell")) { messages.send(player, "general.no-permission"); return; }
             Holder h = new Holder(player.getUniqueId());
-            Inventory inv = Bukkit.createInventory(h, 54, Txt.legacy("§8Sell items")); h.inventory = inv;
+            Inventory inv = Bukkit.createInventory(h, 54, Txt.legacy("§8Sell items §7(close to sell)")); h.inventory = inv;
             for (int i = 0; i < INPUTS; i++) renderSlot(h, i);
             for (int i = INPUTS; i < 54; i++) inv.setItem(i, ShopItems.icon("GRAY_STAINED_GLASS_PANE", "§8 ", List.of()));
             inv.setItem(CONFIRM, ShopItems.icon("LIME_STAINED_GLASS_PANE", "§aSell deposited items",
-                    List.of("§7Put items in the gray slots above.", "§7Sell prices, enchantments and wear determine value.",
-                            "§7Eligible contents sell; containers return.", "§7Named/custom items and spawners belong in /ah.", "§eClick to sell")));
+                    List.of("§7Put items in the gray slots above.", "§7Click here or close the tray to sell.",
+                            "§7Sell prices, enchantments and wear determine value.",
+                            "§7Eligible contents sell; containers return.", "§7Named/custom items and spawners belong in /ah.", "§eClick to sell now")));
             player.openInventory(inv);
             open.put(player.getUniqueId(), h);
         });
@@ -74,7 +78,7 @@ public final class SellGui implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onClick(InventoryClickEvent event) {
         if (!(event.getInventory().getHolder() instanceof Holder h) || !(event.getWhoClicked() instanceof Player p)) return;
-        if (!h.owner.equals(p.getUniqueId()) || h.returned) { event.setCancelled(true); return; }
+        if (!h.owner.equals(p.getUniqueId()) || h.finished) { event.setCancelled(true); return; }
         if (event.getAction() == InventoryAction.COLLECT_TO_CURSOR || event.getClick() == ClickType.DOUBLE_CLICK) {
             event.setCancelled(true); return;
         }
@@ -93,7 +97,7 @@ public final class SellGui implements Listener {
         }
         event.setCancelled(true);
         int slot = event.getSlot();
-        if (slot == CONFIRM) { sell(p, h); return; }
+        if (slot == CONFIRM) { sell(p, h, false); return; }
         if (slot < 0 || slot >= INPUTS) return;
         ItemStack current = h.deposited[slot];
         if (event.isShiftClick()) {
@@ -144,10 +148,12 @@ public final class SellGui implements Listener {
         }
         return left;
     }
-    private void sell(Player player, Holder h) {
-        if (!player.hasPermission("veltryx.sell")) { messages.send(player, "general.no-permission"); return; }
+    private void sell(Player player, Holder h, boolean closing) {
         List<ItemStack> deposited = new ArrayList<>();
         for (ItemStack stack : h.deposited) if (!empty(stack)) deposited.add(stack);
+        // Closing an empty tray is not an attempted sale and should be silent.
+        if (closing && deposited.isEmpty()) return;
+        if (!player.hasPermission("veltryx.sell")) { messages.send(player, "general.no-permission"); return; }
         String singleItem = deposited.size() == 1 ? PriceTable.displayName(deposited.get(0).getType().name()) : "";
         if (sellService != null) {
             SellService.Result result = sellService.sell(player, deposited);
@@ -156,7 +162,7 @@ public final class SellGui implements Listener {
             else if (deposited.isEmpty()) messages.send(player, "shop.nothing");
             else if ("sell.nothing-sellable".equals(result.failKey())) messages.send(player, "sell.nothing-sellable");
             else messages.send(player, result.failKey());
-            for (int i = 0; i < INPUTS; i++) renderSlot(h, i);
+            if (!closing) for (int i = 0; i < INPUTS; i++) renderSlot(h, i);
             return;
         }
         ShopService.SellResult result = shop.sellDeposited(player, deposited);
@@ -170,7 +176,7 @@ public final class SellGui implements Listener {
         else if (shop.prices().size() == 0) messages.send(player, "shop.unavailable");
         else if ("shop.transaction-error".equals(result.failKey())) messages.send(player, "shop.transaction-error");
         else messages.send(player, "shop.no-sell");
-        for (int i = 0; i < INPUTS; i++) renderSlot(h, i);
+        if (!closing) for (int i = 0; i < INPUTS; i++) renderSlot(h, i);
     }
     @EventHandler public void onDrag(InventoryDragEvent event) {
         if (!(event.getView().getTopInventory().getHolder() instanceof Holder)) return;
@@ -178,21 +184,32 @@ public final class SellGui implements Listener {
     }
     @EventHandler public void onClose(InventoryCloseEvent event) {
         if (event.getInventory().getHolder() instanceof Holder h && event.getPlayer() instanceof Player p
-                && h.owner.equals(p.getUniqueId())) returnItems(p, h);
+                && h.owner.equals(p.getUniqueId())) finish(p, h);
     }
     @EventHandler public void onQuit(PlayerQuitEvent event) {
         Holder h = open.get(event.getPlayer().getUniqueId());
-        if (h != null) returnItems(event.getPlayer(), h);
+        if (h != null) finish(event.getPlayer(), h);
     }
-    private void returnItems(Player player, Holder h) {
-        if (h.returned) return;
-        h.returned = true; open.remove(h.owner, h);
-        for (int i = 0; i < INPUTS; i++) {
-            ItemStack stack = h.deposited[i]; h.deposited[i] = null;
-            if (empty(stack)) continue;
-            for (ItemStack left : player.getInventory().addItem(stack).values()) {
-                var drop = player.getWorld().dropItemNaturally(player.getLocation(), left);
-                if (drop != null) { drop.setOwner(h.owner); drop.setUnlimitedLifetime(true); }
+    /** Settle once even when both close and quit fire, then return what remains. */
+    private void finish(Player player, Holder h) {
+        synchronized (h) {
+            if (h.finished) return;
+            h.finished = true;
+        }
+        // A late close of an older tray must not untrack a newer one.
+        open.remove(h.owner, h);
+        try {
+            sell(player, h, true);
+        } catch (RuntimeException ex) {
+            LOG.log(Level.SEVERE, "Closed-tray settlement encountered an error; returning any remaining items", ex);
+        } finally {
+            for (int i = 0; i < INPUTS; i++) {
+                ItemStack stack = h.deposited[i]; h.deposited[i] = null;
+                if (empty(stack)) continue;
+                for (ItemStack left : player.getInventory().addItem(stack).values()) {
+                    var drop = player.getWorld().dropItemNaturally(player.getLocation(), left);
+                    if (drop != null) { drop.setOwner(h.owner); drop.setUnlimitedLifetime(true); }
+                }
             }
         }
     }

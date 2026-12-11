@@ -104,7 +104,12 @@ public final class Round12Test {
         eq("sell upgrade keeps unknown custom key", yaml.getString("prices.CUSTOM_MATERIAL"), "8.12");
         check("sell upgrade keeps comments", merged.contains("# Keep this comment") && merged.contains("# custom, case-insensitive"));
         check("sell upgrade adds missing bundled material", yaml.getString("prices.IRON_INGOT") != null);
+        eq("sell upgrade adds a missing sand price", yaml.getString("prices.SAND"), "35.00");
+        eq("sell upgrade adds a missing red sand price", yaml.getString("prices.RED_SAND"), "35.00");
         eq("sell upgrade is idempotent", SellPriceMerge.merge(defaults, merged), merged);
+        String disabledSand = "prices:\n  SAND: \"0.00\"\n";
+        yaml.loadFromString(SellPriceMerge.merge(defaults, disabledSand));
+        eq("an intentionally disabled sand price is preserved", yaml.getString("prices.SAND"), "0.00");
         String oldBundled = "prices:\n  DIAMOND: \"4.00\"\n  EMERALD: \"0.75\"\n"
                 + "  SUGAR_CANE: \"0.04\"\n  ELYTRA: \"120.00\"\n  SPAWNER: \"1000.00\"\n";
         String upgraded = SellPriceMerge.merge(defaults, oldBundled);
@@ -156,6 +161,8 @@ public final class Round12Test {
             eq("synchronized lower-case custom price is active", active.cents(Material.DIAMOND), 1973L);
             eq("synchronized zero still disables sale", selling.unit(new ItemStack(Material.STONE)), 0L);
             eq("newly inserted default becomes sellable", selling.unit(new ItemStack(Material.IRON_INGOT)), 7200L);
+            eq("sand added by synchronization is sellable", selling.unit(new ItemStack(Material.SAND)), 3500L);
+            eq("red sand added by synchronization is sellable", selling.unit(new ItemStack(Material.RED_SAND)), 3500L);
             check("repeated synchronization makes no change", !SellPriceMerge.updateFile(file, defaults));
             eq("repeated synchronization preserves exact bytes", Files.readString(file), saved);
             String inline = "prices: {DIAMOND: '19.73'}\n";
@@ -196,6 +203,8 @@ public final class Round12Test {
         eq("diamond mining anchor", prices.cents(Material.DIAMOND), 425000L);
         eq("gunpowder farm anchor", prices.cents(Material.GUNPOWDER), 5800L);
         eq("sugar cane farm anchor", prices.cents(Material.SUGAR_CANE), 1850L);
+        eq("ordinary sand has an explicit sell price", prices.cents(Material.SAND), 3500L);
+        eq("red sand has an explicit sell price", prices.cents(Material.RED_SAND), 3500L);
         eq("moss farm anchor", prices.cents(Material.MOSS_BLOCK), 1250L);
         eq("sculk farm anchor", prices.cents(Material.SCULK), 5250L);
         eq("raid totem anchor", prices.cents(Material.TOTEM_OF_UNDYING), 390000L);
@@ -604,6 +613,7 @@ public final class Round12Test {
         check("shipped templates use valid green tag", !Files.readString(RES.resolve("messages.yml")).contains("<lime>"));
         check("reload falls back to bundled new message", text(messages.render("settings.updated")).contains("is now"));
         check("reload falls back for older missing key", !text(messages.render("shards.pay-sent")).contains("Missing message"));
+        check("sell failure explains that prices can be missing or disabled", text(messages.render("sell.nothing-sellable")).contains("missing or zero prices"));
         YamlConfiguration bundled = YamlConfiguration.loadConfiguration(Files.newBufferedReader(RES.resolve("messages.yml")));
         int loadedMessages = 0;
         for (String key : bundled.getKeys(true)) if (bundled.isString(key)) {
@@ -931,6 +941,7 @@ public final class Round12Test {
         check("GUI phantom setting survives restart", prefsRestart.get(state.id).phantomsDisabled());
         testBounties(dir, world, scheduler, messages);
         testIndependentSelling(dir, world, scheduler, messages);
+        testAutoSellOnClose(dir, scheduler, messages);
         testNewAuction(dir, world, scheduler, messages, plugin);
     }
 
@@ -1029,6 +1040,10 @@ public final class Round12Test {
         PlayerState player=new PlayerState(world.proxy,"SellerNew");BalanceData balances=new BalanceData();
         EconomyService economy=new EconomyService(balances.proxy,new VeltryxConfig(new YamlConfiguration()));
         SellService service=new SellService(economy,prices);
+        for (Material material : Material.values()) {
+            if (material.isItem() && !material.isLegacy() && !material.isAir() && material != Material.SPAWNER)
+                check("plain stubbed item can be valued for sale: " + material, service.unit(new ItemStack(material)) > 0);
+        }
         ItemStack diamond=new ItemStack(Material.DIAMOND,3), stone=new ItemStack(Material.STONE,2);
         ItemStack filled=new ItemStack(Material.BUNDLE); BundleMeta bm=(BundleMeta)filled.getItemMeta();
         bm.displayName(new StubComponent("My named bag"));bm.addItem(diamond);bm.addItem(stone);filled.setItemMeta(bm);
@@ -1217,6 +1232,166 @@ public final class Round12Test {
             var followingSale=partialService.sell(player.proxy,List.of(new ItemStack(Material.DIAMOND),new ItemStack(Material.STONE)));
             eq("following sale uses newly loaded prices",followingSale.earned(),BigInteger.valueOf(3000));
         } finally { priceLog.setLevel(oldLevel); }
+    }
+
+    private static void depositForClose(SellGui gui, PlayerState player, int slot) {
+        Click click = new Click(player.open, player.inventory, player.proxy, slot, false, true);
+        gui.onClick(click);
+        check("tray accepts a shift deposit", click.cancelled && player.inventory.getItem(slot) == null);
+    }
+
+    private static void testAutoSellOnClose(Path dir, FakeScheduler scheduler, Messages messages) throws Exception {
+        TestWorld world = new TestWorld();
+        BalanceData data = new BalanceData();
+        EconomyService economy = new EconomyService(data.proxy, new VeltryxConfig(new YamlConfiguration()));
+        // Even an administrator's positive spawner price must not make it sellable.
+        Path priceFile = dir.resolve("close-sell-prices.yml");
+        String configured = Files.readString(RES.resolve("sell-prices.yml"))
+                .replace("  SPAWNER: \"0.00\"", "  SPAWNER: \"1000000.00\"");
+        Files.writeString(priceFile, configured);
+        SellPrices prices = new SellPrices(priceFile);
+        SellService service = new SellService(economy, prices);
+        SellGui gui = new SellGui(service, messages);
+        long sand = prices.cents(Material.SAND), redSand = prices.cents(Material.RED_SAND), gravel = prices.cents(Material.GRAVEL);
+        eq("plain sand has a sellable unit value", service.unit(new ItemStack(Material.SAND)), sand);
+        eq("plain red sand has a sellable unit value", service.unit(new ItemStack(Material.RED_SAND)), redSand);
+
+        PlayerState mixed = new PlayerState(world.proxy, "CloseMixed");
+        gui.open(mixed.proxy); scheduler.drain();
+        check("the sell tray warns that closing sells", loreContains(mixed.open.getItem(49), "close the tray to sell"));
+        mixed.inventory.setItem(0, new ItemStack(Material.SAND, 64));
+        mixed.inventory.setItem(1, new ItemStack(Material.RED_SAND, 7));
+        mixed.inventory.setItem(2, new ItemStack(Material.GRAVEL, 2));
+        mixed.inventory.setItem(3, new ItemStack(Material.SPAWNER));
+        ItemStack named = new ItemStack(Material.DIAMOND);
+        ItemMeta namedMeta = named.getItemMeta(); namedMeta.displayName(new StubComponent("Keep this")); named.setItemMeta(namedMeta);
+        mixed.inventory.setItem(4, named.clone());
+        mixed.inventory.setItem(10, new ItemStack(Material.IRON_INGOT, 6)); // never deposited
+        for (int i = 0; i < 5; i++) depositForClose(gui, mixed, i);
+        Inventory mixedTray = mixed.open;
+        PlayerState stranger = new PlayerState(world.proxy, "Stranger");
+        gui.onClose(new Close(mixedTray, stranger.proxy));
+        eq("another player's close cannot settle the tray", economy.getBalanceExact(mixed.id), BigInteger.ZERO);
+        Close closeMixed = new Close(mixedTray, mixed.proxy);
+        gui.onClose(closeMixed);
+        BigInteger mixedValue = BigInteger.valueOf(sand * 64 + redSand * 7 + gravel * 2);
+        eq("close sells sand, red sand and gravel for their exact prices", economy.getBalanceExact(mixed.id), mixedValue);
+        eq("sold sand is not returned", mixed.inventory.count(Material.SAND), 0);
+        eq("sold red sand is not returned", mixed.inventory.count(Material.RED_SAND), 0);
+        eq("sold gravel is not returned", mixed.inventory.count(Material.GRAVEL), 0);
+        eq("a spawner is returned despite a positive configured price", mixed.inventory.count(Material.SPAWNER), 1);
+        check("a named item is returned intact", mixed.inventory.last(Material.DIAMOND).isSimilar(named));
+        eq("items outside the tray are not sold", mixed.inventory.count(Material.IRON_INGOT), 6);
+        check("automatic sale sends a receipt", mixed.messages.stream().anyMatch(m -> m.contains("Sold your items")));
+        gui.onClose(closeMixed); gui.onQuit(new Quit(mixed.proxy));
+        eq("repeated close and quit never pay twice", economy.getBalanceExact(mixed.id), mixedValue);
+        eq("repeated close never returns the spawner twice", mixed.inventory.count(Material.SPAWNER), 1);
+
+        PlayerState empty = new PlayerState(world.proxy, "CloseEmpty");
+        gui.open(empty.proxy); scheduler.drain(); int emptyMessages = empty.messages.size();
+        gui.onClose(new Close(empty.open, empty.proxy));
+        eq("closing an empty tray is silent", empty.messages.size(), emptyMessages);
+        eq("closing an empty tray does not credit money", economy.getBalanceExact(empty.id), BigInteger.ZERO);
+
+        PlayerState manual = new PlayerState(world.proxy, "ConfirmThenClose");
+        gui.open(manual.proxy); scheduler.drain();
+        manual.inventory.setItem(0, new ItemStack(Material.SAND, 3)); depositForClose(gui, manual, 0);
+        gui.onClick(new Click(manual.open, manual.open, manual.proxy, 49, false, false));
+        eq("manual confirm still sells immediately", economy.getBalanceExact(manual.id), BigInteger.valueOf(sand * 3));
+        manual.inventory.setItem(1, new ItemStack(Material.SAND, 2)); depositForClose(gui, manual, 1);
+        gui.onClose(new Close(manual.open, manual.proxy));
+        eq("close sells only items added after confirmation", economy.getBalanceExact(manual.id), BigInteger.valueOf(sand * 5));
+
+        PlayerState quitter = new PlayerState(world.proxy, "CloseQuit");
+        gui.open(quitter.proxy); scheduler.drain();
+        quitter.inventory.setItem(0, new ItemStack(Material.SAND, 5)); depositForClose(gui, quitter, 0);
+        Inventory quitTray = quitter.open; quitter.online = false;
+        gui.onQuit(new Quit(quitter.proxy)); gui.onClose(new Close(quitTray, quitter.proxy));
+        eq("quit settles once even if close arrives afterwards", economy.getBalanceExact(quitter.id), BigInteger.valueOf(sand * 5));
+        eq("quit does not return sold items", quitter.inventory.count(Material.SAND), 0);
+
+        PlayerState stale = new PlayerState(world.proxy, "CloseStale");
+        gui.open(stale.proxy); scheduler.drain();
+        stale.inventory.setItem(0, new ItemStack(Material.SAND, 2)); depositForClose(gui, stale, 0);
+        Inventory olderTray = stale.open;
+        gui.open(stale.proxy); scheduler.drain();
+        stale.inventory.setItem(1, new ItemStack(Material.SAND, 3)); depositForClose(gui, stale, 1);
+        Inventory newerTray = stale.open;
+        gui.onClose(new Close(olderTray, stale.proxy));
+        gui.onQuit(new Quit(stale.proxy)); gui.onClose(new Close(newerTray, stale.proxy));
+        eq("a late old close does not untrack the newer tray", economy.getBalanceExact(stale.id), BigInteger.valueOf(sand * 5));
+
+        PlayerState revoked = new PlayerState(world.proxy, "CloseRevoked");
+        gui.open(revoked.proxy); scheduler.drain();
+        revoked.inventory.setItem(0, new ItemStack(Material.SAND, 4)); depositForClose(gui, revoked, 0);
+        revoked.allowSell = false;
+        gui.onClose(new Close(revoked.open, revoked.proxy));
+        eq("closing after permission is revoked does not sell", economy.getBalanceExact(revoked.id), BigInteger.ZERO);
+        eq("permission failure returns the deposited items", revoked.inventory.count(Material.SAND), 4);
+
+        PlayerState failed = new PlayerState(world.proxy, "CloseFailed");
+        gui.open(failed.proxy); scheduler.drain();
+        failed.inventory.setItem(0, new ItemStack(Material.SAND, 8)); depositForClose(gui, failed, 0);
+        Inventory failedTray = failed.open; data.failNextBalance = true;
+        Logger serviceLog = Logger.getLogger(SellService.class.getName()); var serviceLevel = serviceLog.getLevel();
+        serviceLog.setLevel(java.util.logging.Level.OFF);
+        try { gui.onClose(new Close(failedTray, failed.proxy)); }
+        finally { serviceLog.setLevel(serviceLevel); }
+        eq("failed credit on close pays nothing", economy.getBalanceExact(failed.id), BigInteger.ZERO);
+        eq("failed credit returns all items", failed.inventory.count(Material.SAND), 8);
+        gui.onClose(new Close(failedTray, failed.proxy));
+        eq("failed settlement is not retried or returned twice", failed.inventory.count(Material.SAND), 8);
+
+        PlayerState container = new PlayerState(world.proxy, "CloseContainer");
+        ItemStack bag = new ItemStack(Material.BUNDLE); BundleMeta bagMeta = (BundleMeta) bag.getItemMeta();
+        bagMeta.displayName(new StubComponent("My bag")); bagMeta.addItem(new ItemStack(Material.SAND, 5));
+        bagMeta.addItem(new ItemStack(Material.SPAWNER)); bag.setItemMeta(bagMeta);
+        gui.open(container.proxy); scheduler.drain();
+        container.inventory.setItem(0, bag); depositForClose(gui, container, 0);
+        gui.onClose(new Close(container.open, container.proxy));
+        eq("closing sells eligible contents of a container", economy.getBalanceExact(container.id), BigInteger.valueOf(sand * 5));
+        ItemStack returnedBag = container.inventory.last(Material.BUNDLE);
+        check("container itself is returned with its name", returnedBag != null && text(returnedBag.getItemMeta().displayName()).equals("My bag"));
+        List<ItemStack> contents = ((BundleMeta)returnedBag.getItemMeta()).getItems();
+        check("unsellable spawner stays in the returned container", contents.size() == 1 && contents.get(0).getType() == Material.SPAWNER);
+
+        PlayerState full = new PlayerState(world.proxy, "CloseFull");
+        gui.open(full.proxy); scheduler.drain();
+        full.inventory.setItem(0, bag.clone()); depositForClose(gui, full, 0); full.inventory.capacity = 0;
+        gui.onClose(new Close(full.open, full.proxy));
+        eq("a container sale without room pays nothing", economy.getBalanceExact(full.id), BigInteger.ZERO);
+        check("full inventory drops the original filled container intact", world.dropped != null
+                && ((BundleMeta)world.dropped.getItemMeta()).getItems().size() == 2);
+        eq("overflow drop is owner-locked", world.dropOwner, full.id);
+        check("overflow drop does not expire", world.unlimitedDrop);
+
+        PlayerState notify = new PlayerState(world.proxy, "CloseNotify");
+        gui.open(notify.proxy); scheduler.drain();
+        notify.inventory.setItem(0, new ItemStack(Material.SAND, 2)); notify.inventory.setItem(1, new ItemStack(Material.SPAWNER));
+        depositForClose(gui, notify, 0); depositForClose(gui, notify, 1);
+        notify.failNextMessage = true;
+        Logger guiLog = Logger.getLogger(SellGui.class.getName()); var guiLevel = guiLog.getLevel();
+        guiLog.setLevel(java.util.logging.Level.OFF);
+        try { gui.onClose(new Close(notify.open, notify.proxy)); }
+        finally { guiLog.setLevel(guiLevel); }
+        eq("notification failure does not undo or repeat a committed sale", economy.getBalanceExact(notify.id), BigInteger.valueOf(sand * 2));
+        eq("notification failure still returns protected items", notify.inventory.count(Material.SPAWNER), 1);
+
+        Path partialFile = dir.resolve("close-partial-prices.yml");
+        Files.writeString(partialFile, "prices:\n  SAND: \"0.00\"\n  DIAMOND: \"4.00\"\n");
+        Logger priceLog = Logger.getLogger(SellPrices.class.getName()); var priceLevel = priceLog.getLevel();
+        priceLog.setLevel(java.util.logging.Level.OFF);
+        SellPrices partial;
+        try { partial = new SellPrices(partialFile); } finally { priceLog.setLevel(priceLevel); }
+        SellGui partialGui = new SellGui(new SellService(economy, partial), messages);
+        PlayerState disabled = new PlayerState(world.proxy, "CloseDisabled");
+        partialGui.open(disabled.proxy); scheduler.drain();
+        disabled.inventory.setItem(0, new ItemStack(Material.SAND, 2)); disabled.inventory.setItem(1, new ItemStack(Material.GRAVEL, 3));
+        depositForClose(partialGui, disabled, 0); depositForClose(partialGui, disabled, 1);
+        partialGui.onClose(new Close(disabled.open, disabled.proxy));
+        eq("zero or missing prices are not overridden on close", economy.getBalanceExact(disabled.id), BigInteger.ZERO);
+        eq("explicitly disabled sand is returned", disabled.inventory.count(Material.SAND), 2);
+        eq("unpriced gravel is returned", disabled.inventory.count(Material.GRAVEL), 3);
     }
 
     private static void testNewAuction(Path dir, TestWorld world, FakeScheduler scheduler, Messages messages, FakePlugin plugin) throws Exception {
@@ -3172,7 +3347,7 @@ public final class Round12Test {
                 if(slot<0) accept=0;
                 if(accept>0) { stack.setAmount(accept); items[slot]=stack; if(capacity!=Integer.MAX_VALUE) capacity-=accept;
                     if(failAddAfterInsert) {failAddAfterInsert=false; throw new IllegalStateException("simulated partial delivery failure");} }
-                if(accept<amount) left.put(j,new ItemStack(stack.getType(),amount-accept));
+                if(accept<amount) { ItemStack remainder=stack.clone(); remainder.setAmount(amount-accept); left.put(j,remainder); }
             }
             return left;
         }
@@ -3221,7 +3396,7 @@ public final class Round12Test {
         io.papermc.paper.math.Position signPosition; org.bukkit.block.TileState lastTileUpdate; int tileUpdates;
         final List<String> messages=new ArrayList<>();
         boolean allowHome=true, allowShop=true, allowSell=true, allowShard=true, allowAh=true, allowOrder=true, allowSettings=true, signOpened, inWater, inRain, teleportSuccess=true, online=true;
-        boolean active, sneaking, vehicle, onGround, externalCooldown, dead;
+        boolean active, sneaking, vehicle, onGround, externalCooldown, dead, failNextMessage;
         Location locationOverride; World worldOverride; final Set<org.bukkit.permissions.PermissionAttachmentInfo> permissions = new HashSet<>();
         EquipmentSlot activeHand, damagedHand; ItemStack activeItem; GameMode gameMode=GameMode.SURVIVAL;
         org.bukkit.util.Vector velocity=new org.bukkit.util.Vector(0,0,0);
@@ -3236,7 +3411,7 @@ public final class Round12Test {
             return switch(m.getName()) {
                 case "getUniqueId" -> id; case "getName" -> name; case "isOnline" -> online;
                 case "hasPermission" -> switch ((String)a[0]) { case "veltryx.home" -> allowHome; case "veltryx.shop" -> allowShop; case "veltryx.sell" -> allowSell; case "veltryx.shards" -> allowShard; case "veltryx.ah" -> allowAh; case "veltryx.order" -> allowOrder; case "veltryx.settings" -> allowSettings; default -> true; };
-                case "sendMessage" -> { if(a!=null && a.length>0) messages.add(a[0] instanceof StubComponent c ? c.content : String.valueOf(a[0])); yield null; }
+                case "sendMessage" -> { if(failNextMessage){failNextMessage=false;throw new IllegalStateException("simulated notification failure");} if(a!=null && a.length>0) messages.add(a[0] instanceof StubComponent c ? c.content : String.valueOf(a[0])); yield null; }
                 case "getKiller" -> killer; case "setScoreboard" -> { board=(Scoreboard)a[0]; yield null; }
                 case "getScoreboard" -> board; case "getGameMode" -> gameMode;
                 case "playSound" -> { sounds++; lastSound=(String)a[1]; yield null; }

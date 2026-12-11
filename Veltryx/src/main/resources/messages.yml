@@ -339,7 +339,7 @@ bounty.claimed-victim: "<yellow>{killer} claimed your ${amount} bounty.</yellow>
 bounty.claimed-killer: "<green>You claimed ${amount} for defeating {player}!</green>"
 bounty.storage-error: "<red>Could not save this bounty. Your money was not charged.</red>"
 
-sell.nothing-sellable: "<yellow>No items could be sold. Named or custom items and spawners belong in /ah; unopened loot containers must be opened first.</yellow>"
+sell.nothing-sellable: "<yellow>No items could be sold. Check for missing or zero prices; named or custom items and spawners belong in /ah. Open loot containers first.</yellow>"
 sell.unavailable: "<red>The sell price list is unavailable. Your items are safe; ask an administrator to check sell-prices.yml and the server log.</red>"
 
 settings.invalid-percent: "<red>Enter a whole percentage from 1 to 100.</red>"

@@ -34,6 +34,8 @@ public final class PaperYamlIntegrationTest {
             eq("explicit numeric zero", yaml.getString("prices.STONE"), "0");
             eq("unrecognized custom material", yaml.getString("prices.CUSTOM"), "5.25");
             eq("new bundled default", yaml.getString("prices.IRON_INGOT"), "72.00");
+            eq("missing sand receives its bundled price", yaml.getString("prices.SAND"), "35.00");
+            eq("missing red sand receives its bundled price", yaml.getString("prices.RED_SAND"), "35.00");
             check("comments retained", saved.contains("# Owner's comment") && saved.contains("# custom"));
             check("second synchronization does not rewrite", !SellPriceMerge.updateFile(file, defaults));
             eq("second synchronization is byte-idempotent", Files.readString(file), saved);

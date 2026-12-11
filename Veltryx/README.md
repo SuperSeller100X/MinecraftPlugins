@@ -40,10 +40,12 @@ restarts and shared by every future Veltryx module through the public
 ### 🛒 Selling to the server (`/sell`)
 
 - `/sell` opens a **45-slot deposit tray**. Place or shift-click items into
-  the tray and click the green pane to sell **only the deposited items**. It
-  never scans the rest of your inventory. Unsold items are returned when you
-  close the tray; close it before reload or shutdown because tray contents
-  are not crash-persistent.
+  the tray and click the green pane, or **close the tray**, to sell eligible
+  deposited items. It never scans the rest of your inventory. Take an item
+  back out before closing if you do not want to sell it. Unsellable items and
+  items from a failed sale are returned on close; overflow is dropped with the
+  player's ownership. Closing on disconnect also attempts the sale. Tray
+  contents are not crash-persistent, so settle the tray before reload or shutdown.
 - `plugins/Veltryx/sell-prices.yml` is the editable **material-to-base-price
   list** in dollars per item. The bundled list covers every non-legacy item
   material in the target Paper version, including non-survival items. A zero
@@ -79,10 +81,11 @@ restarts and shared by every future Veltryx module through the public
 The bundled defaults are starting points for a high-balance economy, such as
 one where wealthy players hold $1–100 billion. Values vary with natural rarity,
 repeatable farms, villager trades and crafting rather than following a single
-multiplier. For example, sugar cane is **$18.50**, bamboo **$14**, iron **$72**,
-emerald **$650**, diamond **$4,250**, a totem **$3,900**, and an elytra
-**$935,000** per item. The spawner entry is **$0**; spawners cannot be sold
-through `/sell` even if a custom file assigns a positive price.
+multiplier. For example, sand and red sand are **$35** each, sugar cane is
+**$18.50**, bamboo **$14**, iron **$72**, emerald **$650**, diamond **$4,250**,
+a totem **$3,900**, and an elytra **$935,000** per item. The spawner entry is
+**$0**; spawners cannot be sold through `/sell` even if a custom file assigns
+a positive price.
 
 Diamond armor sold by villagers is valued below the diamonds used to craft it;
 the non-villager diamond spear and rare diamond nautilus armor retain higher
@@ -96,8 +99,8 @@ level** without a buy-price cap, and positive-priced items pay at least one
 cent. Test and tune prices against your server's actual rates, especially large
 spawner farms.
 
-This changes **only the sell list**: player balances, starting money and other
-costs are not multiplied. For example, the new-install defaults still give
+The pricing change affects **only the sell list**: player balances, starting
+money and other costs are not multiplied. For example, the new-install defaults still give
 $100 starting money and charge $1,000 for the first extra home slot, while a
 stack of 64 sugar cane sells for $1,184. Review those settings and any other
 plugins' prices before adopting the higher scale.
@@ -107,8 +110,10 @@ including old bundled values, customized prices and zeroes. New installations
 use the rebalanced list. On startup and `/veltryx reload`, synchronization can
 add missing bundled materials to an existing file; doing so may make a formerly
 unpriced material sellable. To keep a material disabled, set its price to
-`"0.00"` rather than deleting it. The bundled list includes non-survival
-materials, so audit it before enabling sales.
+`"0.00"` rather than deleting it. If ordinary sand cannot be sold, check the
+active file's `SAND` entry: a configured zero is preserved and disables it.
+After editing a price, run `/veltryx reload`. The bundled list includes
+non-survival materials, so audit it before enabling sales.
 
 To adopt the new defaults on an existing server, back up
 `plugins/Veltryx/sell-prices.yml` first. Extract the new template to a **separate**
