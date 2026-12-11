@@ -153,7 +153,7 @@ shop.no-price: "<red>This item cannot be bought here.</red>"
 shop.sold: "<gray>Sold <aqua>{count}x {item}</aqua> — <green>$</green><white>{money}</white>. Balance: <green>$</green><white>{balance}</white></gray>"
 shop.sold-all: "<gray>Sold your items — <green>$</green><white>{money}</white>. Balance: <green>$</green><white>{balance}</white></gray>"
 shop.nothing: "<red>No matching items to sell.</red>"
-shop.no-sell: "<red>Those items cannot be sold. Empty any filled containers first; unsold items stay in the tray.</red>"
+shop.no-sell: "<red>Those items cannot be sold. Empty any filled containers first.</red>"
 shop.unavailable: "<red>The shop catalogue is unavailable. Your items are safe; ask an administrator to check shop.yml and the server log.</red>"
 shop.transaction-error: "<red>The sale could not be completed safely. Contact an administrator.</red>"
 shop.sale-changed: "<red>Your items or prices changed. Review the updated sale before confirming.</red>"
@@ -340,7 +340,11 @@ bounty.claimed-killer: "<green>You claimed ${amount} for defeating {player}!</gr
 bounty.storage-error: "<red>Could not save this bounty. Your money was not charged.</red>"
 
 sell.nothing-sellable: "<yellow>No items could be sold. Check for missing or zero prices; named or custom items and spawners belong in /ah. Open loot containers first.</yellow>"
+sell.legacy-no-sell-closed: "<red>Those items cannot be sold. Unsold items will be returned.</red>"
 sell.unavailable: "<red>The sell price list is unavailable. Your items are safe; ask an administrator to check sell-prices.yml and the server log.</red>"
+sell.return-pending: "<red>Some unsold items could not be returned. Free inventory space and reopen /sell or reconnect. Contact an administrator before the server restarts.</red>"
+sell.return-recovered: "<green>Your pending unsold items have been returned.</green>"
+sell.return-review: "<red>An unsold item return needs administrator review. Please contact an administrator before the server restarts.</red>"
 
 settings.invalid-percent: "<red>Enter a whole percentage from 1 to 100.</red>"
 

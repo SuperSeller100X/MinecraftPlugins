@@ -44,8 +44,12 @@ restarts and shared by every future Veltryx module through the public
   deposited items. It never scans the rest of your inventory. Take an item
   back out before closing if you do not want to sell it. Unsellable items and
   items from a failed sale are returned on close; overflow is dropped with the
-  player's ownership. Closing on disconnect also attempts the sale. Tray
-  contents are not crash-persistent, so settle the tray before reload or shutdown.
+  player's ownership. Closing on disconnect also attempts the sale. If a drop
+  is rejected or fails, the undelivered items are kept in memory and retried
+  when the player reopens `/sell` or reconnects. A return whose outcome cannot
+  be determined is not retried automatically, to avoid duplication; an admin
+  must review it. Open trays and pending returns are not crash-persistent, so
+  resolve them before reload or shutdown.
 - `plugins/Veltryx/sell-prices.yml` is the editable **material-to-base-price
   list** in dollars per item. The bundled list covers every non-legacy item
   material in the target Paper version, including non-survival items. A zero

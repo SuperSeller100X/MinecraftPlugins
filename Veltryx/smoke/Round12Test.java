@@ -1377,6 +1377,121 @@ public final class Round12Test {
         eq("notification failure does not undo or repeat a committed sale", economy.getBalanceExact(notify.id), BigInteger.valueOf(sand * 2));
         eq("notification failure still returns protected items", notify.inventory.count(Material.SPAWNER), 1);
 
+        PlayerState returnFailure = new PlayerState(world.proxy, "CloseReturnFailure");
+        gui.open(returnFailure.proxy); scheduler.drain();
+        returnFailure.inventory.setItem(0, new ItemStack(Material.SPAWNER));
+        returnFailure.inventory.setItem(1, named.clone());
+        returnFailure.inventory.setItem(2, new ItemStack(Material.SAND, 2));
+        for (int i = 0; i < 3; i++) depositForClose(gui, returnFailure, i);
+        returnFailure.inventory.failAddAfterInsert = true;
+        int dropsBefore = world.drops.size();
+        guiLog.setLevel(java.util.logging.Level.OFF);
+        try { gui.onClose(new Close(returnFailure.open, returnFailure.proxy)); }
+        finally { guiLog.setLevel(guiLevel); }
+        eq("a partial return exception does not undo the sale", economy.getBalanceExact(returnFailure.id), BigInteger.valueOf(sand * 2));
+        eq("an already inserted stack is not returned twice", returnFailure.inventory.count(Material.SPAWNER), 1);
+        check("a return exception does not skip later protected stacks", returnFailure.inventory.last(Material.DIAMOND).isSimilar(named));
+        eq("fully inserted item is not also dropped", world.drops.size(), dropsBefore);
+
+        PlayerState partialFailure = new PlayerState(world.proxy, "PartialReturnFailure");
+        ItemStack namedFive = named.clone(); namedFive.setAmount(5);
+        gui.open(partialFailure.proxy); scheduler.drain();
+        partialFailure.inventory.setItem(0, namedFive.clone()); depositForClose(gui, partialFailure, 0);
+        partialFailure.inventory.capacity = 2; partialFailure.inventory.failAddAfterInsert = true;
+        dropsBefore = world.drops.size();
+        guiLog.setLevel(java.util.logging.Level.OFF);
+        try { gui.onClose(new Close(partialFailure.open, partialFailure.proxy)); }
+        finally { guiLog.setLevel(guiLevel); }
+        eq("partial insertion before an exception is counted", partialFailure.inventory.count(Material.DIAMOND), 2);
+        eq("only the undelivered remainder is dropped", world.drops.size(), dropsBefore + 1);
+        check("remainder drop preserves amount and metadata", world.dropped.getAmount() == 3 && world.dropped.isSimilar(named));
+        eq("remainder drop is owned by the seller", world.dropOwner, partialFailure.id);
+        partialFailure.inventory.capacity = Integer.MAX_VALUE; gui.open(partialFailure.proxy); scheduler.drain();
+        eq("an already dropped remainder is not retried", partialFailure.inventory.count(Material.DIAMOND), 2);
+
+        PlayerState cancelledDrop = new PlayerState(world.proxy, "CancelledDrop");
+        gui.open(cancelledDrop.proxy); scheduler.drain();
+        cancelledDrop.inventory.setItem(0, namedFive); depositForClose(gui, cancelledDrop, 0);
+        cancelledDrop.inventory.capacity = 2; world.cancelNextDrop = true;
+        dropsBefore = world.drops.size();
+        guiLog.setLevel(java.util.logging.Level.OFF);
+        try { gui.onClose(new Close(cancelledDrop.open, cancelledDrop.proxy)); }
+        finally { guiLog.setLevel(guiLevel); }
+        eq("partial return inserts only what fits", cancelledDrop.inventory.count(Material.DIAMOND), 2);
+        eq("cancelled spawn is not counted as a delivered drop", world.drops.size(), dropsBefore);
+        check("cancelled spawn warns the player", cancelledDrop.messages.stream().anyMatch(m -> m.contains("could not be returned")));
+        cancelledDrop.inventory.capacity = Integer.MAX_VALUE;
+        gui.open(cancelledDrop.proxy); scheduler.drain();
+        eq("reopening retries only the undelivered remainder", cancelledDrop.inventory.count(Material.DIAMOND), 5);
+        check("retried remainder preserves metadata", cancelledDrop.inventory.last(Material.DIAMOND).isSimilar(named));
+        check("successful retry notifies the player", cancelledDrop.messages.stream().anyMatch(m -> m.contains("pending unsold items have been returned")));
+        gui.onClose(new Close(cancelledDrop.open, cancelledDrop.proxy));
+        gui.open(cancelledDrop.proxy); scheduler.drain();
+        eq("a completed return is never delivered twice", cancelledDrop.inventory.count(Material.DIAMOND), 5);
+
+        PlayerState reconnect = new PlayerState(world.proxy, "ReturnOnJoin");
+        gui.open(reconnect.proxy); scheduler.drain();
+        reconnect.inventory.setItem(0, named.clone()); depositForClose(gui, reconnect, 0);
+        reconnect.inventory.capacity = 0; world.failNextDrop = true;
+        guiLog.setLevel(java.util.logging.Level.OFF);
+        try {
+            gui.onClose(new Close(reconnect.open, reconnect.proxy));
+            reconnect.online = false; world.failNextDrop = true; gui.onQuit(new Quit(reconnect.proxy));
+        } finally { guiLog.setLevel(guiLevel); }
+        reconnect.inventory.capacity = Integer.MAX_VALUE; reconnect.online = true;
+        gui.onJoin(new Join(reconnect.proxy)); scheduler.drain();
+        check("a failed overflow drop is retried on join", reconnect.inventory.last(Material.DIAMOND).isSimilar(named));
+        gui.onJoin(new Join(reconnect.proxy)); scheduler.drain();
+        eq("join retry does not duplicate the item", reconnect.inventory.count(Material.DIAMOND), 1);
+
+        PlayerState spawned = new PlayerState(world.proxy, "SpawnThenThrow");
+        gui.open(spawned.proxy); scheduler.drain();
+        spawned.inventory.setItem(0, new ItemStack(Material.SPAWNER)); depositForClose(gui, spawned, 0);
+        spawned.inventory.capacity = 0; world.failAfterSpawn = true; dropsBefore = world.drops.size();
+        guiLog.setLevel(java.util.logging.Level.OFF);
+        try { gui.onClose(new Close(spawned.open, spawned.proxy)); }
+        finally { guiLog.setLevel(guiLevel); }
+        eq("a drop spawned before an exception is retained once", world.drops.size(), dropsBefore + 1);
+        spawned.inventory.capacity = Integer.MAX_VALUE; gui.open(spawned.proxy); scheduler.drain();
+        eq("an already spawned drop is not retried", spawned.inventory.count(Material.SPAWNER), 0);
+        eq("the spawned drop is not duplicated", world.drops.size(), dropsBefore + 1);
+
+        PlayerState uncertain = new PlayerState(world.proxy, "UncertainReturn");
+        gui.open(uncertain.proxy); scheduler.drain();
+        uncertain.inventory.setItem(0, named.clone()); depositForClose(gui, uncertain, 0);
+        uncertain.inventory.failAddWithUnrelatedChange = true; dropsBefore = world.drops.size();
+        guiLog.setLevel(java.util.logging.Level.OFF);
+        try { gui.onClose(new Close(uncertain.open, uncertain.proxy)); }
+        finally { guiLog.setLevel(guiLevel); }
+        check("an uncertain return asks for administrator review", uncertain.messages.stream().anyMatch(m -> m.contains("administrator review")));
+        gui.open(uncertain.proxy); scheduler.drain();
+        eq("an uncertain return is not automatically duplicated", uncertain.inventory.count(Material.DIAMOND), 1);
+        eq("an uncertain return is not also dropped", world.drops.size(), dropsBefore);
+
+        Path legacyFile = dir.resolve("legacy-close-shop.yml"); Files.writeString(legacyFile, shopText);
+        ShopService legacyService = new ShopService(economy, legacyFile);
+        Path legacyMessageDir = dir.resolve("legacy-close-messages"); Files.createDirectories(legacyMessageDir);
+        Files.writeString(legacyMessageDir.resolve("messages.yml"), "shop.no-sell: \"Unsold items stay in the tray.\"\n");
+        Messages legacyMessages = new Messages(new FakePlugin(legacyMessageDir)); legacyMessages.reload();
+        SellGui legacyGui = new SellGui(legacyService, legacyMessages);
+        PlayerState legacy = new PlayerState(world.proxy, "LegacyClose");
+        long legacyStone = legacyService.sellUnitCents(new ItemStack(Material.STONE));
+        check("legacy shop has a positive stone price", legacyStone > 0);
+        legacyGui.open(legacy.proxy); scheduler.drain();
+        legacy.inventory.setItem(0, new ItemStack(Material.STONE, 3));
+        legacy.inventory.setItem(1, new ItemStack(Material.BARRIER, 2));
+        depositForClose(legacyGui, legacy, 0); depositForClose(legacyGui, legacy, 1);
+        Inventory legacyTray = legacy.open; legacyGui.onClose(new Close(legacyTray, legacy.proxy));
+        eq("legacy constructor sells on close too", economy.getBalanceExact(legacy.id), BigInteger.valueOf(legacyStone * 3));
+        eq("legacy constructor returns unsellable items", legacy.inventory.count(Material.BARRIER), 2);
+        legacyGui.onClose(new Close(legacyTray, legacy.proxy));
+        eq("legacy close cannot pay twice", economy.getBalanceExact(legacy.id), BigInteger.valueOf(legacyStone * 3));
+        legacyGui.open(legacy.proxy); scheduler.drain();
+        legacy.inventory.setItem(3, new ItemStack(Material.BARRIER)); depositForClose(legacyGui, legacy, 3);
+        legacyGui.onClose(new Close(legacy.open, legacy.proxy));
+        check("legacy close failure does not reuse an older tray-stays-open message", legacy.messages.stream().noneMatch(m -> m.contains("stay in the tray")));
+        check("legacy close failure explains the items will be returned", legacy.messages.stream().anyMatch(m -> m.contains("will be returned")));
+
         Path partialFile = dir.resolve("close-partial-prices.yml");
         Files.writeString(partialFile, "prices:\n  SAND: \"0.00\"\n  DIAMOND: \"4.00\"\n");
         Logger priceLog = Logger.getLogger(SellPrices.class.getName()); var priceLevel = priceLog.getLevel();
@@ -3327,7 +3442,8 @@ public final class Round12Test {
         void drain() { int n=0; while (!tasks.isEmpty()) { if (++n > 10000) throw new IllegalStateException("scheduler loop"); tasks.removeFirst().run(); } }
     }
     private static final class TestInventory implements PlayerInventory, AnvilInventory {
-        final InventoryHolder holder; final ItemStack[] items; ItemStack offhand; int capacity = Integer.MAX_VALUE; boolean failAddAfterInsert;
+        final InventoryHolder holder; final ItemStack[] items; ItemStack offhand; int capacity = Integer.MAX_VALUE;
+        boolean failAddAfterInsert, failAddWithUnrelatedChange;
         TestInventory(InventoryHolder holder, int size) { this.holder=holder; this.items=new ItemStack[size]; }
         public void setItem(int index, ItemStack item) { items[index]=item; }
         public ItemStack getItem(int index) { return items[index]; }
@@ -3346,6 +3462,8 @@ public final class Round12Test {
                 int slot=-1; for(int i=0;i<items.length;i++) if(items[i]==null || items[i].getAmount()<=0 || items[i].getType()==Material.AIR) { slot=i; break; }
                 if(slot<0) accept=0;
                 if(accept>0) { stack.setAmount(accept); items[slot]=stack; if(capacity!=Integer.MAX_VALUE) capacity-=accept;
+                    if(failAddWithUnrelatedChange) { failAddWithUnrelatedChange=false; items[items.length-1]=new ItemStack(Material.BARRIER);
+                        throw new IllegalStateException("simulated unrelated inventory change"); }
                     if(failAddAfterInsert) {failAddAfterInsert=false; throw new IllegalStateException("simulated partial delivery failure");} }
                 if(accept<amount) { ItemStack remainder=stack.clone(); remainder.setAmount(amount-accept); left.put(j,remainder); }
             }
@@ -3621,8 +3739,10 @@ public final class Round12Test {
     private static final class TestMap implements MapView { int x,z; Scale scale; public void setScale(Scale s){scale=s;} public void setCenterX(int x){this.x=x;} public void setCenterZ(int z){this.z=z;} }
     private static final class TestWorld implements InvocationHandler {
         final World proxy=(World)Proxy.newProxyInstance(World.class.getClassLoader(),new Class<?>[]{World.class},this);
-        boolean findStructure=true, findUnexplored, fakeBlock, unlimitedDrop, chunkLoaded=true; int breaks, riptideSounds, blockWrites, blockReads; Material blockType=Material.STONE; UUID dropOwner; ItemStack dropped;
+        boolean findStructure=true, findUnexplored, fakeBlock, unlimitedDrop, chunkLoaded=true, cancelNextDrop, failNextDrop, failAfterSpawn;
+        int breaks, riptideSounds, blockWrites, blockReads; Material blockType=Material.STONE; UUID dropOwner; ItemStack dropped;
         String lastRiptideSound; SoundCategory lastRiptideCategory;
+        final List<ItemStack> drops=new ArrayList<>();
         final List<String> searched=new ArrayList<>(); TestMap lastMap; org.bukkit.block.BlockState blockState;
         final org.bukkit.block.data.BlockData blockData = new org.bukkit.block.data.BlockData() { public org.bukkit.block.data.BlockData clone(){return this;} };
         final org.bukkit.block.Block block = (org.bukkit.block.Block)Proxy.newProxyInstance(org.bukkit.block.Block.class.getClassLoader(),new Class<?>[]{org.bukkit.block.Block.class},
@@ -3643,12 +3763,22 @@ public final class Round12Test {
             if(m.getName().equals("getMaxHeight")) return 320;
             if(m.getName().equals("getName")) return "world";
             if(m.getName().equals("getSpawnLocation")) return new Location(proxy, 0, 80, 0);
-            if(m.getName().equals("dropItemNaturally")) {
-                dropped=(ItemStack)a[1];
-                return Proxy.newProxyInstance(org.bukkit.entity.Item.class.getClassLoader(),new Class<?>[]{org.bukkit.entity.Item.class},
+            if(m.getName().equals("dropItemNaturally") || m.getName().equals("dropItem")) {
+                if(failNextDrop) { failNextDrop=false; throw new IllegalStateException("simulated spawn failure"); }
+                boolean valid=!cancelNextDrop; cancelNextDrop=false;
+                org.bukkit.entity.Item item=(org.bukkit.entity.Item)Proxy.newProxyInstance(org.bukkit.entity.Item.class.getClassLoader(),new Class<?>[]{org.bukkit.entity.Item.class},
                         (obj,method,args) -> { if(method.getName().equals("setOwner")) dropOwner=(UUID)args[0];
                             if(method.getName().equals("setUnlimitedLifetime")) unlimitedDrop=(Boolean)args[0];
+                            if(method.getName().equals("isValid")) return valid;
                             return defaultValue(method.getReturnType()); });
+                if(a.length>2 && a[2]!=null) {
+                    @SuppressWarnings("unchecked") java.util.function.Consumer<org.bukkit.entity.Item> init=
+                            (java.util.function.Consumer<org.bukkit.entity.Item>)a[2];
+                    init.accept(item);
+                }
+                if(valid) { dropped=((ItemStack)a[1]).clone(); drops.add(dropped); }
+                if(failAfterSpawn) { failAfterSpawn=false; throw new IllegalStateException("simulated failure after spawn"); }
+                return item;
             }
             if(m.getName().equals("locateNearestStructure")) {
                 searched.add(((Structure)a[1]).getKey().toString()); findUnexplored=(boolean)a[3];

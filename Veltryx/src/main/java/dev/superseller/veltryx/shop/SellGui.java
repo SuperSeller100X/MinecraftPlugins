@@ -18,10 +18,12 @@ import org.bukkit.event.inventory.InventoryAction;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.PlayerInventory;
 import dev.superseller.veltryx.config.Messages;
 import dev.superseller.veltryx.util.PlatformScheduler;
 import dev.superseller.veltryx.util.SellNotices;
@@ -40,6 +42,12 @@ public final class SellGui implements Listener {
         @Override public Inventory getInventory() { return inventory; }
     }
     private final Map<UUID, Holder> open = new ConcurrentHashMap<>();
+    // A cancelled/failed overflow spawn is retained until the player can receive it.
+    // Like the open tray, this is in memory and is not a crash-persistent mailbox.
+    private final Map<UUID, List<ItemStack>> pendingReturns = new ConcurrentHashMap<>();
+    // Do not automatically retry a return whose inventory/drop outcome is unknown:
+    // that could duplicate it. Keep its snapshot for administrator reconciliation.
+    private final Map<UUID, List<ItemStack>> reviewReturns = new ConcurrentHashMap<>();
     private final ShopService shop; // retained for the legacy API/tests, never wired to /sell
     private final SellService sellService;
     private final Messages messages;
@@ -48,6 +56,7 @@ public final class SellGui implements Listener {
 
     public void open(Player player) {
         PlatformScheduler.runForPlayer(player, () -> {
+            retryReturns(player);
             if (!player.hasPermission("veltryx.sell")) { messages.send(player, "general.no-permission"); return; }
             Holder h = new Holder(player.getUniqueId());
             Inventory inv = Bukkit.createInventory(h, 54, Txt.legacy("§8Sell items §7(close to sell)")); h.inventory = inv;
@@ -175,7 +184,7 @@ public final class SellGui implements Listener {
         else if (deposited.isEmpty()) messages.send(player, "shop.nothing");
         else if (shop.prices().size() == 0) messages.send(player, "shop.unavailable");
         else if ("shop.transaction-error".equals(result.failKey())) messages.send(player, "shop.transaction-error");
-        else messages.send(player, "shop.no-sell");
+        else messages.send(player, closing ? "sell.legacy-no-sell-closed" : "shop.no-sell");
         if (!closing) for (int i = 0; i < INPUTS; i++) renderSlot(h, i);
     }
     @EventHandler public void onDrag(InventoryDragEvent event) {
@@ -186,9 +195,16 @@ public final class SellGui implements Listener {
         if (event.getInventory().getHolder() instanceof Holder h && event.getPlayer() instanceof Player p
                 && h.owner.equals(p.getUniqueId())) finish(p, h);
     }
+    @EventHandler public void onJoin(PlayerJoinEvent event) {
+        Player player = event.getPlayer();
+        if (pendingReturns.containsKey(player.getUniqueId()) || reviewReturns.containsKey(player.getUniqueId()))
+            PlatformScheduler.runForPlayer(player, () -> retryReturns(player));
+    }
     @EventHandler public void onQuit(PlayerQuitEvent event) {
-        Holder h = open.get(event.getPlayer().getUniqueId());
-        if (h != null) finish(event.getPlayer(), h);
+        Player player = event.getPlayer();
+        retryReturns(player);
+        Holder h = open.get(player.getUniqueId());
+        if (h != null) finish(player, h);
     }
     /** Settle once even when both close and quit fire, then return what remains. */
     private void finish(Player player, Holder h) {
@@ -203,14 +219,147 @@ public final class SellGui implements Listener {
         } catch (RuntimeException ex) {
             LOG.log(Level.SEVERE, "Closed-tray settlement encountered an error; returning any remaining items", ex);
         } finally {
+            List<ItemStack> remaining = new ArrayList<>();
             for (int i = 0; i < INPUTS; i++) {
                 ItemStack stack = h.deposited[i]; h.deposited[i] = null;
-                if (empty(stack)) continue;
-                for (ItemStack left : player.getInventory().addItem(stack).values()) {
-                    var drop = player.getWorld().dropItemNaturally(player.getLocation(), left);
-                    if (drop != null) { drop.setOwner(h.owner); drop.setUnlimitedLifetime(true); }
+                if (!empty(stack)) remaining.add(stack);
+            }
+            returnStacks(player, remaining, false);
+        }
+    }
+
+    private void retryReturns(Player player) {
+        UUID owner = player.getUniqueId();
+        List<ItemStack> pending = pendingReturns.remove(owner);
+        if (pending != null) returnStacks(player, pending, true);
+        else if (reviewReturns.containsKey(owner)) notice(player, ReturnNotice.REVIEW);
+    }
+
+    private static void retain(Map<UUID, List<ItemStack>> destination, UUID owner, List<ItemStack> stacks) {
+        if (stacks.isEmpty()) return;
+        destination.compute(owner, (id, previous) -> {
+            List<ItemStack> all = previous == null ? new ArrayList<>() : new ArrayList<>(previous);
+            all.addAll(stacks);
+            return List.copyOf(all);
+        });
+    }
+
+    /** Return each stack independently, retaining only proven-undelivered overflow for retry. */
+    private void returnStacks(Player player, List<ItemStack> stacks, boolean retry) {
+        List<ItemStack> pending = new ArrayList<>(), review = new ArrayList<>();
+        for (ItemStack stack : stacks) {
+            List<ItemStack> overflow = insertReturn(player, stack);
+            if (overflow == null) { review.add(stack); continue; }
+            for (ItemStack left : overflow) if (!empty(left)) {
+                switch (dropReturn(player, left)) {
+                    case RETRY -> pending.add(left);
+                    case REVIEW -> review.add(left);
+                    case DELIVERED -> { }
                 }
             }
+        }
+        UUID owner = player.getUniqueId();
+        retain(pendingReturns, owner, pending);
+        retain(reviewReturns, owner, review);
+        if (!pending.isEmpty()) notice(player, ReturnNotice.PENDING);
+        if (!review.isEmpty() || (retry && reviewReturns.containsKey(owner))) notice(player, ReturnNotice.REVIEW);
+        if (retry && pending.isEmpty() && !reviewReturns.containsKey(owner)) notice(player, ReturnNotice.RECOVERED);
+    }
+
+    private enum ReturnNotice { PENDING, RECOVERED, REVIEW }
+
+    private void notice(Player player, ReturnNotice notice) {
+        try {
+            if (!player.isOnline()) return;
+            switch (notice) {
+                case PENDING -> messages.send(player, "sell.return-pending");
+                case RECOVERED -> messages.send(player, "sell.return-recovered");
+                case REVIEW -> messages.send(player, "sell.return-review");
+            }
+        } catch (RuntimeException ex) { LOG.log(Level.WARNING, "Could not notify a player about a sell-tray return", ex); }
+    }
+
+    /**
+     * Null means an inventory failure left an unknown outcome. Otherwise the
+     * result is precisely the part that still needs a world drop or retry.
+     */
+    private List<ItemStack> insertReturn(Player player, ItemStack stack) {
+        PlayerInventory inventory;
+        ItemStack[] before;
+        try {
+            inventory = player.getInventory();
+            before = inventory.getStorageContents().clone();
+            for (int i = 0; i < before.length; i++) if (before[i] != null) before[i] = before[i].clone();
+        } catch (RuntimeException ex) {
+            LOG.log(Level.WARNING, "Could not inspect inventory for a sell-tray return; trying a drop", ex);
+            return List.of(stack);
+        }
+        try {
+            // addItem may change its argument; never pass our retained copy.
+            return new ArrayList<>(inventory.addItem(stack.clone()).values());
+        } catch (RuntimeException ex) {
+            try {
+                int added = insertedAmount(before, inventory.getStorageContents(), stack);
+                if (added >= 0) {
+                    LOG.log(Level.WARNING, "Inventory return failed; accounted for the inserted amount", ex);
+                    if (added == stack.getAmount()) return List.of();
+                    return List.of(copyAmount(stack, stack.getAmount() - added));
+                }
+            } catch (RuntimeException inspect) { ex.addSuppressed(inspect); }
+            LOG.log(Level.SEVERE, "Uncertain sell-tray return for " + player.getUniqueId() + " ("
+                    + stack.getAmount() + "x " + stack.getType() + "); administrator review required", ex);
+            return null;
+        }
+    }
+
+    /** Verify that the only inventory changes are additions of this exact stack. */
+    private static int insertedAmount(ItemStack[] before, ItemStack[] after, ItemStack stack) {
+        if (after == null || before.length != after.length) return -1;
+        long added = 0;
+        for (int i = 0; i < before.length; i++) {
+            ItemStack old = before[i], current = after[i];
+            if (empty(old) && empty(current)) continue;
+            if (!empty(old) && !empty(current) && old.getAmount() == current.getAmount() && old.isSimilar(current)) continue;
+            if (empty(current) || !current.isSimilar(stack) || (!empty(old) && !old.isSimilar(stack))) return -1;
+            int previous = empty(old) ? 0 : old.getAmount();
+            if (current.getAmount() < previous) return -1;
+            added += current.getAmount() - previous;
+            if (added > stack.getAmount()) return -1;
+        }
+        return (int) added;
+    }
+
+    private enum DropResult { DELIVERED, RETRY, REVIEW }
+
+    /** Spawn at the player's exact region location and protect the item before spawn events run. */
+    private DropResult dropReturn(Player player, ItemStack stack) {
+        org.bukkit.entity.Item[] created = { null };
+        try {
+            var drop = player.getWorld().dropItem(player.getLocation(), stack.clone(), item -> {
+                created[0] = item;
+                item.setOwner(player.getUniqueId());
+                item.setUnlimitedLifetime(true);
+            });
+            if (drop == null) drop = created[0];
+            if (drop != null && drop.isValid()) return DropResult.DELIVERED;
+            // Paper can return an invalid entity if an ItemSpawnEvent was cancelled.
+            LOG.warning("Sell-tray overflow spawn was cancelled for " + player.getUniqueId() + "; return will be retried");
+            return DropResult.RETRY;
+        } catch (RuntimeException ex) {
+            if (created[0] != null) {
+                try {
+                    if (created[0].isValid()) {
+                        LOG.log(Level.WARNING, "Sell-tray drop spawned despite an error; not retrying it", ex);
+                        return DropResult.DELIVERED;
+                    }
+                } catch (RuntimeException inspect) {
+                    ex.addSuppressed(inspect);
+                    LOG.log(Level.SEVERE, "Uncertain sell-tray drop for " + player.getUniqueId() + "; administrator review required", ex);
+                    return DropResult.REVIEW;
+                }
+            }
+            LOG.log(Level.WARNING, "Could not spawn sell-tray overflow; return will be retried", ex);
+            return DropResult.RETRY;
         }
     }
 }

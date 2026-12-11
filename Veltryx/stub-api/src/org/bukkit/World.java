@@ -11,6 +11,8 @@ public interface World {
         spawnParticle(particle, x, y, z, count);
     }
     org.bukkit.entity.Item dropItemNaturally(Location location, org.bukkit.inventory.ItemStack stack);
+    org.bukkit.entity.Item dropItem(Location location, org.bukkit.inventory.ItemStack stack,
+                                    java.util.function.Consumer<? super org.bukkit.entity.Item> function);
     default void playSound(Location location, String sound, SoundCategory category, float volume, float pitch) {}
     boolean hasStorm();
     boolean isChunkLoaded(int x, int z);

@@ -17,6 +17,7 @@ public interface Entity {
     default double getWidth() { return 0.6; }
     default double getHeight() { return 1.8; }
     boolean isDead();
+    default boolean isValid() { return true; }
     boolean isInsideVehicle();
     boolean isGliding();
     boolean isRiptiding();
