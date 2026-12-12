@@ -121,5 +121,45 @@ class CandyBlockbenchTest(unittest.TestCase):
                 self.convert(case)
 
 
+class TridentImportTest(unittest.TestCase):
+    def model(self, name):
+        return imported_model_and_textures(ROOT / f"assets/{name}.json", ROOT / f"assets/{name}.bbmodel", name)
+
+    def test_distinct_embedded_textures_and_original_geometry(self):
+        shard, shard_textures = self.model("shard_trident")
+        theo, theo_textures = self.model("theo_trident")
+        self.assertEqual(set(shard_textures), set("012345"))
+        self.assertEqual(set(theo_textures), set("012345"))
+        self.assertTrue(any(shard_textures[key] != theo_textures[key] for key in shard_textures))
+        for model, name in ((shard, "shard_trident"), (theo, "theo_trident")):
+            export = json.loads((ROOT / f"assets/{name}.json").read_text(encoding="utf-8"))
+            self.assertEqual(model["elements"], export["elements"])
+            self.assertEqual(len(model["elements"]), 6)
+            self.assertIn("gui", model["display"])
+            self.assertIn("firstperson_righthand", model["display"])
+            self.assertEqual(model["textures"]["5"], f"veltryx:item/{name}/5")
+            for element in model["elements"]:
+                for face in element["faces"].values():
+                    self.assertIn(face["texture"][1:], model["textures"])
+
+    def test_explicit_exported_display_is_not_overwritten(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "model.json"
+            export = json.loads((ROOT / "assets/shard_trident.json").read_text(encoding="utf-8"))
+            export["display"] = {"gui": {"scale": [0.3, 0.3, 0.3]}}
+            path.write_text(json.dumps(export), encoding="utf-8")
+            model, _ = imported_model_and_textures(path, ROOT / "assets/shard_trident.bbmodel", "shard_trident")
+            self.assertEqual(model["display"], export["display"])
+
+    def test_trident_textures_must_be_embedded(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "model.bbmodel"
+            source = json.loads((ROOT / "assets/theo_trident.bbmodel").read_text(encoding="utf-8"))
+            source["textures"][0]["source"] = ""
+            path.write_text(json.dumps(source), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                imported_model_and_textures(ROOT / "assets/theo_trident.json", path, "theo_trident")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

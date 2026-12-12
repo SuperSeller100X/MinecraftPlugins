@@ -66,7 +66,7 @@ public final class FoliaRankTest {
             check("both region commands save their separate assignments", store.view(a.id).rank() == Rank.CONTRIBUTOR
                     && store.view(b.id).rank() == Rank.MODERATOR);
             check("each sender receives its own confirmation", a.messages.size() == 1 && b.messages.size() == 1
-                    && a.messages.get(0).contains("Set") && b.messages.get(0).contains("Set"));
+                    && a.messages.get(0).contains("Added") && b.messages.get(0).contains("Added"));
             check("target regions are not sent unsolicited messages", c.messages.isEmpty());
             RankStore restarted = new RankStore(dir.resolve("ranks.properties"), LOG, clock::get);
             restarted.load();

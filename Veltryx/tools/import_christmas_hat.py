@@ -103,6 +103,19 @@ def imported_model_and_textures(model_path: Path, blockbench_path: Path,
             texture_id = matches[0]
         rewritten[key] = f"veltryx:item/{model_id}/{texture_id}"
     model["textures"] = rewritten
+    if model_id in ("shard_trident", "theo_trident") and "display" not in model:
+        # These projects have no Blockbench display poses. Their geometry is
+        # 30 units tall and the prongs spread along Z, so provide conservative
+        # generic item poses; an explicitly exported display takes precedence.
+        model["display"] = {
+            "gui": {"rotation": [20, 90, -20], "translation": [0, -3, 0], "scale": [0.48, 0.48, 0.48]},
+            "ground": {"translation": [0, 2, 0], "scale": [0.25, 0.25, 0.25]},
+            "fixed": {"rotation": [0, 90, 0], "translation": [0, -3, 0], "scale": [0.5, 0.5, 0.5]},
+            "thirdperson_righthand": {"rotation": [0, 90, 0], "translation": [0, 1, 0], "scale": [0.55, 0.55, 0.55]},
+            "thirdperson_lefthand": {"rotation": [0, 90, 0], "translation": [0, 1, 0], "scale": [0.55, 0.55, 0.55]},
+            "firstperson_righthand": {"rotation": [0, 90, 0], "translation": [0, 0, 0], "scale": [0.55, 0.55, 0.55]},
+            "firstperson_lefthand": {"rotation": [0, 90, 0], "translation": [0, 0, 0], "scale": [0.55, 0.55, 0.55]},
+        }
     return model, {key: textures[key] for key in numeric}
 
 

@@ -55,6 +55,7 @@ public final class PaperRankDisplayTest {
             ChatRenderer renderer = (source, name, body, viewer) -> Component.text("<").append(name)
                     .append(Component.text("> ")).append(body);
             for (Rank rank : Rank.values()) {
+                store.set(alice.id, Rank.PLAYER, RankStore.PERMANENT);
                 store.set(alice.id, rank, RankStore.PERMANENT);
                 AsyncChatEvent event = event(alice, renderer);
                 service.onChat(event);
@@ -62,6 +63,7 @@ public final class PaperRankDisplayTest {
                 check("message and audience remain untouched", plain(event.message()).equals("hello") && event.viewers().isEmpty());
                 check("chat is not cancelled", !event.isCancelled());
             }
+            store.set(alice.id, Rank.PLAYER, RankStore.PERMANENT);
             store.set(alice.id, Rank.MODERATOR, 2);
             service.rankChanged(alice.id);
             eq("styled tab base gets current rank only once", plain(packets.tab(bob.id, alice.id)), "[Moderator] Sir Alice");
@@ -86,6 +88,15 @@ public final class PaperRankDisplayTest {
             service.tick();
             eq("periodic refresh also expires Tab", plain(packets.tab(bob.id, alice.id)), "[Player] Sir Alice");
             check("rank changes do not grant op or permissions", alice.permissionMutations == 0 && !alice.player.isOp());
+            store.set(alice.id, Rank.CONTRIBUTOR, RankStore.PERMANENT);
+            store.set(alice.id, Rank.MODERATOR, RankStore.PERMANENT);
+            store.set(alice.id, Rank.OG, RankStore.PERMANENT);
+            service.rankChanged(alice.id);
+            eq("three rank labels appear in real Adventure Tab", plain(packets.tab(bob.id, alice.id)), "[Contributor] [Moderator] [OG] Sir Alice");
+            AsyncChatEvent triple = event(alice, renderer); service.onChat(triple);
+            eq("three rank labels appear in real Adventure chat", render(triple, alice), "[Contributor] [Moderator] [OG] <Alice> hello");
+            store.remove(alice.id, "MODERATOR"); service.rankChanged(alice.id);
+            eq("removing one rank refreshes Tab", plain(packets.tab(bob.id, alice.id)), "[Contributor] [OG] Sir Alice");
 
             service.shutdown();
             eq("shutdown restores custom styled tab base", packets.tab(bob.id, alice.id), alice.listName);
@@ -160,10 +171,10 @@ public final class PaperRankDisplayTest {
     private static final class FakePackets implements RankPackets {
         final Map<UUID, Map<UUID, Component>> tabs = new HashMap<>();
         Component tab(UUID viewer, UUID target) { return tabs.getOrDefault(viewer, Map.of()).get(target); }
-        public void createTeam(Player viewer, Rank rank, Collection<String> entries) { }
-        public void removeTeam(Player viewer, Rank rank) { }
-        public void addEntry(Player viewer, Rank rank, String entry) { }
-        public void removeEntry(Player viewer, Rank rank, String entry) { }
+        public void createTeam(Player viewer, RankGroup rank, Collection<String> entries) { }
+        public void removeTeam(Player viewer, RankGroup rank) { }
+        public void addEntry(Player viewer, RankGroup rank, String entry) { }
+        public void removeEntry(Player viewer, RankGroup rank, String entry) { }
         public void tabName(Player viewer, UUID target, Component name) {
             tabs.computeIfAbsent(viewer.getUniqueId(), id -> new HashMap<>()).put(target, name);
         }

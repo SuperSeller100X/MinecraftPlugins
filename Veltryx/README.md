@@ -59,60 +59,113 @@ tools, and custom spawners.
 
 ### 🏷️ Ranks (`/rank`)
 
-- `/rank` shows your own rank and, for a temporary assignment, its remaining
-  time. Everyone starts as **Player** (no assigned rank), including operators.
-  Default labels are **Player**, **Owner**, **Admin**, **Moderator**,
+- `/rank` lists your labels and each temporary label's remaining time. Everyone
+  starts as **Player** (the fallback when no defined, active rank is assigned),
+  including operators. Default IDs include **Owner**, **Admin**, **Moderator**,
   **Contributor** and **OG**.
-- Operators and the console can use `/rank set <player> <rank-id> [time]`. The
-  target can be online or a player the server has seen before; IDs are
-  case-insensitive. For example, `/rank set Alex Moderator 7d` lasts seven days,
-  `/rank set Alex OG` is permanent, and `/rank set Alex Player` removes an
-  assignment. Optional time accepts seconds as a plain number, `s`, `m`, `h`,
-  `d` or `w` suffixes (e.g. `30s`, `2h`, `1w`), or `perm`. A temporary rank
-  expires to **Player**, not the previous rank. If another plugin owns
-  `/rank`, use `/veltryx:rank` instead.
-- Edit `plugins/Veltryx/ranks.yml` to add, remove or rename **available labels**,
-  then use `/veltryx reload` or restart. The file does not assign players:
-  continue to use `/rank set` for that. For example:
+- Operators and console can assign **up to three ranks at once** with
+  `/rank set <player> <rank-id> [time]`. Each assignment is independent: setting
+  an existing rank updates only its duration, and setting a fourth different
+  rank is refused until one is removed. For example:
+
+  ```text
+  /rank set Alex Contributor
+  /rank set Alex Moderator 7d
+  /rank set Alex OG
+  /rank remove Alex Moderator
+  ```
+
+  A temporary rank expires independently; other ranks remain. Only when no
+  active, defined rank remains does **Player** appear. `/rank set Alex Player`
+  explicitly clears all assigned ranks. Durations accept seconds or `s`, `m`,
+  `h`, `d`, `w` (e.g. `30s`, `2h`, `1w`), or `perm`. Targets can be online or
+  previously seen. If another plugin owns `/rank`, use `/veltryx:rank`.
+- Edit `plugins/Veltryx/ranks.yml` to define or rename **available labels**,
+  then `/veltryx reload` or restart; use `/rank set` to assign them:
 
   ```yaml
   ranks:
-    player: "Player"     # required default ID
+    player: "Player"     # required fallback ID
     og: "OG"
     vip: "VIP Plus"      # assigned with /rank set Alex vip
   ```
 
-  IDs use 1–12 ASCII letters, digits or underscores; labels are plain text,
-  1–32 characters. Up to 64 IDs are supported. `player` is required; other
-  IDs may be removed. The file is copied only when absent, not merged with
-  defaults, so removed entries do not reappear. Invalid edits keep the previous
-  catalog and are logged. If an assigned ID is removed, the player displays
-  as Player without deleting the saved assignment; restoring the ID restores
-  any assignment that has not expired.
-- Configured labels, including **`[Player]`**, appear above player heads, in
-  chat (for example `[Player] <Alex> hello`), and in the Tab player list.
-  Assignment updates online displays; temporary ranks revert to Player on
-  expiry (the head/Tab refresh normally takes about a second). These
-  displays are independent of `scoreboard.enabled` and `scoreboard.nametag`.
-- These are **labels only**: assigning a rank does not grant permissions or
-  operator status. A rank named Owner cannot set ranks without actually being
-  an operator. Use a permissions plugin or server operator controls separately.
-- Head labels use client-only scoreboard teams and Tab uses per-viewer player
-  info packets, not server-side team or permission changes. Minecraft allows
-  one team per player: another plugin managing teams/name tags or Tab/chat
-  formatting can override or duplicate labels. Avoid competing team/Tab/chat
-  plugins or configure them to cooperate. Veltryx preserves the existing Tab
-  name as the base, respects hidden players, and removes its client-only labels
-  on disable. The packet bridge targets Mojang-mapped Paper/Purpur/Folia 26.3;
-  if the internals change, a startup error identifies the missing support.
-- Ranks are saved by UUID in `plugins/Veltryx/ranks.properties`, independently
-  of the YAML/SQLite economy store; include this file in backups and edit or
-  restore it only while the plugin is stopped. Writes are synchronous and
-  serialized, and a failed write does not change the published rank. If the file
-  is unreadable or malformed, ranks are unavailable and it is not overwritten;
-  check the log, repair or restore it, and restart Veltryx. A missing file starts
-  everyone as Player. Timed ranks use wall-clock deadlines and are checked when
-  read, including after a restart; they do not require players to be online.
+  IDs use 1–12 ASCII letters, digits or underscores; plain-text labels have
+  1–32 characters. Up to 64 IDs are supported. The file is copied only when
+  absent; invalid edits keep the last valid catalog. If a definition is removed,
+  its assignment is hidden but retained (and still occupies one of the three
+  slots) until removed or expired; restoring the definition restores it.
+  `/rank remove Alex vip` also removes a no-longer-defined ID.
+- All active labels are shown in assignment order above heads, in chat and on
+  Tab, for example `[Contributor] [Moderator] [OG] Alex`. Head/Tab updates
+  normally take about a second; these displays are independent of scoreboard
+  settings. Assignments **do not grant permissions or operator status**; an
+  Owner label cannot administer ranks. Separately, an operator may configure
+  cosmetic skin entitlements in `skins.yml` (below).
+- Head labels use a composite client-only scoreboard team, and Tab uses
+  per-viewer packets, without changing server teams or permissions. Other
+  team/name-tag/Tab/chat plugins may override or duplicate labels. Veltryx
+  preserves the existing Tab name as a base, respects hidden players and
+  removes its client-only labels on disable. The bridge targets Mojang-mapped
+  Paper/Purpur/Folia 26.3; changing internals may require an update.
+- Back up `plugins/Veltryx/ranks.properties` independently of the economy store.
+  Existing single-rank files load unchanged. Writes are synchronized and
+  write-through; failed writes do not publish changes. Malformed files are not
+  overwritten: check logs, repair or restore while stopped and restart. Older
+  plugin versions cannot read multi-rank assignments; keep a backup and do not
+  downgrade after writing them. Rank expiry uses wall-clock deadlines,
+  including while players are offline.
+
+### 🎨 Item skins (`/skins`, `/skin`)
+
+- Hold the matching item in your **main hand**, then choose an owned skin in
+  `/skins`, or use `/skin equip <skin-id>` (display names also work). The GUI
+  previews are read-only. Applying changes only the existing item's model; it
+  does **not** give an item, replace its enchantments/metadata or impose a
+  cooldown. The item material must match the skin. Owner-bound collectibles
+  are protected from model changes.
+- An operator or console grants a skin to an online or previously seen player
+  with `/skin give <player> <skin-id>`; `/skin revoke <player> <skin-id>` removes
+  the direct grant. Revocation does not remove separate rank-based access.
+  Direct grants are saved by UUID in `plugins/Veltryx/skin-ownership.properties`;
+  back it up, and edit/restore it only while the plugin is stopped. A corrupt
+  file fails closed rather than being overwritten.
+- Operators can configure automatic access in `plugins/Veltryx/skins.yml`,
+  then run `/veltryx reload`. Each skin supplies a name, matching Bukkit item
+  material, namespaced resource-pack item model and comma-separated rank IDs:
+
+  ```yaml
+  skins:
+    shard_trident:
+      name: "Shard Trident"
+      material: TRIDENT
+      model: "veltryx:shard_trident"
+      ranks: "CONTRIBUTOR,MODERATOR"
+  ```
+
+  Use `ranks: ""` for direct-grant-only access. Add other skins by adding their
+  model to the server resource pack and defining them here; existing files are
+  copied only if absent, and invalid edits keep the last valid definitions.
+  **OG never grants skins automatically**, including when an older `skins.yml`
+  lists `OG`; that file is not rewritten. Other configured ranks still grant
+  skins, including to players who also hold OG. A rank entitlement lasts while
+  the player holds that rank. Already-applied appearance stays on the item
+  after a rank expires, a grant is revoked, or the item is traded. These
+  cosmetic ranks do not provide gameplay permissions.
+- **Theo Trident** (`theo_trident`) is not automatically granted by OG. Its use
+  is hard-restricted to players who currently have **OG**, including if
+  directly granted or its model is given another skin ID. By default it must be
+  granted with `/skin give <player> theo_trident`; an operator cannot grant it
+  to a player who lacks OG. A separate configured rank may also grant it to an
+  OG player. Shard Trident likewise has no automatic rank grant by default; its
+  appearance alone does not add shard weapon abilities.
+- Host the combined [resource pack](resourcepack/README.md). Both trident
+  projects contain their own embedded textures; the pack uses item models
+  without changing ordinary vanilla tridents. Held and inventory models use
+  fallback poses because the uploaded files contain no display poses. Their
+  appearance needs verification in a real 26.3 client. Vanilla uses a separate
+  renderer for a **thrown trident**, so its in-flight model/texture is not
+  guaranteed to match the equipped skin.
 
 ### 🗳️ Voting (`/vote`)
 
@@ -217,7 +270,7 @@ open it this way. The rules agreement and `veltryx.links` permission still apply
   reconnect or re-enable. Other weather or biome-packet plugins can conflict.
   Paper packet behavior has been exercised headlessly; **visual appearance
   and actual Folia behavior still need testing** on your server and client.
-- Host the combined **[Void Totem + Christmas Hat + Candy Cane resource pack](resourcepack/README.md)**
+- Host the combined **[combined resource pack](resourcepack/README.md)**
   at an HTTPS URL and set its URL and SHA-1 in `server.properties`. The hat and
   candy models have not yet been visually verified in a 26.3 client; test the
   hat's worn placement too. Players without the pack do not see custom models.
@@ -710,10 +763,10 @@ between players (`/shard pay`) or given by staff (`/shard give`).
 
 | Item | Price | What it does | Lifetime |
 |---|---|---|---|
-| Shard Spear | 500 ✦ | Native spear with **Lunge III**; its Lunge exhaustion is reduced by 90% | **24 h real time** |
-| Shard Trident | 500 ✦ | **Riptide III**, hold and release even when dry; 5-second dry-only cooldown (water/rain use stays vanilla) | **24 h real time** |
-| Shard Axe | 500 ✦ | **Fells whole trees at once** (default 256-log cap), 3×3 on the allowed list — includes **Silk Touch** | **24 h real time** |
-| Shard Pickaxe | 500 ✦ | **3×3 mining** with **amethyst-like particles on every block mined** — pick **Fortune III or Silk Touch** | **24 h real time** |
+| Shard Spear | 400 ✦ | Native spear with **Lunge III**; its Lunge exhaustion is reduced by 90% | **24 h real time** |
+| Shard Trident | 400 ✦ | **Riptide III**, hold and release even when dry; 5-second dry-only cooldown (water/rain use stays vanilla) | **24 h real time** |
+| Shard Axe | 400 ✦ | **Fells whole trees at once** (default 256-log cap), 3×3 on the allowed list — includes **Silk Touch** | **24 h real time** |
+| Shard Pickaxe | 400 ✦ | **3×3 mining** with **amethyst-like particles on every block mined** — pick **Fortune III or Silk Touch** | **24 h real time** |
 | Void Totem | 150 ✦ | **Rescues you from a lethal void hit** — consumed, teleports you to safety, full heal + Resistance & Slow Falling | permanent |
 
 - Paper does not attribute its exhaustion event to a specific enchantment or
@@ -843,7 +896,8 @@ between players (`/shard pay`) or given by staff (`/shard give`).
 | Command | Permission | Default |
 |---|---|---|
 | `/rules` [de\|en\|agree] | none | all players |
-| `/rank` · `/rank set <player> <rank> [time]` | none / operator status | all players / op |
+| `/rank` · `/rank set <player> <rank> [time]` · `/rank remove <player> <rank>` | none / operator status | all players / op |
+| `/skins` · `/skin equip <skin>` · `/skin give\|revoke <player> <skin>` | `veltryx.skins` / operator status for grants | true / op |
 | `/eco` · `/bal` · `/balance` · `/money` · `/pay` · `/baltop` | `veltryx.eco.balance` / `.pay` / `.top` / `.admin` | true / op |
 | `/vote` [list\|id option\|create\|close] | `veltryx.vote`; create/close also require operator status | true / op |
 | `/tpa` · `/tpahere` · `/tphere` · `/tpaccept` | `veltryx.tpa` | true |
@@ -890,8 +944,8 @@ Every command has tab completion.
 
 > **Configuration upgrades:** On start and reload the plugin tries to add new
 > default keys to existing `config.yml` and `messages.yml` while keeping
-> existing values. `ranks.yml` is copied only if missing: edit it to define
-> labels, not assignments. `sell-prices.yml` is separately editable; missing bundled
+> existing values. `ranks.yml` and `skins.yml` are copied only if missing;
+> edit them to define labels and rank skin entitlements. `sell-prices.yml` is separately editable; missing bundled
 > defaults may be merged in, but no generic price is invented for unknown materials. The runtime message loader also
 > falls back to bundled templates for missing keys, without
 > replacing custom translations. Invalid YAML is reported in the server log;
@@ -1033,7 +1087,7 @@ JAVA_BIN=/path/to/java25 PAPER_YAML_CLASSPATH='/path/paper-api.jar:/path/depende
 
 This exercises the API's YAML parser and file synchronization, not a live
 server. To also compile the plugin against a supplied Paper API and test the
-vote, countdown, rules and rank descriptors, commands, chat/Tab components,
+vote, countdown, rules, rank and skin descriptors, commands, chat/Tab components,
 RTP click events, Adventure books and text/bossbar objects, provide the API and all compile/runtime
 dependency jars as an explicit classpath:
 
@@ -1043,8 +1097,8 @@ PAPER_API_CLASSPATH="$(printf '%s:' /path/to/paper-and-dependencies/*.jar)" \
 ```
 
 These API tests do not start a live server. Use jars from a trusted
-distribution matching your server. To exercise the real 26.3 biome codec and
-packet constructors too, supply `NMS_SERVER_CLASSPATH` with the unpacked
+distribution matching your server. To exercise the real 26.3 biome codec,
+rank teams and packet constructors too, supply `NMS_SERVER_CLASSPATH` with the unpacked
 Paper server jar and its libraries, plus `PAPER_API_CLASSPATH` as above; this
 still does not launch a server.
 

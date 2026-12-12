@@ -40,6 +40,10 @@ final class MinecraftRankPackets implements RankPackets {
     private final Constructor<?> infoPacketConstructor;
     private final EnumSet<?> infoActions;
     private final Object defaultGameMode;
+    // Composite groups receive distinct short IDs; single-rank IDs remain
+    // compatible with the previous client-only team format.
+    private final java.util.concurrent.ConcurrentMap<RankGroup, String> compositeIds = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.concurrent.atomic.AtomicLong nextCompositeId = new java.util.concurrent.atomic.AtomicLong();
 
     MinecraftRankPackets() throws ReflectiveOperationException {
         this(Class.forName("org.bukkit.craftbukkit.entity.CraftPlayer"));
@@ -121,9 +125,12 @@ final class MinecraftRankPackets implements RankPackets {
         throw new NoSuchMethodException("connection.send(Packet)");
     }
 
-    private Object team(Rank rank) throws ReflectiveOperationException {
-        return teamConstructor.newInstance(scoreboardConstructor.newInstance(),
-                "vxr_" + rank.name().toLowerCase(Locale.ROOT));
+    private Object team(RankGroup group) throws ReflectiveOperationException {
+        String id;
+        if (group.ranks().size() == 1) id = "vxr_" + group.ranks().get(0).name().toLowerCase(Locale.ROOT);
+        else id = compositeIds.computeIfAbsent(group, ignored -> "vxm_" + Long.toUnsignedString(nextCompositeId.incrementAndGet(), 36));
+        if (id.length() > 16) throw new IllegalStateException("Too many distinct rank groups");
+        return teamConstructor.newInstance(scoreboardConstructor.newInstance(), id);
     }
 
     private Object vanilla(Component component) throws ReflectiveOperationException {
@@ -138,10 +145,10 @@ final class MinecraftRankPackets implements RankPackets {
     }
 
     @SuppressWarnings("unchecked")
-    @Override public void createTeam(Player viewer, Rank rank, Collection<String> entries) {
+    @Override public void createTeam(Player viewer, RankGroup group, Collection<String> entries) {
         try {
-            Object team = team(rank);
-            teamPrefix.invoke(team, vanilla(Component.text("[" + rank.displayName() + "] ")));
+            Object team = team(group);
+            teamPrefix.invoke(team, vanilla(group.prefix()));
             // Same-rank players must not gain client-side visibility of invisible teammates.
             teamSeeInvisibles.invoke(team, false);
             ((Collection<String>) teamPlayers.invoke(team)).addAll(entries);
@@ -149,21 +156,21 @@ final class MinecraftRankPackets implements RankPackets {
         } catch (ReflectiveOperationException e) { throw failure(e); }
     }
 
-    @Override public void removeTeam(Player viewer, Rank rank) {
-        try { send(viewer, teamRemove.invoke(null, team(rank))); }
+    @Override public void removeTeam(Player viewer, RankGroup group) {
+        try { send(viewer, teamRemove.invoke(null, team(group))); }
         catch (ReflectiveOperationException e) { throw failure(e); }
     }
 
-    @Override public void addEntry(Player viewer, Rank rank, String entry) {
-        entry(viewer, rank, entry, addAction);
+    @Override public void addEntry(Player viewer, RankGroup group, String entry) {
+        entry(viewer, group, entry, addAction);
     }
 
-    @Override public void removeEntry(Player viewer, Rank rank, String entry) {
-        entry(viewer, rank, entry, removeAction);
+    @Override public void removeEntry(Player viewer, RankGroup group, String entry) {
+        entry(viewer, group, entry, removeAction);
     }
 
-    private void entry(Player viewer, Rank rank, String entry, Object action) {
-        try { send(viewer, teamEntry.invoke(null, team(rank), entry, action)); }
+    private void entry(Player viewer, RankGroup group, String entry, Object action) {
+        try { send(viewer, teamEntry.invoke(null, team(group), entry, action)); }
         catch (ReflectiveOperationException e) { throw failure(e); }
     }
 

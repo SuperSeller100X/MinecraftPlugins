@@ -23,7 +23,7 @@ public final class RankPacketBridgeTest {
         Player alice = player(first), bob = player(second);
         int rankIndex = 0;
         for (Rank rank : Rank.values()) {
-            bridge.createTeam(alice, rank, List.of("Alice", "Bob"));
+            bridge.createTeam(alice, RankGroup.single(rank), List.of("Alice", "Bob"));
             ClientboundSetPlayerTeamPacket packet = (ClientboundSetPlayerTeamPacket) first.connection.sent.get(rankIndex++);
             eq("team operation", packet.operation(), "create");
             eq("short unique team identifier", packet.name(), "vxr_" + rank.name().toLowerCase(java.util.Locale.ROOT));
@@ -32,8 +32,8 @@ public final class RankPacketBridgeTest {
             eq("team packet has initial members", packet.players(), List.of("Alice", "Bob"));
             check("same-rank invisibility does not leak", !packet.seeInvisibles());
         }
-        bridge.removeEntry(alice, Rank.PLAYER, "Bob");
-        bridge.addEntry(alice, Rank.ADMIN, "Bob");
+        bridge.removeEntry(alice, RankGroup.single(Rank.PLAYER), "Bob");
+        bridge.addEntry(alice, RankGroup.single(Rank.ADMIN), "Bob");
         ClientboundSetPlayerTeamPacket remove = (ClientboundSetPlayerTeamPacket) first.connection.sent.get(Rank.values().length);
         ClientboundSetPlayerTeamPacket add = (ClientboundSetPlayerTeamPacket) first.connection.sent.get(Rank.values().length + 1);
         eq("old membership is removed", remove.operation(), "REMOVE");
@@ -51,22 +51,30 @@ public final class RankPacketBridgeTest {
         bridge.tabName(bob, target, null);
         ClientboundPlayerInfoUpdatePacket reset = (ClientboundPlayerInfoUpdatePacket) second.connection.sent.get(1);
         check("null tab name restores vanilla formatting", reset.entries().get(0).displayName() == null);
-        bridge.removeTeam(alice, Rank.ADMIN);
+        bridge.removeTeam(alice, RankGroup.single(Rank.ADMIN));
         eq("team cleanup packet", ((ClientboundSetPlayerTeamPacket) first.connection.sent.get(Rank.values().length + 2)).operation(), "remove-team");
 
         int n = 100;
         var executor = Executors.newFixedThreadPool(2);
         CountDownLatch go = new CountDownLatch(1);
         try {
-            var a = executor.submit(() -> { go.await(); for (int i = 0; i < n; i++) bridge.addEntry(alice, Rank.OWNER, "A" + i); return null; });
+            var a = executor.submit(() -> { go.await(); for (int i = 0; i < n; i++) bridge.addEntry(alice, RankGroup.single(Rank.OWNER), "A" + i); return null; });
             var b = executor.submit(() -> { go.await(); for (int i = 0; i < n; i++) bridge.tabName(bob, target, Component.text("T" + i)); return null; });
             go.countDown(); a.get(10, TimeUnit.SECONDS); b.get(10, TimeUnit.SECONDS);
         } finally { executor.shutdownNow(); }
         eq("concurrent viewers have isolated team packets", first.connection.sent.size(), Rank.values().length + 3 + n);
         eq("concurrent viewers have isolated tab packets", second.connection.sent.size(), 2 + n);
+        RankGroup group = new RankGroup(List.of(Rank.CONTRIBUTOR, Rank.MODERATOR, Rank.OG));
+        int firstIndex = first.connection.sent.size(), secondIndex = second.connection.sent.size();
+        bridge.createTeam(alice, group, List.of("Alice")); bridge.createTeam(bob, group, List.of("Alice"));
+        ClientboundSetPlayerTeamPacket composite = (ClientboundSetPlayerTeamPacket) first.connection.sent.get(firstIndex);
+        ClientboundSetPlayerTeamPacket sameGroup = (ClientboundSetPlayerTeamPacket) second.connection.sent.get(secondIndex);
+        check("composite team uses a short non-singleton ID", composite.name().startsWith("vxm_") && composite.name().length() <= 16);
+        eq("same combination uses same ID across viewers", sameGroup.name(), composite.name());
+        eq("composite prefix contains all ranks", text(composite.prefix().adventure()), "[Contributor] [Moderator] [OG] ");
         first.connection = null;
         boolean failed = false;
-        try { bridge.createTeam(alice, Rank.PLAYER, List.of()); } catch (IllegalStateException expected) { failed = true; }
+        try { bridge.createTeam(alice, RankGroup.single(Rank.PLAYER), List.of()); } catch (IllegalStateException expected) { failed = true; }
         check("a missing connection is not recorded as a successful send", failed);
         System.out.println("Rank packet reflection doubles: " + passed + " passed.");
     }

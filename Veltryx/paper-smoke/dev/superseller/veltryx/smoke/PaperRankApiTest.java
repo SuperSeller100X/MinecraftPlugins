@@ -58,6 +58,7 @@ public final class PaperRankApiTest {
             check("descriptor registers rank", command != null);
             check("root command has no permission that could block self lookup", command.get("permission") == null);
             check("descriptor describes set syntax", command.get("usage").toString().contains("set <player> <rank> [time]"));
+            check("descriptor describes remove syntax", command.get("usage").toString().contains("remove <player> <rank>"));
         }
         check("real Paper API precedes offline stubs", !String.valueOf(Player.class.getProtectionDomain()
                 .getCodeSource().getLocation()).contains("offline-classes"));
@@ -65,6 +66,8 @@ public final class PaperRankApiTest {
         eq("real Adventure renders self rank", plain(messages.render("rank.self", Map.of("rank", "Player"))), "Your rank: Player");
         eq("real Adventure renders duration", plain(messages.render("rank.self-temporary", Map.of("rank", "Moderator", "time", "7d"))),
                 "Your rank: Moderator (expires in 7d)");
+        eq("real Adventure renders multiple ranks", plain(messages.render("rank.self-multiple", Map.of("ranks", "Contributor, Moderator, OG"))),
+                "Your ranks: Contributor, Moderator, OG");
         eq("real Adventure renders set confirmation", plain(messages.render("rank.set-temporary", Map.of(
                 "player", "Alex", "rank", "Admin", "time", "2h"))), "Set Alex's rank to Admin for 2h.");
         String safe = plain(messages.render("rank.set-permanent", Map.of("player", "<red>Alex</red>", "rank", "Admin")));
@@ -114,11 +117,11 @@ public final class PaperRankApiTest {
         serverField.set(null, server);
 
         run(command, player);
-        eq("unassigned non-op sees Player", player.last(), "Your rank: Player");
+        eq("unassigned non-op sees Player", player.last(), "Your ranks: Player");
         run(command, op, "set", "Alice", "Owner");
         eq("op may assign despite lacking extra permissions", store.view(player.id).rank(), Rank.OWNER);
         eq("successful assignment refreshes that target", rankChanges, List.of(player.id));
-        eq("real command confirmation", op.last(), "Set Alice's rank to Owner.");
+        eq("real command confirmation", op.last(), "Added or updated Owner for Alice.");
         run(command, player, "set", "Bob", "Admin");
         eq("non-op Owner cannot assign", store.view(other.id).rank(), Rank.PLAYER);
         eq("denied assignment does not trigger a display refresh", rankChanges, List.of(player.id));
@@ -126,26 +129,29 @@ public final class PaperRankApiTest {
         check("assignment never changes operator status or attachments", player.mutatorCalls == 0 && !player.player.isOp());
 
         run(command, op, "set", "Alice", "Moderator", "7d");
-        eq("temporary confirmation includes actual duration", op.last(), "Set Alice's rank to Moderator for 7d.");
+        eq("temporary confirmation includes actual duration", op.last(), "Added or updated Moderator for Alice for 7d.");
         run(command, player);
-        eq("temporary self command shows rank and duration", player.last(), "Your rank: Moderator (expires in 7d)");
+        eq("temporary self command shows rank and duration", player.last(), "Your ranks: Owner, Moderator (expires in 7d)");
         RankStore restarted = new RankStore(dir.resolve("ranks.properties"), LOG, clock::get);
         restarted.load();
-        eq("rank survives real API restart", restarted.view(player.id).rank(), Rank.MODERATOR);
+        eq("ranks survive real API restart", restarted.views(player.id).stream().map(RankStore.View::rank).toList(), List.of(Rank.OWNER, Rank.MODERATOR));
         clock.addAndGet(7L * 86_400_000L);
         run(command, player);
-        eq("expiry returns to Player, not Owner", player.last(), "Your rank: Player");
-        eq("offline restart sees expired Player", restarted.view(player.id).rank(), Rank.PLAYER);
+        eq("expiry preserves Owner", player.last(), "Your ranks: Owner");
+        eq("offline restart sees Owner", restarted.view(player.id).rank(), Rank.OWNER);
+        run(command, op, "remove", "Alice", "Owner");
+        eq("targeted remove restores Player", store.view(player.id).rank(), Rank.PLAYER);
+        eq("targeted remove confirmation", op.last(), "Removed Owner from Alice.");
         run(command, op, "set", "OfflineUser", "Contributor", "30s");
         eq("known offline player is assigned", store.view(offlineId).rank(), Rank.CONTRIBUTOR);
-        eq("offline confirmation uses target name", op.last(), "Set OfflineUser's rank to Contributor for 30s.");
+        eq("offline confirmation uses target name", op.last(), "Added or updated Contributor for OfflineUser for 30s.");
         run(command, op, "set", "Alice", "Admin", "9223372036854775807");
         check("huge numeric time does not become permanent", op.last().contains("positive time") && store.view(player.id).rank() == Rank.PLAYER);
         run(command, op, "set", "Alice", "AdMin", "perm");
         eq("rank and permanent keyword are accepted", store.view(player.id).rank(), Rank.ADMIN);
         run(command, op, "set", "Alice", "Player", "1h");
         eq("Player immediately removes assignment", store.view(player.id).rank(), Rank.PLAYER);
-        eq("reset reports no misleading duration", op.last(), "Set Alice's rank to Player.");
+        eq("reset reports no misleading duration", op.last(), "Cleared Alice's assigned ranks; Player is the fallback.");
         check("op completes rank names on real API", command.onTabComplete(op.player, null, "rank", new String[]{"set", "Alice", "mo"})
                 .equals(List.of("Moderator")));
         check("non-op sees no set completion", command.onTabComplete(player.player, null, "rank", new String[]{""}).isEmpty());
@@ -158,7 +164,9 @@ public final class PaperRankApiTest {
         YamlConfiguration yaml = YamlConfiguration.loadConfiguration(Path.of("src/main/resources/messages.yml").toFile());
         Map<String, String> templates = new HashMap<>();
         for (String key : List.of("rank.self", "rank.self-temporary", "rank.set-permanent", "rank.set-temporary",
-                "rank.usage", "rank.invalid-rank", "rank.invalid-duration", "rank.unavailable",
+                "rank.usage", "rank.invalid-rank", "rank.invalid-rank-list", "rank.invalid-duration", "rank.unavailable",
+                "rank.self-multiple", "rank.added", "rank.added-temporary", "rank.removed", "rank.cleared",
+                "rank.full", "rank.not-assigned", "rank.multi-usage",
                 "general.no-permission", "general.players-only", "general.player-not-found")) {
             String value = yaml.getString(key);
             check("real YAML contains " + key, value != null);

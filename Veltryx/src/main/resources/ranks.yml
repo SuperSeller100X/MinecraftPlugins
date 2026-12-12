@@ -6,8 +6,10 @@
 # and in Tab. Keep labels to 32 characters or fewer; plain text only.
 #
 # Add an entry such as `  vip: "VIP"`, then use /rank set Alex vip.
-# Removing an ID displays affected assignments as Player without deleting
-# them; adding the ID back restores any still-unexpired assignments.
+# Up to three labels may be assigned. /rank remove Alex vip removes one;
+# /rank set Alex player clears all assignments and restores the fallback.
+# Removing a definition hides (but does not delete) that assignment; it still
+# uses a slot until removed or expired. Re-adding it restores the label.
 ranks:
   player: "Player"
   owner: "Owner"

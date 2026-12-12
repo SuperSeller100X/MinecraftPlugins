@@ -64,62 +64,58 @@ public final class RankTest {
     private static void basicStorage(Path root) throws Exception {
         AtomicLong clock = new AtomicLong(1_000_000L);
         Path file = root.resolve("ranks.properties");
-        RankStore ranks = new RankStore(file, LOG, clock::get);
-        ranks.load();
+        RankStore ranks = new RankStore(file, LOG, clock::get); ranks.load();
         UUID a = UUID.randomUUID(), b = UUID.randomUUID(), c = UUID.randomUUID();
-        eq("unknown player has the default rank", ranks.view(a).rank(), Rank.PLAYER);
-        eq("default rank has no expiry", ranks.view(a).remainingSeconds(), RankStore.PERMANENT);
+        eq("default Player", ranks.view(a).rank(), Rank.PLAYER);
         for (Rank rank : Rank.values()) {
-            eq("parse rank name " + rank, Rank.parse(rank.displayName().toLowerCase(Locale.ROOT)), rank);
-            eq("set rank " + rank, ranks.set(a, rank, RankStore.PERMANENT), RankStore.Result.SAVED);
-            eq("view rank " + rank, ranks.view(a).rank(), rank);
+            eq("parse rank " + rank, Rank.parse(rank.displayName().toLowerCase(Locale.ROOT)), rank);
         }
         check("unknown rank is rejected", Rank.parse("adminn") == null && Rank.parse(null) == null);
-        ranks.set(a, Rank.OWNER, RankStore.PERMANENT);
-        ranks.set(b, Rank.CONTRIBUTOR, RankStore.PERMANENT);
-        RankStore rebooted = new RankStore(file, LOG, clock::get);
-        rebooted.load();
-        eq("permanent rank survives restart", rebooted.view(a).rank(), Rank.OWNER);
-        eq("another player survives restart", rebooted.view(b).rank(), Rank.CONTRIBUTOR);
-        eq("unassigned player remains Player after restart", rebooted.view(c).rank(), Rank.PLAYER);
-        check("store is backed by a real file", Files.isRegularFile(file));
-
-        eq("temporary rank overwrites a permanent rank", rebooted.set(a, Rank.MODERATOR, 2), RankStore.Result.SAVED);
-        eq("temporary rank is effective immediately", rebooted.view(a).rank(), Rank.MODERATOR);
-        eq("remaining seconds initially exact", rebooted.view(a).remainingSeconds(), 2L);
+        eq("assign first rank", ranks.set(a, Rank.CONTRIBUTOR, RankStore.PERMANENT), RankStore.Result.SAVED);
+        eq("assign temporary second rank", ranks.set(a, Rank.MODERATOR, 2), RankStore.Result.SAVED);
+        eq("assign third rank", ranks.set(a, Rank.OG, RankStore.PERMANENT), RankStore.Result.SAVED);
+        eq("three ranks preserve order", ranks.views(a).stream().map(RankStore.View::rank).toList(), List.of(Rank.CONTRIBUTOR, Rank.MODERATOR, Rank.OG));
+        byte[] beforeFull = Files.readAllBytes(file);
+        eq("fourth rank refused", ranks.set(a, Rank.ADMIN, RankStore.PERMANENT), RankStore.Result.FULL);
+        check("full rejection does not rewrite file", java.util.Arrays.equals(beforeFull, Files.readAllBytes(file)));
+        eq("updating existing rank at capacity works", ranks.set(a, Rank.OG, RankStore.PERMANENT), RankStore.Result.SAVED);
+        eq("other player independent", ranks.set(b, Rank.OWNER, RankStore.PERMANENT), RankStore.Result.SAVED);
+        RankStore rebooted = new RankStore(file, LOG, clock::get); rebooted.load();
+        eq("all labels survive restart", rebooted.views(a).stream().map(RankStore.View::rank).toList(), List.of(Rank.CONTRIBUTOR, Rank.MODERATOR, Rank.OG));
+        eq("other player survives restart", rebooted.view(b).rank(), Rank.OWNER);
+        eq("unassigned Player survives restart", rebooted.view(c).rank(), Rank.PLAYER);
+        eq("temporary rank remaining seconds", rebooted.views(a).get(1).remainingSeconds(), 2L);
         clock.addAndGet(1_001L);
-        eq("fractional last second rounds up", rebooted.view(a).remainingSeconds(), 1L);
-        RankStore during = new RankStore(file, LOG, clock::get);
-        during.load();
-        eq("temporary rank survives a restart before expiry", during.view(a).rank(), Rank.MODERATOR);
+        eq("fractional last second rounds up", rebooted.views(a).get(1).remainingSeconds(), 1L);
         clock.addAndGet(999L);
-        eq("at the exact deadline the player returns to Player", during.view(a).rank(), Rank.PLAYER);
-        eq("expiry does not restore the previous Owner rank", rebooted.view(a).rank(), Rank.PLAYER);
+        eq("one rank expires without removing others", rebooted.views(a).stream().map(RankStore.View::rank).toList(), List.of(Rank.CONTRIBUTOR, Rank.OG));
         clock.addAndGet(-1_000L);
-        eq("an observed expiry does not revive on clock rollback", during.view(a).rank(), Rank.PLAYER);
+        eq("observed expiry cannot revive on clock rollback", rebooted.views(a).size(), 2);
         clock.addAndGet(1_001L);
-        RankStore after = new RankStore(file, LOG, clock::get);
-        after.load();
-        eq("expired offline rank stays expired after restart", after.view(a).rank(), Rank.PLAYER);
-
-        eq("assign temporary contributor", after.set(a, Rank.CONTRIBUTOR, 3), RankStore.Result.SAVED);
-        eq("replace with permanent admin", after.set(a, Rank.ADMIN, RankStore.PERMANENT), RankStore.Result.SAVED);
+        eq("remove just OG", rebooted.remove(a, "og"), RankStore.Result.SAVED);
+        eq("remaining rank retained", rebooted.view(a).rank(), Rank.CONTRIBUTOR);
+        eq("remove absent rank reports not assigned", rebooted.remove(a, "og"), RankStore.Result.NOT_ASSIGNED);
+        eq("update same rank to timed", rebooted.set(a, Rank.CONTRIBUTOR, 3), RankStore.Result.SAVED);
+        eq("update same rank to permanent", rebooted.set(a, Rank.CONTRIBUTOR, RankStore.PERMANENT), RankStore.Result.SAVED);
         clock.addAndGet(10_000L);
-        eq("an old deadline cannot expire a newer permanent rank", after.view(a).rank(), Rank.ADMIN);
-        eq("setting Player even with a duration clears the assignment", after.set(a, Rank.PLAYER, 30), RankStore.Result.SAVED);
-        eq("Player has no countdown", after.view(a).remainingSeconds(), RankStore.PERMANENT);
-        RankStore cleared = new RankStore(file, LOG, clock::get);
-        cleared.load();
-        eq("reset survives restart", cleared.view(a).rank(), Rank.PLAYER);
-        eq("reset does not change another rank", cleared.view(b).rank(), Rank.CONTRIBUTOR);
+        eq("old deadline cannot expire renewed rank", rebooted.view(a).rank(), Rank.CONTRIBUTOR);
+        eq("setting Player clears assigned labels", rebooted.set(a, Rank.PLAYER, 30), RankStore.Result.SAVED);
+        eq("Player is default", rebooted.view(a).rank(), Rank.PLAYER);
+        RankStore cleared = new RankStore(file, LOG, clock::get); cleared.load();
+        eq("clear survives restart", cleared.view(a).rank(), Rank.PLAYER);
         check("default Player has no stored entry", !Files.readString(file).contains(a.toString()));
-
         byte[] before = Files.readAllBytes(file);
         eq("zero duration rejected", cleared.set(a, Rank.OWNER, 0), RankStore.Result.INVALID_DURATION);
         eq("negative duration rejected", cleared.set(a, Rank.OWNER, -5), RankStore.Result.INVALID_DURATION);
-        eq("millisecond multiplication overflow rejected", cleared.set(a, Rank.OWNER, Long.MAX_VALUE / 1000L + 1), RankStore.Result.INVALID_DURATION);
-        check("invalid durations do not rewrite the file", java.util.Arrays.equals(before, Files.readAllBytes(file)));
-        eq("invalid duration leaves previous rank unchanged", cleared.view(a).rank(), Rank.PLAYER);
+        eq("duration overflow rejected", cleared.set(a, Rank.OWNER, Long.MAX_VALUE / 1000L + 1), RankStore.Result.INVALID_DURATION);
+        check("invalid duration does not rewrite", java.util.Arrays.equals(before, Files.readAllBytes(file)));
+        // A pre-upgrade single-rank file is read unchanged and expands only on a write.
+        Files.writeString(file, c + "=OG,-1\n", StandardCharsets.ISO_8859_1);
+        RankStore legacy = new RankStore(file, LOG, clock::get); legacy.load();
+        eq("legacy single-rank file loads", legacy.view(c).rank(), Rank.OG);
+        eq("legacy entry accepts another rank", legacy.set(c, Rank.ADMIN, RankStore.PERMANENT), RankStore.Result.SAVED);
+        RankStore migrated = new RankStore(file, LOG, clock::get); migrated.load();
+        eq("migrated ranks both survive", migrated.views(c).stream().map(RankStore.View::rank).toList(), List.of(Rank.OG, Rank.ADMIN));
     }
 
     private static void catalogCases(Path root) throws Exception {
@@ -139,6 +135,7 @@ public final class RankTest {
         eq("existing id uses reloaded label", store.view(player).rank().displayName(), "Original Gangster");
         Rank vip = store.findRank("VIP_PLUS");
         check("new ID is case-insensitive", vip != null && vip.displayName().equals("VIP Plus"));
+        eq("remove OG before isolated custom-rank checks", store.remove(player, "OG"), RankStore.Result.SAVED);
         eq("custom rank can be assigned", store.set(player, vip, 10), RankStore.Result.SAVED);
         RankStore restarted = new RankStore(file, LOG, clock::get); restarted.load(); restarted.setCatalog(custom);
         eq("custom rank survives restart", restarted.view(player).rank(), vip);
@@ -181,12 +178,14 @@ public final class RankTest {
         eq("closed store rejects later writes", ranks.set(a, Rank.OWNER, RankStore.PERMANENT), RankStore.Result.UNAVAILABLE);
         RankStore reenabled = new RankStore(file, LOG, clock::get);
         reenabled.load();
-        eq("new instance sees last successful save", reenabled.view(a).rank(), Rank.ADMIN);
+        eq("new instance sees both ranks after successful save", reenabled.views(a).stream().map(RankStore.View::rank).toList(), List.of(Rank.OWNER, Rank.ADMIN));
 
         String[] bad = {
             "not-a-uuid=ADMIN,-1\n", a + "=INVALID!, -1\n", a + "=PLAYER,-1\n",
             a + "=ADMIN,0\n", a + "=ADMIN,-2\n", a + "=ADMIN,not-a-time\n",
-            a + "=ADMIN,-1,extra\n", a + "=ADMIN\\u12xz\n"
+            a + "=ADMIN,-1,extra\n", a + "=ADMIN\\u12xz\n",
+            a + "=ADMIN,-1;ADMIN,-1\n", a + "=ADMIN,-1;OG,-1;OWNER,-1;MODERATOR,-1\n",
+            a + "=ADMIN,-1\n" + a + "=OG,-1\n"
         };
         for (int i = 0; i < bad.length; i++) {
             Path corrupt = root.resolve("bad-" + i + ".properties");
@@ -245,12 +244,12 @@ public final class RankTest {
         TestSender console = new TestSender(true);
 
         run(command, alice.player);
-        check("every player may check their own rank", alice.last().contains("Your rank:"));
+        check("every player may check their own rank", alice.last().contains("Your ranks:"));
         run(command, console);
         check("console cannot ask for its own rank", console.last().contains("Only players"));
         run(command, op.player, "set", "Alice", "oWnEr");
         eq("op may set a rank without an extra permission", ranks.view(alice.id).rank(), Rank.OWNER);
-        check("successful permanent set is confirmed", op.last().contains("Set") && !op.last().contains("Missing message"));
+        check("successful permanent set is confirmed", op.last().contains("Added") && !op.last().contains("Missing message"));
         run(command, alice.player, "set", "Bob", "Admin");
         eq("non-op Owner with all permissions cannot set ranks", ranks.view(bob.id).rank(), Rank.PLAYER);
         check("non-op receives denial", alice.last().contains("don't have permission"));
@@ -280,13 +279,21 @@ public final class RankTest {
         check("unknown operation shows usage", op.last().contains(" set "));
 
         run(command, op.player, "set", "Alice", "Moderator", "1h");
-        eq("temporary command changes rank", ranks.view(alice.id).rank(), Rank.MODERATOR);
+        run(command, op.player, "set", "Alice", "OG");
+        eq("three command-assigned ranks", ranks.views(alice.id).stream().map(RankStore.View::rank).toList(), List.of(Rank.OWNER, Rank.MODERATOR, Rank.OG));
+        run(command, op.player, "set", "Alice", "Admin");
+        check("fourth rank tells operator to remove one", op.last().contains("three ranks"));
         run(command, alice.player);
-        check("temporary self view includes expiration", alice.last().contains("expires in"));
+        check("self view uses the multi-rank message", alice.last().contains("Your ranks:"));
+        check("rank view retains the temporary duration", ranks.views(alice.id).get(1).remainingSeconds() == 3600L);
+        run(command, alice.player, "remove", "Alice", "Owner");
+        check("non-op cannot remove rank", ranks.hasRank(alice.id, "owner"));
+        run(command, op.player, "remove", "Alice", "Owner");
+        check("op removes only specified rank", !ranks.hasRank(alice.id, "owner") && ranks.hasRank(alice.id, "og"));
         clock.addAndGet(3_600_000L);
-        eq("command-assigned rank expires to Player, not previous Owner", ranks.view(alice.id).rank(), Rank.PLAYER);
-        run(command, alice.player);
-        check("default self view is not temporary", !alice.last().contains("expires in"));
+        eq("temporary rank expires while OG remains", ranks.view(alice.id).rank(), Rank.OG);
+        run(command, op.player, "remove", "Alice", "OG");
+        eq("last removal restores default", ranks.view(alice.id).rank(), Rank.PLAYER);
         run(command, op.player, "set", "Alice", "Admin", "PERMANENT");
         eq("explicit permanent keyword works", ranks.view(alice.id).rank(), Rank.ADMIN);
         clock.addAndGet(100_000_000L);

@@ -25,6 +25,9 @@ public final class ShardItems {
     public static final NamespacedKey VOID_TOTEM_MODEL =
             java.util.Objects.requireNonNull(NamespacedKey.fromString("shardtools:void_totem"));
     private static final NamespacedKey VANILLA_TOTEM_MODEL = NamespacedKey.minecraft("totem_of_undying");
+    public static final NamespacedKey SHARD_TRIDENT_MODEL =
+            java.util.Objects.requireNonNull(NamespacedKey.fromString("veltryx:shard_trident"));
+    private static final NamespacedKey VANILLA_TRIDENT_MODEL = NamespacedKey.minecraft("trident");
 
     private final NamespacedKey keyId;
     private final NamespacedKey keyCreated;
@@ -161,18 +164,21 @@ public final class ShardItems {
             }
             return upgraded;
         }
-        if ("void_totem".equals(id) && original.getType() == Material.TOTEM_OF_UNDYING) {
+        boolean totem = "void_totem".equals(id) && original.getType() == Material.TOTEM_OF_UNDYING;
+        boolean trident = "shard_trident".equals(id) && original.getType() == Material.TRIDENT;
+        if (totem || trident) {
             ItemMeta oldMeta = original.getItemMeta();
             if (oldMeta == null) return original;
             NamespacedKey current = oldMeta.getItemModel();
-            // A different model or model-data selector may be an intentional
-            // server customization, so leave it alone.
-            if ((current != null && !current.equals(VANILLA_TOTEM_MODEL))
+            NamespacedKey vanilla = totem ? VANILLA_TOTEM_MODEL : VANILLA_TRIDENT_MODEL;
+            // Respect an applied skin, an intentional custom model or custom
+            // model-data selector. Migrate only the former vanilla appearance.
+            if ((current != null && !current.equals(vanilla))
                     || oldMeta.hasCustomModelDataComponent()) return original;
             ItemStack upgraded = original.clone();
             ItemMeta meta = upgraded.getItemMeta();
             if (meta == null) return original;
-            meta.setItemModel(VOID_TOTEM_MODEL);
+            meta.setItemModel(totem ? VOID_TOTEM_MODEL : SHARD_TRIDENT_MODEL);
             return upgraded.setItemMeta(meta) ? upgraded : original;
         }
         return original;
@@ -242,6 +248,10 @@ public final class ShardItems {
                 && !VOID_TOTEM_MODEL.equals(stack.getItemMeta().getItemModel())) {
             throw new IllegalStateException("Could not save Void Totem item model");
         }
+        if ("shard_trident".equals(entry.id())
+                && !SHARD_TRIDENT_MODEL.equals(stack.getItemMeta().getItemModel())) {
+            throw new IllegalStateException("Could not save Shard Trident item model");
+        }
         return stack;
     }
 
@@ -277,6 +287,7 @@ public final class ShardItems {
         boolean totem = "void_totem".equals(entry.id());
         meta.displayName(Txt.legacy((totem ? "§d" : "§b") + entry.displayName()));
         if (totem) meta.setItemModel(VOID_TOTEM_MODEL);
+        else if ("shard_trident".equals(entry.id())) meta.setItemModel(SHARD_TRIDENT_MODEL);
     }
 
     /** True when the entry is a shard tool carrying a toggleable ability. */

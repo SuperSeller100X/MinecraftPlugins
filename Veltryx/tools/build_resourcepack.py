@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Validate and reproducibly build the Void Totem, Hat and Candy Cane pack.
+"""Validate and reproducibly build the combined Veltryx model pack.
 
     python3 Veltryx/tools/import_christmas_hat.py  # only after source edits
     python3 Veltryx/tools/import_candy_cane.py     # only after source edits
+    python3 Veltryx/tools/import_tridents.py       # only after source edits
     python3 Veltryx/tools/test_resourcepack.py
     python3 Veltryx/tools/build_resourcepack.py
     python3 Veltryx/tools/build_resourcepack.py --check
@@ -40,7 +41,7 @@ def validate() -> None:
     if (PACK / "assets/minecraft/items/totem_of_undying.json").exists():
         raise ValueError("The combined pack must not override ordinary vanilla totems")
 
-    for model_id in ("christmas_hat", "candy_cane"):
+    for model_id in ("christmas_hat", "candy_cane", "shard_trident", "theo_trident"):
         definition = load_json(PACK / f"assets/veltryx/items/{model_id}.json")
         if definition != {"model": {"type": "minecraft:model", "model": f"veltryx:item/{model_id}"}}:
             raise ValueError(f"The {model_id} item-model definition has changed unexpectedly")
