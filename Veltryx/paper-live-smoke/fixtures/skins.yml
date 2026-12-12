@@ -1,0 +1,22 @@
+# Intentionally represents an old installation; the probe checks it is untouched.
+skins:
+  theo_trident:
+    name: "Theo Trident"
+    material: TRIDENT
+    model: "veltryx:theo_trident"
+    ranks: "OG"
+  shard_trident:
+    name: "Shard Trident"
+    material: TRIDENT
+    model: "veltryx:shard_trident"
+    ranks: "MODERATOR"
+  legacy_alias:
+    name: "Legacy alias"
+    material: TRIDENT
+    model: "veltryx:shard_trident"
+    ranks: "MODERATOR"
+  custom_trident:
+    name: "Custom Trident"
+    material: TRIDENT
+    model: "example:custom_trident"
+    ranks: ""

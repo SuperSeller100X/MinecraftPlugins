@@ -291,3 +291,130 @@ See [HourGlass/README.md](HourGlass/README.md). Build with `mvn -B clean verify`
 plus the unit tests and `mvn clean verify` on Temurin 25 is provided at
 `HourGlass/.github/workflows/build.yml`; copy `HourGlass/ci/root-workflow.yml` to
 `.github/workflows/hourglass-build.yml` to activate it.
+
+## Veltryx ⚡
+
+The **all-in-one server core** for Minecraft **26.3** (Paper / Purpur / Folia), Java 25 —
+custom economy, anti-cheat with anti-xray, custom category bans (`/offend`, DonutSMP-style),
+the `/sus` investigation GUI and a full admin toolbox, all in one plugin. Version
+**vx-0.8-beta**. Includes the public `VeltryxEconomy` API, exact cent-based
+balances, and YAML **or** SQLite storage.
+
+- **`/rules`** — virtual German/English rule book; all players must agree once
+  before playing. See [Veltryx's rules and agreement documentation](Veltryx/README.md#-server-rules-and-agreement-rules)
+  for storage and integration limits.
+- **`/rank`** shows your rank; operators assign labels with `/rank set <player> <id> [time]`.
+  Edit `plugins/Veltryx/ranks.yml` to add or remove available labels, including
+  the default OG. Labels (including `[Player]`) appear above heads, in chat and
+  in Tab. Timed ranks expire to Player and grant no permissions or operator
+  status. See the [rank documentation](Veltryx/README.md#-ranks-rank).
+- **`/vote`** — operators create timed or manually closed polls, displayed on
+  bossbars; players vote with `/vote <id> <option>`.
+- **`/links`** — an initially empty menu configured in `plugins/Veltryx/links.yml`;
+  clicking an entry sends a clickable URL in chat.
+- **Christmas** — `/adventcalender` (`/adventcalendar`) gives daily shard
+  rewards and unlocks a bound Christmas Hat on day 24. Doors 6, 12, 18 and 24
+  also give Candy Canes. Yesterday's door needs 15 minutes online today,
+  including day 24 catch-up on December 25. December also brings a configurable
+  `/sell` bonus and client-only snowfall outside vanilla deserts. See the
+  [Christmas event documentation](Veltryx/README.md#-christmas-event-adventcalender-collectibles)
+  for Berlin-time rules, storage and rendering limitations. The combined
+  [resource pack](Veltryx/resourcepack/README.md) contains the hat, candy cane
+  and Void Totem; seasonal model appearance has not yet been visually verified.
+- `/bal [player]` · `/pay <player> <amount>` · `/baltop`; `/eco` retains its
+  balance, pay, top and admin commands.
+- **`/sell`** — sell only items placed in the tray using explicit, editable
+  per-material base prices in `sell-prices.yml`. Filled containers are returned
+  after selling eligible contents. Many custom items can instead be auctioned,
+  but owner-bound collectibles cannot be traded. `/shop`, `/store`,
+  `/quickshop` and `/qs` are removed; the
+  separate shard and spawner shops remain.
+- **`/bounty`** — browse player-head bounties, check a player or add money to
+  their bounty. A player killer receives it; environmental and mob deaths do
+  not clear it.
+- **`/settings`** — persistent natural-mob and phantom spawning, night vision,
+  and auction purchase confirmation (on, off or a percentage of current balance).
+  Other players and spawners can still spawn mobs nearby when a player opts out.
+- `/ban <player> [duration] <reason>` — general custom bans (permanent when no duration;
+  shadows vanilla `/ban`, never touches Minecraft's ban list) · `/offend <player> <reason>` —
+  `xray/esp` = 30-day ban, `hacking` (fly, speed, killaura, …) = permanent,
+  custom ban screen (reason, category, ban ID, expiry, staff, appeal URL) with the player's
+  recent anti-cheat flags attached as evidence · `/bans` · `/unban`
+- **Anti-cheat** — movement (fly — caught with *and* without sprinting, speed —
+  sprint-jump chains and lag never false-flag, jesus, phase, timer — elytra and
+  falling never false-flag), **server authority**: impossible movement is rolled
+  back instantly, so speed/flight hacks physically cannot move.
+  Combat (autoclicker, reach,
+  multi-aura, aim), interact (fastplace, fastuse, reach) and X-Ray statistics with
+  **block obfuscation** (hidden ores sent as stone). Ping/TPS aware at every step:
+  tolerances scale with lag, checks skip on bad connections and auto kicks/bans only fire
+  while ping and TPS are healthy — designed not to false ban. Creative, spectator
+  and bypassed players are never checked. Flag → alert → kick → auto-ban
+  escalation, fully configurable per check — and a second kick for the same
+  check within 24h becomes a **ban** (permanent for hacking, 30 days for
+  xray/esp), so repeat offenders don't just get kicked forever. Fly detection
+  catches slow "no-fall" descents and bobbing too (~0.8s), speed only reports
+  grounded movement (airborne = Fly), and Jesus is surface-only — divers and
+  sea-floor walkers never flag. Anti-xray fakes only enclosed ores; its
+  client-side updates are best-effort rather than packet-level protection.
+  **Server authority without lag feel**:
+  impossible movement is clamped smoothly (no rubber-band, players never bug
+  out), isolated lag corrections are ignored entirely, and confirmed flight
+  gets a gentle gravity pull — corrections never feed violation levels, so
+  they cannot cause false bans.
+- `/sus [player]` — suspicion GUI: players sorted by suspicion score, per-check violation
+  levels, stored flag evidence, one-click teleport / freeze / kick / offend-xray / offend-hacking
+- `/ah` browses searchable, sortable listings; the double-chest Your listings
+  screen accepts items and a sign-entered total price, preserving their data.
+  `/order` browses buy orders with total escrow and buyer collection (see the
+  module README before upgrading). `/home`/`/sethome`/`/homes` provide homes;
+  `/tpa`, `/tpahere` and `/tphere` send requests accepted with `/tpaccept`.
+- **Shards (`/shard`)** — a second currency earned **1 shard per minute** of
+  play (*"you earned 1 shard for playing the server"*). The shard shop sells
+  the **Shard Spear** (native Lunge III, 90% less Lunge exhaustion),
+  **Shard Trident** (hold and release Riptide III even when dry, with a 5s
+  dry-only cooldown; wet use remains vanilla), **Shard Axe**
+  (whole-tree felling, configurable log cap, always Silk Touch), **Shard Pickaxe** (3×3 with amethyst
+  particles) at 500 shards each — self-destructing **24h after purchase**
+  like the ShardTools plugin — plus the **Void Totem** (150) that rescues
+  you from the void. No way to buy shards with money: earned, paid or given.
+- **`/shard spawners`** (also linked from the shard shop) sells permanent pig,
+  sheep, cow, iron golem, skeleton, zombie and creeper spawners for **1,000
+  shards each**. Right-click with a matching spawner to stack up to **1,024**;
+  output scales in mob or inventory mode. Silk Touch returns the whole stack
+  with its contents. Each component retains **20 pages × 45 slots**. Large
+  stacks can cause severe lag, and normal non-light spawn rules still apply.
+  Inventory mode uses
+  the no-player-killer loot table; rolls that do not fit are discarded, and
+  normal non-light spawn requirements still apply. Back up `spawners/` with world,
+  player and market data. Actual spawner items can be listed in `/ah` with their
+  identity intact; spawner orders cannot be created or filled.
+  Protection plugins need to guard interactions and the `SpawnerSpawnEvent`;
+  integrations that only check `CreatureSpawnEvent`
+  cannot stop virtual loot. See the module README for details.
+- **`/rtp` random teleport** — world picker (Overworld / Nether / End),
+  **10 million block radius**, async **safe-block search** (never lava,
+  fire, the void or the nether roof) and a **3 second countdown**
+- **Stats display** — cash, shards, deaths, kills and playtime with hidden
+  ordering numbers, prompt balance/stat updates and a configurable refresh
+  interval. Other players optionally see only money below names; no stats are
+  added to the tab list.
+- **Money suffixes** — `k/m/b/t/q/d/g/l` represent consecutive thousand-fold
+  steps from 10³ through 10²⁴; `/eco` balances and transfers retain exact cents.
+  Back up economy data before upgrading and do not downgrade large balances.
+- Admin toolbox: `/lookup`, `/freeze`, `/vanish`, `/staffchat`, `/mute`/`/unmute`,
+  `/warn`/`/warns` (auto-escalation), `/notes`, `/report`/`/reports`, `/broadcast`,
+  `/countdown` (optionally runs a console command at zero), `/clearchat`,
+  `/slowchat`, `/ping`, `/tps`, `/veltryx reload`
+- Full `veltryx.*` permission tree, TabCompleter everywhere, MiniMessage `messages.yml`,
+  Folia-safe scheduling, `VeltryxEconomy` developer API. Config and messages
+  **auto-update** with new default keys after plugin updates while keeping your values.
+
+See [Veltryx/README.md](Veltryx/README.md) for full commands, permissions, configuration,
+storage and API details. Build with `mvn -B clean verify` in `Veltryx/` (JDK 25 required);
+an offline stub build + regression tests run via `./build.sh`. Its jar is
+**test-only, not deployable**: stub bytecode can be incompatible with the real
+API, and SQLite is not shaded. Offline consistency checks:
+`cd Veltryx && python3 tools/check_consistency.py`. A CI workflow template is
+included at `Veltryx/.github/workflows/build.yml`; copy it to the repo root
+`.github/workflows/` to activate it (requires GitHub workflow permission).

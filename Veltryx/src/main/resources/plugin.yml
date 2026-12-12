@@ -1,0 +1,395 @@
+name: Veltryx
+version: '${project.version}'
+main: dev.superseller.veltryx.VeltryxPlugin
+api-version: '26.2'
+folia-supported: true
+author: SuperSeller100X
+website: https://github.com/SuperSeller100X/MinecraftPlugins
+description: All-in-one server core — custom economy, anti-cheat with anti-xray, custom bans (/offend), /sus investigation GUI and admin tools.
+
+commands:
+  rank:
+    description: View your ranks, or add/remove a player's rank as an operator.
+    usage: /<command> [set <player> <rank> [time]|remove <player> <rank>]
+  skin:
+    description: Apply an owned skin to a held item, or manage direct grants as an operator.
+    usage: /<command> [equip <skin>|give <player> <skin>|revoke <player> <skin>]
+  skins:
+    description: Open your owned item skins.
+    usage: /<command>
+    permission: veltryx.skins
+  rules:
+    description: Read the server rules in German or English and agree before playing.
+    usage: /<command> [de|en|agree]
+  eco:
+    description: Economy — balance, pay, top and admin money management.
+    usage: /<command> [balance|pay|top|give|take|set|reset|help] [player] [amount]
+  balance:
+    description: View your balance or another player's balance.
+    usage: /<command> [player]
+    aliases: [bal, money]
+  pay:
+    description: Send money to an online player.
+    usage: /<command> <player> <amount>
+  baltop:
+    description: View the money leaderboard.
+    usage: /<command>
+  sell:
+    description: Sell deposited items to the server at their sell prices.
+    usage: /<command>
+  adventcalender:
+    description: Open the Advent calendar (Dec 1–24; Dec 25 catch-up, Berlin time).
+    usage: /<command>
+    aliases: [adventcalendar]
+    permission: veltryx.adventcalendar
+  collectibles:
+    description: View and receive your owned collectibles.
+    usage: /<command>
+    permission: veltryx.collectibles
+  links:
+    description: Open the server's configured links menu.
+    usage: /<command>
+    permission: veltryx.links
+  offend:
+    description: Ban a player with a category ban (xray/esp = 30 days, hacking = permanent).
+    usage: /<command> <player> <reason> [details]
+  ban:
+    description: Ban a player with the Veltryx ban system (never Minecraft's vanilla ban list).
+    usage: /<command> <player> [duration] <reason>
+  bans:
+    description: List active bans or the ban history of a player.
+    usage: /<command> [player]
+    aliases: [banlist]
+  unban:
+    description: Lift an active ban by player name or ban id.
+    usage: /<command> <player|ban-id>
+  sus:
+    description: Open the suspicion GUI — players flagged by the anti-cheat.
+    usage: /<command> [player]
+  lookup:
+    description: Inspect a player — identity, playtime, money and moderation record.
+    usage: /<command> <player>
+    aliases: [whois]
+  notes:
+    description: Staff notes on a player.
+    usage: /<command> <player> [add <text>|list|clear [id]]
+  warn:
+    description: Warn a player.
+    usage: /<command> <player> <reason>
+  warns:
+    description: List the active warnings of a player.
+    usage: /<command> <player>
+  mute:
+    description: Mute a player in chat.
+    usage: /<command> <player> [duration] [reason]
+  unmute:
+    description: Remove a player's chat mute.
+    usage: /<command> <player>
+  freeze:
+    description: Freeze or unfreeze a player in place.
+    usage: /<command> <player>
+  vanish:
+    description: Toggle staff vanish.
+    usage: /<command>
+    aliases: [v]
+  staffchat:
+    description: Send a message to staff chat or toggle receiving it.
+    usage: /<command> [toggle] <message>
+    aliases: [sc]
+  report:
+    description: Report a player to the staff team.
+    usage: /<command> <player> <reason>
+  reports:
+    description: Review open player reports.
+    usage: /<command> [page|resolve <id>]
+  broadcast:
+    description: Broadcast a formatted announcement to the whole server.
+    usage: /<command> <message>
+    aliases: [bc]
+  countdown:
+    description: Create and manage operator-only countdown bossbars.
+    usage: /<command> <time> [--color] [title] [--command /command...] | list | stop [id|all]
+    aliases: [bossbartimer]
+    permission: veltryx.admin.countdown
+  vote:
+    description: Vote in active polls or create and close them as an operator.
+    usage: /<command> [list|create <question> <option1> <option2> [options...] [--time 5m]|close <id>|<id> <option>]
+    permission: veltryx.vote
+  clearchat:
+    description: Clear the chat for everyone.
+    usage: /<command>
+    aliases: [cc]
+  slowchat:
+    description: Slow down chat for non-staff players.
+    usage: /<command> [seconds|off]
+  ping:
+    description: Show your ping or another player's ping.
+    usage: /<command> [player]
+  tps:
+    description: Show server TPS and MSPT.
+    usage: /<command>
+  veltryx:
+    description: Veltryx administration — reload, version and info.
+    usage: /<command> [reload|version|info]
+    aliases: [vx]
+  bounty:
+    description: View and add player bounties.
+    usage: /<command> [player [add <amount>]]
+  ah:
+    description: Player auction house — buy and sell items from other players.
+    usage: /<command> [sell <total-price>|mine]
+    aliases: [auction, auctions]
+  order:
+    description: Browse buy orders or create one with a total escrowed price.
+    usage: /<command> [create|mine|<item> <amount> <total-price>]
+    aliases: [buyorder]
+  orders:
+    description: Browse buy orders and sell into them instantly, or manage your own.
+    usage: /<command> [create|mine]
+  home:
+    description: Open numbered homes, teleport, or manage home slots.
+    usage: /<command> [slot|name|gui|set|delete|buy|price|info|manage|rename|go]
+    aliases: [h]
+  sethome:
+    description: Set or update a home in an unlocked slot.
+    usage: /<command> [slot|name]
+    aliases: [sh]
+  homes:
+    description: Open the homes slot GUI.
+    usage: /<command>
+    aliases: [hs]
+  delhome:
+    description: Delete a home without losing its unlocked slot.
+    usage: /<command> <slot|name>
+    aliases: [dh]
+  buyhome:
+    description: Buy permanent extra home slots.
+    usage: /<command> [amount]
+    aliases: [bh]
+  tpa:
+    description: Ask a player to let you teleport to them (own cooldown per player).
+    usage: /<command> <player>
+    permission: veltryx.tpa
+  tpahere:
+    description: Ask a player to teleport to you (own cooldown per player).
+    usage: /<command> <player>
+    permission: veltryx.tpa
+  tpaccept:
+    description: Accept your most recent teleport request.
+    usage: /<command>
+    aliases: [tpyes]
+    permission: veltryx.tpa
+  tp:
+    description: Accept a teleport request — or teleport to a player (staff).
+    usage: /<command> [player]
+  tphere:
+    description: Ask a player to teleport to you, or accept a request with no argument.
+    usage: /<command> [player]
+    permission: veltryx.tpa
+  shard:
+    description: Shard currency and shops — buy shard equipment and custom spawners.
+    usage: /<command> <balance|pay|top|shop|spawners|toggle|info>
+    aliases: [shardtools, st]
+  settings:
+    description: Configure personal spawning, night vision and auction confirmations.
+    usage: /<command>
+  rtp:
+    description: Random teleport to the Overworld surface, caves, Nether or End.
+    usage: /<command> [overworld|caves|nether|end]
+
+permissions:
+  veltryx.*:
+    description: Grants every Veltryx permission.
+    default: op
+    children:
+      veltryx.eco.*: true
+      veltryx.sell: true
+      veltryx.adventcalendar: true
+      veltryx.collectibles: true
+      veltryx.skins: true
+      veltryx.links: true
+      veltryx.ah: true
+      veltryx.bounty: true
+      veltryx.order: true
+      veltryx.home: true
+      veltryx.tpa: true
+      veltryx.vote: true
+      veltryx.tp: true
+      veltryx.shards: true
+      veltryx.shards.admin: true
+      veltryx.rtp: true
+      veltryx.settings: true
+      veltryx.anticheat.alerts: true
+      veltryx.anticheat.bypass: true
+      veltryx.sus: true
+      veltryx.offend: true
+      veltryx.bans.ban: true
+      veltryx.bans.manage: true
+      veltryx.moderation.*: true
+      veltryx.staff.*: true
+      veltryx.admin.*: true
+      veltryx.ping: true
+      veltryx.ping.others: true
+      veltryx.tps: true
+      veltryx.report: true
+  veltryx.eco.*:
+    description: Grants every economy permission.
+    default: op
+    children:
+      veltryx.eco.balance: true
+      veltryx.eco.pay: true
+      veltryx.eco.top: true
+      veltryx.eco.admin: true
+  veltryx.shop:
+    description: Legacy permission retained for compatibility; no server shop command is registered.
+    default: false
+  veltryx.sell:
+    description: Use the /sell GUI to sell items.
+    default: true
+  veltryx.adventcalendar:
+    description: Open the Advent calendar and claim available rewards.
+    default: true
+  veltryx.collectibles:
+    description: View and receive owned collectibles.
+    default: true
+  veltryx.skins:
+    description: View and apply owned item skins.
+    default: true
+  veltryx.links:
+    description: View the configured links menu.
+    default: true
+  veltryx.bounty:
+    description: View and add player bounties.
+    default: true
+  veltryx.ah:
+    description: Use the /ah auction house (buy and list items).
+    default: true
+  veltryx.order:
+    description: Create and manage buy orders (/order, /orders).
+    default: true
+  veltryx.home:
+    description: Set and use homes (/sethome, /home, /homes, /delhome, /buyhome).
+    default: true
+  veltryx.settings:
+    description: Use personal settings.
+    default: true
+  veltryx.rtp:
+    description: Use the random teleport (/rtp).
+    default: true
+  veltryx.shards:
+    description: Earn shards while playing, use the shard shop and shard weapons.
+    default: true
+  veltryx.shards.admin:
+    description: Give or set shard balances (/shard give, /shard set).
+    default: op
+  veltryx.vote:
+    description: View active votes and cast or change a ballot; operators manage votes.
+    default: true
+  veltryx.tpa:
+    description: Send and accept teleport requests (/tpa, /tpahere, /tphere, /tpaccept).
+    default: true
+  veltryx.tp:
+    description: Instant staff teleport (/tp <player>).
+    default: op
+  veltryx.eco.balance:
+    description: Check your own or another player's balance.
+    default: true
+  veltryx.eco.pay:
+    description: Pay money to another player.
+    default: true
+  veltryx.eco.top:
+    description: View the money leaderboard.
+    default: true
+  veltryx.eco.admin:
+    description: Give, take, set and reset player balances.
+    default: op
+  veltryx.anticheat.alerts:
+    description: Receive anti-cheat flag alerts.
+    default: op
+  veltryx.anticheat.bypass:
+    description: Never be checked or flagged by the anti-cheat.
+    default: op
+  veltryx.sus:
+    description: Open the /sus investigation GUI.
+    default: op
+  veltryx.offend:
+    description: Use /offend to issue category bans.
+    default: op
+  veltryx.bans.ban:
+    description: Ban players with the custom Veltryx ban system.
+    default: op
+  veltryx.bans.manage:
+    description: View bans, histories and unban players.
+    default: op
+  veltryx.moderation.*:
+    description: Grants every moderation permission.
+    default: op
+    children:
+      veltryx.moderation.warn: true
+      veltryx.moderation.mute: true
+      veltryx.moderation.freeze: true
+      veltryx.moderation.notes: true
+      veltryx.moderation.lookup: true
+      veltryx.moderation.reports: true
+  veltryx.moderation.warn:
+    description: Warn players and view warnings.
+    default: op
+  veltryx.moderation.mute:
+    description: Mute and unmute players.
+    default: op
+  veltryx.moderation.freeze:
+    description: Freeze and unfreeze players.
+    default: op
+  veltryx.moderation.notes:
+    description: Manage staff notes.
+    default: op
+  veltryx.moderation.lookup:
+    description: Use /lookup on players.
+    default: op
+  veltryx.moderation.reports:
+    description: Review and resolve player reports.
+    default: op
+  veltryx.staff.*:
+    description: Grants every staff-tool permission.
+    default: op
+    children:
+      veltryx.staff.vanish: true
+      veltryx.staff.chat: true
+  veltryx.staff.vanish:
+    description: Toggle staff vanish.
+    default: op
+  veltryx.staff.chat:
+    description: Send and read staff chat.
+    default: op
+  veltryx.admin.*:
+    description: Grants every server-administration permission.
+    default: op
+    children:
+      veltryx.admin.broadcast: true
+      veltryx.admin.chat: true
+      veltryx.admin.countdown: true
+      veltryx.admin.reload: true
+  veltryx.admin.broadcast:
+    description: Broadcast announcements.
+    default: op
+  veltryx.admin.countdown:
+    description: Manage countdown bossbars (operators and console only).
+    default: op
+  veltryx.admin.chat:
+    description: Clear chat and set slowchat.
+    default: op
+  veltryx.admin.reload:
+    description: Reload the Veltryx configuration and messages.
+    default: op
+  veltryx.ping:
+    description: Check your own ping.
+    default: true
+  veltryx.ping.others:
+    description: Check another player's ping.
+    default: op
+  veltryx.tps:
+    description: View server TPS and MSPT.
+    default: true
+  veltryx.report:
+    description: Report players to the staff team.
+    default: true
