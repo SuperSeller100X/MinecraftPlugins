@@ -5,6 +5,7 @@ import io.papermc.paper.event.packet.UncheckedSignChangeEvent;
 import io.papermc.paper.event.player.AsyncChatEvent;
 import io.papermc.paper.event.player.PlayerClientLoadedWorldEvent;
 import java.util.Locale;
+import java.util.function.Predicate;
 import org.bukkit.Location;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
@@ -52,8 +53,13 @@ import org.bukkit.event.vehicle.VehicleEnterEvent;
  */
 public final class RulesListener implements Listener {
     private final RulesService rules;
+    private final Predicate<PlayerTeleportEvent> firstJoinTeleport;
 
-    public RulesListener(RulesService rules) { this.rules = rules; }
+    public RulesListener(RulesService rules) { this(rules, event -> false); }
+    public RulesListener(RulesService rules, Predicate<PlayerTeleportEvent> firstJoinTeleport) {
+        this.rules = rules;
+        this.firstJoinTeleport = firstJoinTeleport;
+    }
 
     @EventHandler public void onJoin(PlayerJoinEvent event) { rules.prepareJoin(event.getPlayer()); }
     // A book sent during the downloading-terrain screen may not be visible.
@@ -78,7 +84,9 @@ public final class RulesListener implements Listener {
     // Teleports have their own handler list, separate from PlayerMoveEvent.
     @EventHandler(priority = EventPriority.LOWEST)
     public void onTeleport(PlayerTeleportEvent event) {
-        if (rules.needsAgreement(event.getPlayer())) event.setCancelled(true);
+        // Do not clear another plugin's cancellation; only exempt Veltryx's
+        // single, verified first-join destination from this gate.
+        if (rules.needsAgreement(event.getPlayer()) && !firstJoinTeleport.test(event)) event.setCancelled(true);
     }
 
     @EventHandler(priority = EventPriority.LOWEST)

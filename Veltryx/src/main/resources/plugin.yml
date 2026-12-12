@@ -32,6 +32,9 @@ commands:
     description: View your stats or another player's stats.
     usage: /<command> [player]
     permission: veltryx.stats
+  kill:
+    description: Kill yourself (no player targets).
+    usage: /<command>
   pay:
     description: Send money to an online player.
     usage: /<command> <player> <amount>

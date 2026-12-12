@@ -67,6 +67,7 @@ public final class RulesTest {
         try {
             storage(dir.resolve("storage"));
             serviceAndEvents(dir.resolve("server"));
+            startingTeleportOrder(dir.resolve("starting-teleport"));
             staleConnections(dir.resolve("reconnect"));
             failedPresentationAndSave(dir.resolve("failures"));
             cancellationContracts();
@@ -197,6 +198,13 @@ public final class RulesTest {
         }
         commandFiltering(env, returning, true);
         damageCases(env, returning, true);
+        PlayerTeleportEvent cancelledByAnotherPlugin = new PlayerTeleportEvent() {
+            @Override public Player getPlayer() { return returning.player; }
+        };
+        cancelledByAnotherPlugin.setCancelled(true);
+        RulesListener narrowException = new RulesListener(env.rules, event -> true);
+        env.scheduler.owned(() -> narrowException.onTeleport(cancelledByAnotherPlugin));
+        check("permitted first-join teleport never clears another plugin's cancellation", cancelledByAnotherPlugin.isCancelled());
 
         command(env, returning, "agree");
         check("explicit agreement unlocks the player", !env.rules.needsAgreement(returning.player));
@@ -228,6 +236,43 @@ public final class RulesTest {
         check("new player must also agree", rebooted.rules.needsAgreement(newcomer.player) && newcomer.books.size() == 1);
         check("English player starts in English", text(newcomer.lastBook().pages().get(0)).contains("Server Rules"));
         check("new player does not inherit someone else's consent", !newcomer.id.equals(reconnect.id));
+    }
+
+    private static void startingTeleportOrder(Path root) throws Exception {
+        TestEnvironment env = new TestEnvironment(root);
+        Messages messages = new Messages(new FakePlugin(root));
+        messages.reload();
+        var pending = new java.util.concurrent.atomic.AtomicBoolean(true);
+        RulesService rules = new RulesService(env.store, messages, LOG, player -> pending.get());
+        RulesCommand command = new RulesCommand(rules, messages);
+        PlayerState player = new PlayerState(env.scheduler, UUID.randomUUID(), Locale.ENGLISH, false);
+
+        env.scheduler.owned(() -> {
+            command.onCommand(player.player, null, "rules", new String[0]);
+            command.onCommand(player.player, null, "rules", new String[]{"agree"});
+        });
+        check("pending starting teleport delays book and consent", player.books.isEmpty()
+                && rules.needsAgreement(player.player) && player.lastMessage().contains("still pending"));
+        rules.promptWhenReady(player.player); env.scheduler.drain();
+        check("client-ready prompt also waits for starting teleport", player.books.isEmpty());
+
+        pending.set(false);
+        rules.promptWhenReady(player.player); env.scheduler.drain();
+        check("successful starting teleport can open the rules book", player.books.size() == 1
+                && rules.needsAgreement(player.player));
+        pending.set(true);
+        env.scheduler.owned(() -> command.onCommand(player.player, null, "rules", new String[]{"agree"}));
+        check("even a previously opened book cannot bypass a pending teleport", rules.needsAgreement(player.player));
+        pending.set(false);
+        env.scheduler.owned(() -> command.onCommand(player.player, null, "rules", new String[]{"agree"}));
+        check("explicit consent works after starting teleport", !rules.needsAgreement(player.player));
+        pending.set(true);
+        env.scheduler.owned(() -> command.onCommand(player.player, null, "rules", new String[0]));
+        check("an already-agreed player can reread the rules while a retry is pending", player.books.size() == 2);
+        PlayerState german = new PlayerState(env.scheduler, UUID.randomUUID(), Locale.GERMAN, false);
+        env.scheduler.owned(() -> command.onCommand(german.player, null, "rules", new String[]{"agree"}));
+        check("pending notice is localized", german.books.isEmpty() && german.lastMessage().contains("Start-Teleport"));
+        check("deferred rules interactions stay on the player's owner", player.wrongThread == 0 && german.wrongThread == 0);
     }
 
     private static void commandFiltering(TestEnvironment env, PlayerState player, boolean pending) {

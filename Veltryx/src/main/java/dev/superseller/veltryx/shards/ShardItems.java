@@ -73,13 +73,69 @@ public final class ShardItems {
         return meta.getPersistentDataContainer().get(keyLifetime, PersistentDataType.LONG);
     }
 
+    /** The four previously issued 24-hour tools receive the same 48-hour lifetime. */
+    public Long effectiveLifetime(ItemStack stack) {
+        Long stored = lifetime(stack);
+        return isLegacyTool(stack, stored) ? ShardCatalog.TOOL_LIFETIME_MS : stored;
+    }
+
+    private boolean isLegacyTool(ItemStack stack, Long stored) {
+        if (stored == null || stored != ShardCatalog.LEGACY_TOOL_LIFETIME_MS || created(stack) == null) return false;
+        String id = itemId(stack);
+        return "shard_spear".equals(id) || "shard_trident".equals(id)
+                || "shard_axe".equals(id) || "shard_pickaxe".equals(id);
+    }
+
     public boolean expired(ItemStack stack, long nowMs) {
         Long created = created(stack);
-        Long lifetime = lifetime(stack);
-        if (created == null || lifetime == null || lifetime <= 0L) {
-            return false;
+        Long lifetime = effectiveLifetime(stack);
+        return created != null && lifetime != null && ExpiryMath.expired(created, lifetime, nowMs);
+    }
+
+    /**
+     * Extend old issued tools without resetting their purchase time or custom
+     * metadata. Only the exact old built-in lore is replaced. Reset the two
+     * old warning bits so their new 48-hour expiry can be announced as well.
+     * If a server refuses the update, effectiveLifetime still prevents early
+     * removal and a later sweep can retry.
+     */
+    public ItemStack upgradeLifetime(ItemStack original) {
+        Long stored = lifetime(original);
+        if (!isLegacyTool(original, stored)) return original;
+        ItemStack updated = original.clone();
+        ItemMeta meta = updated.getItemMeta();
+        if (meta == null) return original;
+        var data = meta.getPersistentDataContainer();
+        Integer warned = data.get(keyWarned, PersistentDataType.INTEGER);
+        List<net.kyori.adventure.text.Component> oldLore = meta.lore();
+        if (oldLore != null) {
+            List<net.kyori.adventure.text.Component> lore = new ArrayList<>(oldLore);
+            var oldLine = Txt.legacy("§8Self-destructs §c24 hours §8after purchase.");
+            var newLine = expiryLore(ShardCatalog.TOOL_LIFETIME_MS);
+            boolean changed = false;
+            for (int i = 0; i < lore.size(); i++) {
+                if (oldLine.equals(lore.get(i))) { lore.set(i, newLine); changed = true; }
+            }
+            if (changed) meta.lore(lore);
         }
-        return nowMs >= created + lifetime;
+        data.set(keyLifetime, PersistentDataType.LONG, ShardCatalog.TOOL_LIFETIME_MS);
+        if (warned != null) data.set(keyWarned, PersistentDataType.INTEGER, warned & ~3);
+        if (!updated.setItemMeta(meta) || !Long.valueOf(ShardCatalog.TOOL_LIFETIME_MS).equals(lifetime(updated))) return original;
+
+        // Verify a reversible no-op for everything except our intended edits.
+        ItemStack probe = updated.clone();
+        ItemMeta probeMeta = probe.getItemMeta();
+        if (probeMeta == null) return original;
+        var probeData = probeMeta.getPersistentDataContainer();
+        probeData.set(keyLifetime, PersistentDataType.LONG, stored);
+        if (warned != null) probeData.set(keyWarned, PersistentDataType.INTEGER, warned);
+        if (oldLore != null) probeMeta.lore(oldLore);
+        if (!probe.setItemMeta(probeMeta) || !probe.isSimilar(original)) return original;
+        return updated;
+    }
+
+    private static net.kyori.adventure.text.Component expiryLore(long lifetimeMs) {
+        return Txt.legacy("§8Self-destructs §c" + (lifetimeMs / 3_600_000L) + " hours §8after purchase.");
     }
 
     /** True unless the holder switched the tool's ability off with /shard toggle. */
@@ -213,9 +269,9 @@ public final class ShardItems {
         ItemMeta meta = stack.getItemMeta();
         if (meta == null) throw new IllegalStateException("Cannot create shard item metadata");
         applyAppearance(meta, entry);
-        List<String> lines = new ArrayList<>(entry.lore());
-        if (entry.expires()) lines.add("§8Self-destructs §c24 hours §8after purchase.");
-        meta.lore(Txt.legacy(lines));
+        List<net.kyori.adventure.text.Component> lines = Txt.legacy(entry.lore());
+        if (entry.expires()) lines.add(expiryLore(entry.lifetimeMs()));
+        meta.lore(lines);
         for (ShardCatalog.EnchantSpec spec : entry.enchants()) {
             meta.addEnchant(spec.enchantment(), spec.level(), true);
         }
@@ -274,11 +330,11 @@ public final class ShardItems {
             return stack;
         }
         applyAppearance(meta, entry);
-        List<String> lines = new ArrayList<>(entry.lore());
-        if (entry.expires()) lines.add("§8Self-destructs §c24 hours §8after purchase.");
-        lines.add("§7Price: §6" + priceShards + " shards");
-        lines.add(entry.hasChoice() ? "§eClick to choose an enchantment" : "§eClick to buy");
-        meta.lore(Txt.legacy(lines));
+        List<net.kyori.adventure.text.Component> lines = Txt.legacy(entry.lore());
+        if (entry.expires()) lines.add(expiryLore(entry.lifetimeMs()));
+        lines.add(Txt.legacy("§7Price: §6" + priceShards + " shards"));
+        lines.add(Txt.legacy(entry.hasChoice() ? "§eClick to choose an enchantment" : "§eClick to buy"));
+        meta.lore(lines);
         stack.setItemMeta(meta);
         return stack;
     }

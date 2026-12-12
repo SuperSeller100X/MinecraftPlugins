@@ -22,9 +22,10 @@ tools, and custom spawners.
 ### 📖 Server rules and agreement (`/rules`)
 
 - Every player, **including returning players and operators**, must explicitly
-  agree once before playing. After the client loads the world, the rules open
-  as a **virtual book**: no book is added to, removed from or stored in the
-  player's inventory. Paper's client-ready event has a 60-tick timeout.
+  agree once before playing. After the client loads the world—and, for a new
+  player, the starting teleport succeeds—the rules open as a **virtual book**:
+  no book is added to, removed from or stored in the player's inventory. Paper's
+  client-ready event has a 60-tick timeout.
   `/rules` opens it again. The client's German locale starts in German; other
   locales start in English. Use the book's language buttons or `/rules de` and
   `/rules en` to switch. Click **ZUSTIMMEN** / **I AGREE** on the final page,
@@ -231,7 +232,8 @@ open it this way. The rules agreement and `veltryx.links` permission still apply
 - Days 1–23 award **10 shards**, or **25 shards** on multiples of three.
   Day 24 permanently unlocks the **Christmas Hat** collectible instead of
   shards. `/collectibles` lists owned collectibles: select the hat, then
-  **Give**, to receive a UUID-bound head-slot item. Giving it again has a
+  **Give**, to receive a UUID-bound leather cap with the custom hat model.
+  Existing owned paper hats are converted when checked. Giving it again has a
   per-player, per-collectible **10-minute** cooldown; an empty inventory slot
   is needed. The cooldown is saved before delivery, so an exceptional delivery
   failure may still consume it. Ownership remains after death and is not
@@ -788,10 +790,10 @@ between players (`/shard pay`) or given by staff (`/shard give`).
 
 | Item | Price | What it does | Lifetime |
 |---|---|---|---|
-| Shard Spear | 400 ✦ | Native spear with **Lunge III**; its Lunge exhaustion is reduced by 90% | **24 h real time** |
-| Shard Trident | 400 ✦ | **Riptide III**, hold and release even when dry; 5-second dry-only cooldown (water/rain use stays vanilla) | **24 h real time** |
-| Shard Axe | 400 ✦ | **Fells whole trees at once** (default 256-log cap), 3×3 on the allowed list — includes **Silk Touch** | **24 h real time** |
-| Shard Pickaxe | 400 ✦ | **3×3 mining** with **amethyst-like particles on every block mined** — pick **Fortune III or Silk Touch** | **24 h real time** |
+| Shard Spear | 400 ✦ | Native spear with **Lunge III**; its Lunge exhaustion is reduced by 90% | **48 h real time** |
+| Shard Trident | 400 ✦ | **Riptide III**, hold and release even when dry; 5-second dry-only cooldown (water/rain use stays vanilla) | **48 h real time** |
+| Shard Axe | 400 ✦ | **Fells whole trees at once** (default 256-log cap), 3×3 on the allowed list — includes **Silk Touch** | **48 h real time** |
+| Shard Pickaxe | 400 ✦ | **3×3 mining** with **amethyst-like particles on every block mined** — pick **Fortune III or Silk Touch** | **48 h real time** |
 | Void Totem | 150 ✦ | **Rescues you from a lethal void hit** — consumed, teleports you to safety, full heal + Resistance & Slow Falling | permanent |
 
 - Paper does not attribute its exhaustion event to a specific enchantment or
@@ -817,8 +819,9 @@ between players (`/shard pay`) or given by staff (`/shard give`).
   `server.properties`, and have players accept it to see the Void Totem,
   Christmas Hat and Candy Cane models. The original `ShardTools/resourcepack.zip`
   alone does not contain the seasonal models.
-- The weapons/tools self-destruct **24 real-time hours after purchase** —
-  exactly like the ShardTools plugin — and warn you before they go.
+- The weapons/tools self-destruct **48 real-time hours after purchase** and
+  warn you before they go. Existing 24-hour tools are extended from their
+  original purchase time when checked; already-destroyed items cannot be recovered.
 - `/shard toggle` turns the held tool's ability on or off (each tool
   remembers its own state).
 - `/shard top` shows the richest shard holders; `/shard balance` yours.
@@ -897,6 +900,14 @@ between players (`/shard pay`) or given by staff (`/shard give`).
 
 ### 🎲 Random teleport (`/rtp`)
 
+- On a player's **first server login**, Veltryx automatically searches for a
+  safe Overworld surface location without a countdown or cooldown. The search
+  starts immediately and the teleport waits for the client to load. It happens
+  before rules acceptance; the rules book opens afterward and all gameplay
+  restrictions remain until the player agrees. If the search or teleport fails,
+  the player remains gated and the pending teleport is retried on the next
+  login (or plugin re-enable). If it keeps failing, staff should check the RTP
+  settings and protection plugins. It is not repeated on dimension changes.
 - **`/rtp`** opens a picker for **Overworld surface**, **Caves**, **Nether**
   and **End**. Use `/rtp overworld|caves|nether|end` to go directly
   (`/rtp cave` is an alias). Caves are in the loaded Overworld.
@@ -929,6 +940,7 @@ between players (`/shard pay`) or given by staff (`/shard give`).
 | Command | Permission | Default |
 |---|---|---|
 | `/rules` [de\|en\|agree] | none | all players |
+| `/kill` | none; yourself only, no target argument | all players after agreeing to the rules |
 | `/rank` · `/rank set <player> <rank> [time]` · `/rank remove <player> <rank>` | none / operator status | all players / op |
 | `/skins` · `/skin equip <skin>` · `/skin give\|revoke <player> <skin>` | `veltryx.skins` / operator status for grants | true / op |
 | `/eco` · `/bal` · `/balance` · `/money` · `/pay` · `/baltop` | `veltryx.eco.balance` / `.pay` / `.top` / `.admin` | true / op |

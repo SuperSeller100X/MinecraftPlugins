@@ -4,8 +4,10 @@ import dev.superseller.veltryx.config.Messages;
 import dev.superseller.veltryx.rules.RulesBook.Language;
 import dev.superseller.veltryx.util.PlatformScheduler;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.bukkit.Bukkit;
@@ -17,6 +19,8 @@ public final class RulesService {
     private final RuleAgreementStore agreements;
     private final Messages messages;
     private final Logger logger;
+    // Queried only on the player's owner, where its persistent data is safe.
+    private final Predicate<Player> startingTeleportPending;
     private final Map<UUID, Session> sessions = new ConcurrentHashMap<>();
 
     /** Each connection must actually have the book opened before it can agree. */
@@ -30,9 +34,15 @@ public final class RulesService {
     }
 
     public RulesService(RuleAgreementStore agreements, Messages messages, Logger logger) {
+        this(agreements, messages, logger, player -> false);
+    }
+
+    public RulesService(RuleAgreementStore agreements, Messages messages, Logger logger,
+                        Predicate<Player> startingTeleportPending) {
         this.agreements = agreements;
         this.messages = messages;
         this.logger = logger;
+        this.startingTeleportPending = Objects.requireNonNull(startingTeleportPending);
     }
 
     public boolean hasAgreed(UUID player) { return agreements.hasAgreed(player); }
@@ -57,6 +67,7 @@ public final class RulesService {
         Session session = session(player);
         if (selected != null) session.language = selected;
         Language language = language(session);
+        if (needsAgreement(player) && waitForStartingTeleport(player, language)) return;
         try {
             player.openBook(RulesBook.create(language));
             session.shown = true;
@@ -74,6 +85,9 @@ public final class RulesService {
             messages.send(player, language == Language.DE ? "rules.already-de" : "rules.already-en");
             return;
         }
+        // Even a previously opened book cannot unlock gameplay while the
+        // first-login teleport is still searching or awaiting a retry.
+        if (waitForStartingTeleport(player, language)) return;
         if (!session.shown) {
             messages.send(player, language == Language.DE ? "rules.open-first-de" : "rules.open-first-en");
             open(player, null);
@@ -84,6 +98,12 @@ public final class RulesService {
             case ALREADY_AGREED -> messages.send(player, language == Language.DE ? "rules.already-de" : "rules.already-en");
             case FAILED -> messages.send(player, language == Language.DE ? "rules.save-failed-de" : "rules.save-failed-en");
         }
+    }
+
+    private boolean waitForStartingTeleport(Player player, Language language) {
+        if (!startingTeleportPending.test(player)) return false;
+        messages.send(player, language == Language.DE ? "rules.starting-teleport-de" : "rules.starting-teleport-en");
+        return true;
     }
 
     /** Start gating immediately on join, before the client has loaded its world. */

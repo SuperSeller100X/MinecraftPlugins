@@ -40,6 +40,7 @@ public class ItemStack implements Cloneable {
     public int getMaxStackSize() { return type.getMaxStackSize(); }
     public void setAmount(int amount) { this.amount = amount; }
     public void setType(Material type) { this.type = type; }
+    public ItemStack withType(Material type) { ItemStack copy = clone(); copy.setType(type); return copy; }
     public int getEnchantmentLevel(org.bukkit.enchantments.Enchantment enchantment) { return meta == null ? 0 : meta.getEnchants().getOrDefault(enchantment,0); }
     public Map<org.bukkit.enchantments.Enchantment, Integer> getEnchantments() { return meta == null ? Map.of() : meta.getEnchants(); }
     public <T> void setData(io.papermc.paper.datacomponent.DataComponentType.Valued<T> type, T value) {

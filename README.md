@@ -303,18 +303,20 @@ balances, and YAML **or** SQLite storage.
 - **`/rules`** — virtual German/English rule book; all players must agree once
   before playing. See [Veltryx's rules and agreement documentation](Veltryx/README.md#-server-rules-and-agreement-rules)
   for storage and integration limits.
-- **`/rank`** shows your rank; operators assign labels with `/rank set <player> <id> [time]`.
-  Edit `plugins/Veltryx/ranks.yml` to add or remove available labels, including
-  the default OG. Labels (including `[Player]`) appear above heads, in chat and
-  in Tab. Timed ranks expire to Player and grant no permissions or operator
-  status. See the [rank documentation](Veltryx/README.md#-ranks-rank).
+- **`/kill`** — kills only the caller, including non-operators, after rules
+  agreement; target arguments are rejected.
+- **`/rank`** lists up to three active ranks. Operators assign labels with
+  `/rank set <player> <id> [time]` and remove them with `/rank remove <player> <id>`.
+  Edit `plugins/Veltryx/ranks.yml` to define labels. Multiple labels rotate above
+  heads, in chat and in Tab; they grant no permissions or operator status. See the
+  [rank documentation](Veltryx/README.md#-ranks-rank).
 - **`/vote`** — operators create timed or manually closed polls, displayed on
   bossbars; players vote with `/vote <id> <option>`.
 - **`/links`** — an initially empty menu configured in `plugins/Veltryx/links.yml`;
   clicking an entry sends a clickable URL in chat.
 - **Christmas** — `/adventcalender` (`/adventcalendar`) gives daily shard
-  rewards and unlocks a bound Christmas Hat on day 24. Doors 6, 12, 18 and 24
-  also give Candy Canes. Yesterday's door needs 15 minutes online today,
+  rewards and unlocks a bound leather Christmas Hat with a custom model on day 24.
+  Doors 6, 12, 18 and 24 also give Candy Canes. Yesterday's door needs 15 minutes online today,
   including day 24 catch-up on December 25. December also brings a configurable
   `/sell` bonus and client-only snowfall outside vanilla deserts. See the
   [Christmas event documentation](Veltryx/README.md#-christmas-event-adventcalender-collectibles)
@@ -375,9 +377,9 @@ balances, and YAML **or** SQLite storage.
   **Shard Trident** (hold and release Riptide III even when dry, with a 5s
   dry-only cooldown; wet use remains vanilla), **Shard Axe**
   (whole-tree felling, configurable log cap, always Silk Touch), **Shard Pickaxe** (3×3 with amethyst
-  particles) at 500 shards each — self-destructing **24h after purchase**
-  like the ShardTools plugin — plus the **Void Totem** (150) that rescues
-  you from the void. No way to buy shards with money: earned, paid or given.
+  particles) at 400 shards each — self-destructing **48h after purchase** —
+  plus the permanent **Void Totem** (150) that rescues you from the void.
+  No way to buy shards with money: earned, paid or given.
 - **`/shard spawners`** (also linked from the shard shop) sells permanent pig,
   sheep, cow, iron golem, skeleton, zombie and creeper spawners for **1,000
   shards each**. Right-click with a matching spawner to stack up to **1,024**;
@@ -392,9 +394,13 @@ balances, and YAML **or** SQLite storage.
   Protection plugins need to guard interactions and the `SpawnerSpawnEvent`;
   integrations that only check `CreatureSpawnEvent`
   cannot stop virtual loot. See the module README for details.
-- **`/rtp` random teleport** — world picker (Overworld / Nether / End),
+- **`/rtp` random teleport** — world picker (Overworld / Caves / Nether / End),
   **10 million block radius**, async **safe-block search** (never lava,
-  fire, the void or the nether roof) and a **3 second countdown**
+  fire, the void or the nether roof) and a **3 second countdown**. First-time
+  players receive a safe Overworld RTP before the rules book opens; if it fails,
+  they remain gated and it retries on their next login or plugin re-enable.
+- **`/stats [player]`** — everyone can view their own or another recorded
+  player's money, shards, deaths, PvP kills and playtime.
 - **Stats display** — cash, shards, deaths, kills and playtime with hidden
   ordering numbers, prompt balance/stat updates and a configurable refresh
   interval. Other players optionally see only money below names; no stats are

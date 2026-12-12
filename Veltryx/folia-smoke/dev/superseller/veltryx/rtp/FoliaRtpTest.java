@@ -2,7 +2,11 @@ package dev.superseller.veltryx.rtp;
 
 import dev.superseller.veltryx.config.Messages;
 import dev.superseller.veltryx.config.VeltryxConfig;
+import dev.superseller.veltryx.rules.RuleAgreementStore;
+import dev.superseller.veltryx.rules.RulesListener;
+import dev.superseller.veltryx.rules.RulesService;
 import dev.superseller.veltryx.util.PlatformScheduler;
+import io.papermc.paper.event.player.PlayerClientLoadedWorldEvent;
 import io.papermc.paper.threadedregions.scheduler.EntityScheduler;
 import io.papermc.paper.threadedregions.scheduler.GlobalRegionScheduler;
 import io.papermc.paper.threadedregions.scheduler.RegionScheduler;
@@ -36,7 +40,11 @@ import org.bukkit.WorldBorder;
 import org.bukkit.block.Block;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
+import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerCommandPreprocessEvent;
+import org.bukkit.event.player.PlayerTeleportEvent;
+import org.bukkit.persistence.StubPersistentDataContainer;
 import org.bukkit.plugin.Plugin;
 import org.bukkit.plugin.java.JavaPlugin;
 
@@ -53,6 +61,7 @@ public final class FoliaRtpTest {
             Regions regions = new Regions();
             Bukkit.testGlobal = global;
             Bukkit.testRegion = regions;
+            Bukkit.testChunkOwnership = (x, z) -> "region".equals(OWNER.get());
             Bukkit.testFallback = null;
             PlatformScheduler.init(plugin);
             Messages messages = new Messages(plugin); messages.reload();
@@ -63,14 +72,19 @@ public final class FoliaRtpTest {
             changedCave(messages, global, regions);
             exhaustedAttempts(messages, global, regions);
             failedChunkRetries(messages, global, regions);
+            unloadedChunkRace(messages, global, regions);
             movingBorders(messages, global, regions);
             borderAndSchedulerFailure(messages, global, regions);
             failedTeleport(messages, global, regions);
             retiredAndQuit(messages, global, regions);
+            firstJoin(messages, global, regions, dir);
+            interruptedFirstJoin(messages, global, regions);
+            lateFirstCompletion(messages, global, regions);
+            failedFirstJoin(messages, global, regions);
             check("global border tasks actually ran", global.calls > 0);
             check("no global or target-region tasks remain", global.queue.isEmpty() && regions.queue.isEmpty());
         } finally {
-            Bukkit.testGlobal = null; Bukkit.testRegion = null; Bukkit.testWorlds = List.of();
+            Bukkit.testGlobal = null; Bukkit.testRegion = null; Bukkit.testChunkOwnership = null; Bukkit.testWorlds = List.of();
             try (var paths = Files.walk(dir)) {
                 paths.sorted(Comparator.reverseOrder()).forEach(path -> {
                     try { Files.deleteIfExists(path); } catch (Exception ignored) { }
@@ -115,6 +129,38 @@ public final class FoliaRtpTest {
         check("cooldown remains after success", service.cooldownLeft(player.player) > 0);
         check("all player, border and block operations were on their owners", player.wrongOwner == 0 && world.wrongOwner == 0);
         service.shutdown();
+    }
+
+    private static void unloadedChunkRace(Messages messages, Global global, Regions regions) {
+        WorldDouble world = WorldDouble.solid(); Viewer player = new Viewer();
+        RtpService service = service(messages, world, 1, 60);
+        startLoad(service, player, "overworld", global);
+        world.chunkLoaded = false; world.complete(0); regions.runNext();
+        check("unloaded queued scan reloads on the destination owner", world.loads.size() == 2 && world.blockReads == 0);
+        world.chunkLoaded = true;
+        on("region", () -> world.complete(1));
+        check("owner-thread completion inspects without another tick of chunk lifetime", regions.queue.isEmpty()
+                && world.blockReads > 0 && global.queue.size() == 1);
+        global.runNext(); player.tasks.runNext(); player.tasks.runDelayed(); global.runNext(); player.tasks.runNext();
+        world.chunkLoaded = false; world.complete(2); regions.runNext();
+        check("unloaded queued recheck also reloads instead of failing", world.loads.size() == 4 && player.teleports == 0);
+        world.chunkLoaded = true;
+        on("region", () -> world.complete(3));
+        check("owner-thread reload revalidates directly", regions.queue.isEmpty() && global.queue.size() == 1);
+        global.runNext(); player.tasks.runNext();
+        check("reloaded destination reaches teleport on its player owner", player.teleports == 1 && world.wrongOwner == 0);
+        player.teleportResult.complete(true); player.tasks.runNext(); service.shutdown();
+
+        WorldDouble alwaysUnloaded = WorldDouble.solid(); Viewer other = new Viewer();
+        RtpService failed = service(messages, alwaysUnloaded, 1, 60);
+        startLoad(failed, other, "overworld", global);
+        alwaysUnloaded.chunkLoaded = false;
+        for (int i = 0; i < 4; i++) { alwaysUnloaded.complete(i); regions.runNext(); }
+        other.tasks.runNext(); other.tasks.runNext();
+        check("repeated unload races are bounded and fail safely", alwaysUnloaded.loads.size() == 4
+                && alwaysUnloaded.blockReads == 0 && other.teleports == 0 && other.hasMessage("Could not find")
+                && failed.cooldownLeft(other.player) == 0);
+        failed.shutdown();
     }
 
     private static void allDestinations(Messages messages, Global global, Regions regions) {
@@ -289,6 +335,158 @@ public final class FoliaRtpTest {
         delayedService.shutdown(); delayed.complete(1);
     }
 
+    private static void firstJoin(Messages messages, Global global, Regions regions, Path dir) {
+        RuleAgreementStore store = new RuleAgreementStore(dir.resolve("rtp-rules.properties"), Logger.getLogger("folia-rtp-test"));
+        store.load();
+        RulesService rules = new RulesService(store, messages, Logger.getLogger("folia-rtp-test"), RtpService::pendingFirstRtp);
+        WorldDouble world = WorldDouble.solid(); RtpService service = service(messages, world, 1, 60, rules::promptWhenReady);
+        Viewer returning = new Viewer();
+        on("player", () -> service.onJoin(join(returning.player)));
+        check("returning player without pending marker is not moved", returning.tasks.queue.isEmpty() && world.loads.isEmpty());
+
+        Viewer newcomer = new Viewer(UUID.randomUUID(), false, new StubPersistentDataContainer());
+        on("player", () -> service.onJoin(join(newcomer.player)));
+        check("first login records a persistent pending teleport", pending(newcomer) && newcomer.tasks.queue.size() == 1);
+        on("player", () -> { rules.open(newcomer.player, null); rules.agree(newcomer.player); });
+        check("newcomer cannot open or accept rules while the first RTP is pending", newcomer.books == 0
+                && rules.needsAgreement(newcomer.player) && newcomer.hasMessage("still pending"));
+        newcomer.tasks.runNext();
+        check("first-login search starts before the client or rules are ready", global.queue.size() == 1);
+        global.runNext(); newcomer.tasks.runNext();
+        world.complete(0); regions.runNext(); global.runNext(); newcomer.tasks.runNext();
+        check("first-login RTP has no countdown", newcomer.actions == 0 && global.queue.size() == 1);
+        global.runNext(); newcomer.tasks.runNext(); world.complete(1); regions.runNext(); global.runNext(); newcomer.tasks.runNext();
+        check("safe destination waits for client readiness", newcomer.teleports == 0 && pending(newcomer));
+        on("player", () -> service.onClientLoaded(loaded(newcomer.player)));
+        global.runNext(); newcomer.tasks.runNext();
+        eq("client readiness triggers a fresh chunk and border recheck", world.loads.size(), 3);
+        world.complete(2); regions.runNext(); global.runNext(); newcomer.tasks.runNext();
+        check("first-login teleport runs on player owner without cooldown", newcomer.teleports == 1
+                && newcomer.destination != null && service.cooldownLeft(newcomer.player) == 0);
+
+        RulesListener gate = new RulesListener(rules, service::permitFirstJoinTeleport);
+        PlayerTeleportEvent wrongCause = teleport(newcomer.player, newcomer.destination, PlayerTeleportEvent.TeleportCause.COMMAND);
+        PlayerTeleportEvent wrongPlace = teleport(newcomer.player, newcomer.destination.clone().add(1, 0, 0), PlayerTeleportEvent.TeleportCause.PLUGIN);
+        Viewer stranger = new Viewer();
+        PlayerTeleportEvent wrongPlayer = teleport(stranger.player, newcomer.destination, PlayerTeleportEvent.TeleportCause.PLUGIN);
+        on("player", () -> { gate.onTeleport(wrongCause); gate.onTeleport(wrongPlace); gate.onTeleport(wrongPlayer); });
+        check("rules gate rejects other causes, destinations and players", wrongCause.isCancelled() && wrongPlace.isCancelled() && wrongPlayer.isCancelled());
+        PlayerCommandPreprocessEvent command = new PlayerCommandPreprocessEvent() {
+            @Override public Player getPlayer() { return newcomer.player; }
+            @Override public String getMessage() { return "/kill"; }
+        };
+        on("player", () -> gate.onCommand(command));
+        check("first RTP does not unlock other gameplay", command.isCancelled() && rules.needsAgreement(newcomer.player));
+        newcomer.tasks.runNext(); // deliver the rules reminder on the player owner
+        PlayerTeleportEvent correct = teleport(newcomer.player, newcomer.destination.clone(), PlayerTeleportEvent.TeleportCause.PLUGIN);
+        on("player", () -> gate.onTeleport(correct));
+        check("exact automatic teleport is allowed before agreement", !correct.isCancelled());
+        PlayerTeleportEvent replay = teleport(newcomer.player, newcomer.destination.clone(), PlayerTeleportEvent.TeleportCause.PLUGIN);
+        on("player", () -> gate.onTeleport(replay));
+        check("rules exception is one-shot", replay.isCancelled());
+        newcomer.teleportResult.complete(true); newcomer.tasks.runNext();
+        check("successful first teleport clears its persistent marker on the player owner", !pending(newcomer) && newcomer.hasMessage("Teleported to"));
+        check("rules are still required afterwards", rules.needsAgreement(newcomer.player));
+        check("rules prompt is scheduled only after successful first teleport", newcomer.books == 0 && newcomer.tasks.queue.size() == 1);
+        newcomer.tasks.runNext();
+        check("rules book opens on the player owner after first teleport", newcomer.books == 1 && rules.needsAgreement(newcomer.player));
+        Viewer nextLogin = new Viewer(newcomer.id, true, newcomer.data);
+        on("player", () -> service.onJoin(join(nextLogin.player)));
+        check("success is not repeated on a later login", nextLogin.tasks.queue.isEmpty());
+        check("first-login search respected all owners", newcomer.wrongOwner == 0 && world.wrongOwner == 0);
+        service.shutdown(); store.close();
+    }
+
+    private static void interruptedFirstJoin(Messages messages, Global global, Regions regions) {
+        WorldDouble world = WorldDouble.solid(); RtpService service = service(messages, world, 1, 60);
+        Viewer old = new Viewer(UUID.randomUUID(), false, new StubPersistentDataContainer());
+        on("player", () -> service.onJoin(join(old.player))); old.tasks.runNext(); global.runNext(); old.tasks.runNext();
+        on("player", () -> service.onQuit(quit(old.player))); old.online = false; world.complete(0);
+        check("disconnect abandons work but keeps the pending marker", pending(old) && regions.queue.isEmpty());
+        Viewer again = new Viewer(old.id, true, old.data);
+        on("player", () -> { service.onJoin(join(again.player)); service.onClientLoaded(loaded(again.player)); });
+        again.tasks.runNext(); global.runNext(); again.tasks.runNext();
+        on("player", () -> service.onQuit(quit(old.player)));
+        world.complete(1); regions.runNext(); global.runNext(); again.tasks.runNext();
+        global.runNext(); again.tasks.runNext(); world.complete(2); regions.runNext(); global.runNext(); again.tasks.runNext();
+        check("returning pending player is retried and a late old quit cannot cancel it", again.teleports == 1 && pending(again));
+        again.teleportResult.complete(true); again.tasks.runNext();
+        check("retry success clears the original persistent marker", !pending(again) && again.wrongOwner == 0);
+        service.shutdown();
+    }
+
+    private static void lateFirstCompletion(Messages messages, Global global, Regions regions) {
+        WorldDouble world = WorldDouble.solid();
+        var completed = new java.util.concurrent.atomic.AtomicInteger();
+        RtpService service = service(messages, world, 1, 60, player -> completed.incrementAndGet());
+        Viewer old = new Viewer(UUID.randomUUID(), false, new StubPersistentDataContainer());
+        on("player", () -> { service.onJoin(join(old.player)); service.onClientLoaded(loaded(old.player)); });
+        old.tasks.runNext(); global.runNext(); old.tasks.runNext();
+        world.complete(0); regions.runNext(); global.runNext(); old.tasks.runNext();
+        global.runNext(); old.tasks.runNext(); world.complete(1); regions.runNext(); global.runNext(); old.tasks.runNext();
+        check("old connection starts its first teleport", old.teleports == 1);
+        old.teleportResult.complete(true); // completion is queued, but has not reached its player owner
+        Viewer newer = new Viewer(old.id, true, old.data);
+        on("player", () -> { service.onJoin(join(newer.player)); service.onClientLoaded(loaded(newer.player)); });
+        // Paper's isOnline() is UUID-based, so an old player object may still
+        // report online after the replacement connection has joined.
+        old.tasks.runNext();
+        check("late old completion cannot clear a newer connection's pending marker or prompt", pending(newer)
+                && newer.tasks.queue.size() == 1 && completed.get() == 0 && !old.hasMessage("Teleported to"));
+        newer.tasks.runNext(); global.runNext(); newer.tasks.runNext();
+        world.complete(2); regions.runNext(); global.runNext(); newer.tasks.runNext();
+        global.runNext(); newer.tasks.runNext(); world.complete(3); regions.runNext(); global.runNext(); newer.tasks.runNext();
+        newer.teleportResult.complete(true); newer.tasks.runNext();
+        check("replacement connection alone completes and clears its pending teleport", !pending(newer)
+                && completed.get() == 1 && newer.hasMessage("Teleported to") && newer.wrongOwner == 0);
+        service.shutdown();
+    }
+
+    private static void failedFirstJoin(Messages messages, Global global, Regions regions) {
+        WorldDouble world = WorldDouble.solid();
+        RtpService rejected = service(messages, world, 1, 60);
+        Viewer refused = new Viewer(UUID.randomUUID(), false, new StubPersistentDataContainer());
+        refused.tasks.rejectNext = true;
+        on("player", () -> rejected.onJoin(join(refused.player)));
+        check("rejected first-login scheduling reports failure and retains the marker", pending(refused)
+                && refused.hasMessage("retry automatically") && refused.tasks.queue.isEmpty());
+        Viewer retry = new Viewer(refused.id, true, refused.data);
+        on("player", () -> rejected.onJoin(join(retry.player)));
+        check("a later login can retry rejected first-login scheduling", retry.tasks.queue.size() == 1);
+        rejected.shutdown(); retry.tasks.runNext();
+
+        RtpService failed = service(messages, world, 1, 60);
+        Bukkit.testWorlds = List.of();
+        Viewer player = new Viewer(UUID.randomUUID(), false, new StubPersistentDataContainer());
+        on("player", () -> failed.onJoin(join(player.player))); player.tasks.runNext();
+        check("missing Overworld reports failure and keeps the marker", pending(player) && player.hasMessage("retry automatically") && player.teleports == 0);
+        failed.shutdown();
+        RtpService reloaded = service(messages, world, 1, 60);
+        Bukkit.testPlayers = List.of(player.player);
+        reloaded.resumePendingForOnlinePlayers(); player.tasks.runNext(); player.tasks.runNext();
+        global.runNext(); player.tasks.runNext(); world.complete(0); regions.runNext(); global.runNext(); player.tasks.runNext();
+        global.runNext(); player.tasks.runNext(); world.complete(1); regions.runNext(); global.runNext(); player.tasks.runNext();
+        check("plugin re-enable retries an online pending player without waiting for another load event", player.teleports == 1);
+        player.teleportResult.complete(false); player.tasks.runNext();
+        check("cancelled teleport remains pending for a later retry", pending(player) && player.hasMessage("retry automatically"));
+        Bukkit.testPlayers = List.of(); reloaded.shutdown();
+    }
+
+    private static final org.bukkit.NamespacedKey PENDING = org.bukkit.NamespacedKey.fromString("veltryx:first_rtp_pending");
+    private static boolean pending(Viewer viewer) { return viewer.data.has(PENDING); }
+    private static PlayerJoinEvent join(Player player) { return new PlayerJoinEvent() { @Override public Player getPlayer() { return player; } }; }
+    private static PlayerQuitEvent quit(Player player) { return new PlayerQuitEvent() { @Override public Player getPlayer() { return player; } }; }
+    private static PlayerClientLoadedWorldEvent loaded(Player player) {
+        return new PlayerClientLoadedWorldEvent() { @Override public Player getPlayer() { return player; } };
+    }
+    private static PlayerTeleportEvent teleport(Player player, Location destination, PlayerTeleportEvent.TeleportCause cause) {
+        return new PlayerTeleportEvent() {
+            @Override public Player getPlayer() { return player; }
+            @Override public Location getTo() { return destination; }
+            @Override public TeleportCause getCause() { return cause; }
+        };
+    }
+
     private static void startLoad(RtpService service, Viewer player, String destination, Global global) {
         on("player", () -> service.start(player.player, destination)); global.runNext(); player.tasks.runNext();
     }
@@ -300,12 +498,19 @@ public final class FoliaRtpTest {
     private static RtpService service(Messages messages, WorldDouble world, int attempts, int cooldown) {
         return service(messages, world, attempts, cooldown, 1000, 0);
     }
+    private static RtpService service(Messages messages, WorldDouble world, int attempts, int cooldown, Consumer<Player> firstCompleted) {
+        return service(messages, world, attempts, cooldown, 1000, 0, firstCompleted);
+    }
     private static RtpService service(Messages messages, WorldDouble world, int attempts, int cooldown, long radius, long minDistance) {
+        return service(messages, world, attempts, cooldown, radius, minDistance, player -> { });
+    }
+    private static RtpService service(Messages messages, WorldDouble world, int attempts, int cooldown,
+                                      long radius, long minDistance, Consumer<Player> firstCompleted) {
         Bukkit.testWorlds = List.of(world.world);
         YamlConfiguration yaml = new YamlConfiguration();
         yaml.set("rtp.radius", radius); yaml.set("rtp.min-distance", minDistance);
         yaml.set("rtp.max-attempts", attempts); yaml.set("rtp.countdown-seconds", 1); yaml.set("rtp.cooldown-seconds", cooldown);
-        return new RtpService(new VeltryxConfig(yaml), messages);
+        return new RtpService(new VeltryxConfig(yaml), messages, firstCompleted);
     }
     private static void on(String owner, Runnable task) {
         String old = OWNER.get(); OWNER.set(owner);
@@ -359,8 +564,9 @@ public final class FoliaRtpTest {
         void runNext() { Task task = queue.removeFirst(); on("region", task::fire); }
     }
     private static final class EntityTasks implements EntityScheduler {
-        final Deque<Task> queue = new ArrayDeque<>(), delayed = new ArrayDeque<>(); boolean rejectDelayed;
+        final Deque<Task> queue = new ArrayDeque<>(), delayed = new ArrayDeque<>(); boolean rejectNext, rejectDelayed;
         public ScheduledTask run(Plugin plugin, Consumer<ScheduledTask> action, Runnable retired) {
+            if (rejectNext) { rejectNext = false; return null; }
             Task task = new Task(action, retired); queue.add(task); return task;
         }
         public ScheduledTask runDelayed(Plugin plugin, Consumer<ScheduledTask> action, Runnable retired, long delayTicks) {
@@ -374,18 +580,28 @@ public final class FoliaRtpTest {
         void retireDelayed() { delayed.removeFirst().retire(); }
     }
     private static final class Viewer implements InvocationHandler {
-        final UUID id = UUID.randomUUID(); final EntityTasks tasks = new EntityTasks(); final List<String> messages = new ArrayList<>();
+        final UUID id; final boolean returning; final StubPersistentDataContainer data;
+        final EntityTasks tasks = new EntityTasks(); final List<String> messages = new ArrayList<>();
         final Player player = (Player) Proxy.newProxyInstance(Player.class.getClassLoader(), new Class<?>[]{Player.class}, this);
-        CompletableFuture<Boolean> teleportResult; Location destination; int actions, teleports, wrongOwner;
+        CompletableFuture<Boolean> teleportResult; Location destination; int actions, teleports, books, wrongOwner;
+        boolean online = true;
+        Viewer() { this(UUID.randomUUID(), true, new StubPersistentDataContainer()); }
+        Viewer(UUID id, boolean returning, StubPersistentDataContainer data) { this.id = id; this.returning = returning; this.data = data; }
         boolean hasMessage(String text) { return messages.stream().anyMatch(message -> message.contains(text)); }
         void requireOwner() { if (!"player".equals(OWNER.get())) { wrongOwner++; throw new IllegalStateException("wrong player owner"); } }
         public Object invoke(Object proxy, Method method, Object[] args) {
             return switch (method.getName()) {
                 case "getUniqueId" -> id;
-                case "isOnline" -> true;
+                case "isOnline" -> online;
+                case "hasPlayedBefore" -> { requireOwner(); yield returning; }
+                case "getPersistentDataContainer" -> { requireOwner(); yield data; }
                 case "getScheduler" -> tasks;
                 case "sendMessage" -> { requireOwner(); for (Object value : args) if (value instanceof StubComponent c) messages.add(c.content); yield null; }
                 case "sendActionBar" -> { requireOwner(); actions++; yield null; }
+                case "locale" -> { requireOwner(); yield java.util.Locale.ENGLISH; }
+                case "openBook" -> { requireOwner(); books++; yield null; }
+                case "closeInventory" -> { requireOwner(); yield null; }
+                case "isInsideVehicle" -> { requireOwner(); yield false; }
                 case "teleportAsync" -> { requireOwner(); teleports++; destination = (Location) args[0]; teleportResult = new CompletableFuture<>(); yield teleportResult; }
                 case "equals" -> proxy == args[0];
                 case "hashCode" -> System.identityHashCode(proxy);
@@ -398,7 +614,7 @@ public final class FoliaRtpTest {
         final List<Location> checked = new ArrayList<>();
         final World world = (World) Proxy.newProxyInstance(World.class.getClassLoader(), new Class<?>[]{World.class}, this);
         World.Environment environment = World.Environment.NORMAL;
-        double centerX, centerZ, size = 60_000_000; boolean inside = true;
+        double centerX, centerZ, size = 60_000_000; boolean inside = true, chunkLoaded = true;
         int blockReads, wrongOwner, uncheckedLoads;
         final WorldBorder border = (WorldBorder) Proxy.newProxyInstance(WorldBorder.class.getClassLoader(), new Class<?>[]{WorldBorder.class},
                 (proxy, method, args) -> {
@@ -432,12 +648,12 @@ public final class FoliaRtpTest {
                 case "getEnvironment" -> environment;
                 case "getName" -> "world";
                 case "getChunkAtAsync" -> {
-                    require("player");
+                    if (!"player".equals(OWNER.get()) && !"region".equals(OWNER.get())) require("player");
                     Location p = checked.isEmpty() ? null : checked.get(checked.size() - 1);
                     if (p == null || (p.getBlockX() >> 4) != (int) args[0] || (p.getBlockZ() >> 4) != (int) args[1]) uncheckedLoads++;
                     CompletableFuture<Chunk> future = new CompletableFuture<>(); loads.add(future); yield future;
                 }
-                case "isChunkLoaded" -> { require("region"); yield true; }
+                case "isChunkLoaded" -> { require("region"); yield chunkLoaded; }
                 case "getWorldBorder" -> { require("global"); yield border; }
                 case "getMinHeight" -> { require("region"); yield -64; }
                 case "getMaxHeight" -> { require("region"); yield 320; }

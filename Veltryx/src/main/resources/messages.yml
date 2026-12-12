@@ -50,6 +50,8 @@ skins.not-granted: "<yellow>{player} has no direct grant for {skin}; rank access
 # ------------------------------------------------------- rules agreement
 rules.required-de: "<yellow>Bitte öffne <white>/rules</white> und stimme den Regeln zu, bevor du spielst.</yellow>"
 rules.required-en: "<yellow>Open <white>/rules</white> and agree to the rules before playing.</yellow>"
+rules.starting-teleport-de: "<yellow>Dein Start-Teleport steht noch aus. Bitte warte; falls er fehlschlägt, verbinde dich erneut oder frage das Serverteam.</yellow>"
+rules.starting-teleport-en: "<yellow>Your starting teleport is still pending. Please wait; if it fails, reconnect or ask server staff.</yellow>"
 rules.open-first-de: "<yellow>Bitte lies zuerst das Regelbuch. Öffne es mit <white>/rules</white>.</yellow>"
 rules.open-first-en: "<yellow>Please read the rule book first. Open it with <white>/rules</white>.</yellow>"
 rules.open-failed-de: "<red>Das Regelbuch konnte nicht geöffnet werden. Bitte melde dich beim Serverteam.</red>"
@@ -378,7 +380,7 @@ shards.riptide-cooldown: "<gray>Riptide recharging (<white>{seconds}s</white>).<
 shards.info: |-
   <gray>——— <aqua>Shards</aqua> ———</gray>
   <gray>You earn <white>1 shard per minute</white> just by playing.</gray>
-  <gray>Shard weapons and tools live <white>24 hours</white> and then self-destruct.</gray>
+  <gray>Shard weapons and tools live <white>48 hours</white> and then self-destruct.</gray>
   <gray><white>/shard shop</white> — buy shard equipment and custom spawners</gray>
   <gray><white>/shard spawners</white> — browse the spawner shop</gray>
   <gray><white>/shard pay <player> <amount></white> — send shards to a friend</gray>
@@ -396,7 +398,11 @@ home.rename-cancelled: "<gray>Renaming <white>{name}</white> cancelled.</gray>"
 # -------------------------------------------------- valued item guards
 order.no-valued: "<red>Enchanted or damaged items can't fill orders — <white>/sell</white> pays extra for them.</red>"
 
+# -------------------------------------------------------------- self kill
+kill.usage: "<red>Usage: <white>/kill</white> (yourself only).</red>"
+
 # -------------------------------------------------------------- rtp
+rtp.first-failed: "<red>Could not find a safe starting location. We will retry automatically when you next join.</red>"
 rtp.searching: "<gray>Searching for a safe spot in the <white>{world}</white>...</gray>"
 rtp.countdown: "<gray>Teleporting in <white>{seconds}</white>...</gray>"
 rtp.teleported: "<green>Teleported to <white>{world}</white> <gray>(<white>{x}</white>, <white>{y}</white>, <white>{z}</white>)</gray>.</green>"

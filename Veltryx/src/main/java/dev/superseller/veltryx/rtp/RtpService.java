@@ -3,23 +3,32 @@ package dev.superseller.veltryx.rtp;
 import dev.superseller.veltryx.config.Messages;
 import dev.superseller.veltryx.config.VeltryxConfig;
 import dev.superseller.veltryx.util.PlatformScheduler;
+import io.papermc.paper.event.player.PlayerClientLoadedWorldEvent;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.bukkit.Bukkit;
 import org.bukkit.Chunk;
 import org.bukkit.Location;
+import org.bukkit.NamespacedKey;
 import org.bukkit.World;
 import org.bukkit.WorldBorder;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerTeleportEvent;
+import org.bukkit.persistence.PersistentDataType;
 
 /** Random teleport with asynchronous chunk loads and region-owned block reads. */
 public final class RtpService implements Listener {
@@ -27,16 +36,109 @@ public final class RtpService implements Listener {
     private static final int MAX_ATTEMPTS = 256;
     private static final long SEARCH_SECONDS = 90;
     private static final long CHUNK_TIMEOUT_SECONDS = 15;
+    private static final int MAX_CHUNK_RELOADS = 3;
+    // Stored on the player, not the current connection, so an interrupted
+    // first teleport can be retried after a reconnect or plugin reload.
+    private static final NamespacedKey FIRST_RTP_PENDING =
+            Objects.requireNonNull(NamespacedKey.fromString("veltryx:first_rtp_pending"));
 
     private final VeltryxConfig config;
     private final Messages messages;
+    private final Consumer<Player> firstCompleted;
     private final Map<UUID, Cooldown> nextAllowed = new ConcurrentHashMap<>();
     private final Map<UUID, Search> active = new ConcurrentHashMap<>();
+    private final Map<UUID, FirstJoin> firstJoins = new ConcurrentHashMap<>();
     private volatile boolean closed;
 
     public RtpService(VeltryxConfig config, Messages messages) {
+        this(config, messages, player -> { });
+    }
+
+    public RtpService(VeltryxConfig config, Messages messages, Consumer<Player> firstCompleted) {
         this.config = config;
         this.messages = messages;
+        this.firstCompleted = Objects.requireNonNull(firstCompleted);
+    }
+
+    /** A first saved server login, not a first visit to each individual dimension. */
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onJoin(PlayerJoinEvent event) {
+        Player player = event.getPlayer();
+        if (!player.hasPlayedBefore()) {
+            player.getPersistentDataContainer().set(FIRST_RTP_PENDING, PersistentDataType.BYTE, (byte) 1);
+        }
+        if (pendingFirstRtp(player)) queueFirst(player, false);
+    }
+
+    /** Re-enable with players online without treating all of them as newcomers. */
+    public void resumePendingForOnlinePlayers() {
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            PlatformScheduler.tryRunForPlayerCancellable(player, () -> {
+                if (!closed && pendingFirstRtp(player)) queueFirst(player, true);
+            }, null);
+        }
+    }
+
+    /** Read only on the player's owner: rules cannot be accepted before this clears. */
+    public static boolean pendingFirstRtp(Player player) {
+        return Byte.valueOf((byte) 1).equals(player.getPersistentDataContainer()
+                .get(FIRST_RTP_PENDING, PersistentDataType.BYTE));
+    }
+
+    /** Called on the player's owner, after the pending marker is set. */
+    private void queueFirst(Player player, boolean alreadyReady) {
+        if (closed) return;
+        UUID id = player.getUniqueId();
+        Search previous = active.get(id);
+        if (previous != null && previous.player != player) abandon(previous);
+        FirstJoin first = firstJoins.compute(id, (key, current) ->
+                current != null && current.player == player ? current : new FirstJoin(player, alreadyReady));
+        if (alreadyReady) first.ready = true;
+        if (first.queued) return;
+        first.queued = true;
+        if (PlatformScheduler.tryRunForPlayerCancellable(player, () -> {
+            if (!closed && firstJoins.get(id) == first && player.isOnline() && pendingFirstRtp(player)) {
+                start(player, "overworld", first);
+            } else firstJoins.remove(id, first);
+        }, () -> firstJoins.remove(id, first)) == null) {
+            failFirst(first);
+        }
+    }
+
+    /** Start searching on join, but do not teleport into an unready client. */
+    @EventHandler
+    public void onClientLoaded(PlayerClientLoadedWorldEvent event) {
+        Player player = event.getPlayer();
+        FirstJoin first = firstJoins.get(player.getUniqueId());
+        if (first == null || first.player != player) return;
+        first.ready = true;
+        Location waiting = first.waiting;
+        first.waiting = null;
+        Search search = active.get(player.getUniqueId());
+        if (waiting != null && search != null && search.first == first && isCurrent(search)) {
+            // Terrain and borders could have changed while the client loaded.
+            insideBorder(search, waiting, false,
+                    () -> loadChunk(search, waiting.getBlockX(), waiting.getBlockZ(), waiting, null));
+        }
+    }
+
+    /** Only the exact in-flight automatic teleport may cross the rules gate. */
+    public boolean permitFirstJoinTeleport(PlayerTeleportEvent event) {
+        if (event.getCause() != PlayerTeleportEvent.TeleportCause.PLUGIN) return false;
+        Player player = event.getPlayer();
+        Search search = active.get(player.getUniqueId());
+        if (search == null || search.player != player || search.first == null || !isCurrent(search)) return false;
+        Location permitted = search.permitted.get(), to = event.getTo();
+        if (permitted == null || to == null || !Objects.equals(permitted.getWorld(), to.getWorld())
+                || permitted.getX() != to.getX() || permitted.getY() != to.getY() || permitted.getZ() != to.getZ()
+                || permitted.getYaw() != to.getYaw() || permitted.getPitch() != to.getPitch()) return false;
+        return search.permitted.compareAndSet(permitted, null);
+    }
+
+    private void failFirst(FirstJoin first) {
+        if (firstJoins.remove(first.player.getUniqueId(), first) && first.player.isOnline()) {
+            messages.send(first.player, "rtp.first-failed");
+        }
     }
 
     /** Whether the player is still in the cooldown, in seconds (0 = ready). */
@@ -49,15 +151,21 @@ public final class RtpService implements Listener {
 
     /** Called on the player's owning thread by the command or GUI. */
     public void start(Player player, String destination) {
+        start(player, destination, null);
+    }
+
+    /** The first-join search uses the same safety checks, but no countdown or cooldown. */
+    private void start(Player player, String destination, FirstJoin first) {
         if (closed) return;
         UUID id = player.getUniqueId();
         if (active.containsKey(id)) {
-            messages.send(player, "rtp.in-progress");
+            if (first != null) failFirst(first);
+            else messages.send(player, "rtp.in-progress");
             return;
         }
         long now = System.currentTimeMillis();
         Cooldown previous = nextAllowed.get(id);
-        if (previous != null && now < previous.readyAt) {
+        if (first == null && previous != null && now < previous.readyAt) {
             messages.send(player, "rtp.cooldown", Map.of("seconds", String.valueOf(cooldownLeft(player))));
             return;
         }
@@ -71,19 +179,22 @@ public final class RtpService implements Listener {
         if (world == null) {
             String missing = "caves".equals(destination) ? "overworld" : destination;
             messages.send(player, "rtp.world-missing", Map.of("world", missing));
+            if (first != null) failFirst(first);
             return;
         }
         long divisor = mode == RtpColumnSearch.Mode.NETHER ? config.rtpNetherDivisor() : 1L;
         long radius = Math.max(1L, Math.min(RtpSearchArea.WORLD_LIMIT, config.rtpRadius() / divisor));
         long seconds = Math.min(config.rtpCooldownSeconds(), (Long.MAX_VALUE - now) / 1000L);
-        Cooldown cooldown = new Cooldown(now + seconds * 1000L);
+        Cooldown cooldown = first == null ? new Cooldown(now + seconds * 1000L) : null;
         Search search = new Search(id, player, world, mode, radius, config.rtpMinDistance(),
-                Math.min(MAX_ATTEMPTS, config.rtpMaxAttempts()), config.rtpCountdownSeconds(), cooldown);
+                Math.min(MAX_ATTEMPTS, config.rtpMaxAttempts()), first == null ? config.rtpCountdownSeconds() : 0,
+                cooldown, first);
         if (active.putIfAbsent(id, search) != null) {
-            messages.send(player, "rtp.in-progress");
+            if (first != null) failFirst(first);
+            else messages.send(player, "rtp.in-progress");
             return;
         }
-        nextAllowed.put(id, cooldown);
+        if (cooldown != null) nextAllowed.put(id, cooldown);
         messages.send(player, "rtp.searching", Map.of("world", destination));
         requestNext(search);
     }
@@ -144,8 +255,12 @@ public final class RtpService implements Listener {
         }
     }
 
-    /** Load without blocking. A callback never reads blocks or touches a player. */
+    /** Load without blocking; never inspect a chunk from the wrong region. */
     private void loadChunk(Search search, int x, int z, Location recheck, RtpSearchArea area) {
+        loadChunk(search, x, z, recheck, area, 0);
+    }
+
+    private void loadChunk(Search search, int x, int z, Location recheck, RtpSearchArea area, int reloads) {
         if (!isCurrent(search)) return;
         try {
             CompletableFuture<Chunk> loading = search.world.getChunkAtAsync(x >> 4, z >> 4, true);
@@ -157,9 +272,18 @@ public final class RtpService implements Listener {
                     return;
                 }
                 Location anchor = recheck != null ? recheck : new Location(search.world, x + 0.5, 0, z + 0.5);
-                if (PlatformScheduler.tryRunForLocationCancellable(anchor,
-                        () -> inspectOnRegion(search, x, z, recheck, area)) == null) {
-                    finish(search, false, null);
+                Runnable inspect = () -> inspectOnRegion(search, x, z, recheck, area, reloads);
+                try {
+                    // Async chunk futures normally complete on the destination's
+                    // owner. Inspect immediately there: an unpinned chunk can
+                    // unload before a separately scheduled next-tick task runs.
+                    if (Bukkit.isOwnedByCurrentRegion(search.world, x >> 4, z >> 4)) inspect.run();
+                    else if (PlatformScheduler.tryRunForLocationCancellable(anchor, inspect) == null) {
+                        finish(search, false, null);
+                    }
+                } catch (RuntimeException | LinkageError ex) {
+                    LOG.log(Level.WARNING, "Could not schedule RTP chunk inspection", ex);
+                    retryOrFail(search, recheck);
                 }
             });
         } catch (RuntimeException | LinkageError ex) {
@@ -169,11 +293,15 @@ public final class RtpService implements Listener {
     }
 
     /** Height and block access are confined to the already-loaded destination region. */
-    private void inspectOnRegion(Search search, int x, int z, Location recheck, RtpSearchArea area) {
+    private void inspectOnRegion(Search search, int x, int z, Location recheck, RtpSearchArea area, int reloads) {
         if (!isCurrent(search)) return;
         try {
             if (!search.world.isChunkLoaded(x >> 4, z >> 4)) {
-                retryOrFail(search, recheck);
+                // The future may have completed on another thread before its
+                // handler was attached. Reload on this region instead of
+                // assuming that a queued inspection keeps the chunk loaded.
+                if (reloads < MAX_CHUNK_RELOADS) loadChunk(search, x, z, recheck, area, reloads + 1);
+                else retryOrFail(search, recheck);
                 return;
             }
             if (recheck != null) {
@@ -254,7 +382,12 @@ public final class RtpService implements Listener {
 
     private void teleport(Search search, Location spot) {
         if (!isCurrent(search)) return;
+        if (search.first != null && !search.first.ready) {
+            search.first.waiting = spot;
+            return;
+        }
         try {
+            if (search.first != null) search.permitted.set(spot.clone());
             CompletableFuture<Boolean> result = search.player.teleportAsync(spot);
             if (result == null) throw new IllegalStateException("Teleport was not accepted");
             result.whenComplete((success, error) -> finish(search, error == null && Boolean.TRUE.equals(success), spot));
@@ -264,17 +397,32 @@ public final class RtpService implements Listener {
         }
     }
 
-    /** The future may complete on any thread; deliver messages on the player owner. */
+    /** The future may complete on any thread; update the player only on its owner. */
     private void finish(Search search, boolean success, Location spot) {
         if (!active.remove(search.id, search)) return;
-        if (!success) nextAllowed.remove(search.id, search.cooldown);
-        PlatformScheduler.tryRunForPlayerCancellable(search.player, () -> {
+        search.permitted.set(null);
+        if (!success && search.cooldown != null) nextAllowed.remove(search.id, search.cooldown);
+        Runnable retired = search.first == null ? null : () -> firstJoins.remove(search.id, search.first);
+        if (PlatformScheduler.tryRunForPlayerCancellable(search.player, () -> {
+            // A late completion from an old connection must not clear the
+            // pending marker or prompt the rules for a newer connection.
+            if (search.first != null && !firstJoins.remove(search.id, search.first)) return;
+            if (!search.player.isOnline()) return;
             if (success && spot != null) {
+                if (search.first != null) {
+                    search.player.getPersistentDataContainer().remove(FIRST_RTP_PENDING);
+                    try { firstCompleted.accept(search.player); }
+                    catch (RuntimeException | LinkageError ex) {
+                        LOG.log(Level.WARNING, "Could not open rules after first RTP", ex);
+                    }
+                }
                 messages.send(search.player, "rtp.teleported", Map.of(
                         "world", search.world.getName(), "x", String.valueOf(spot.getBlockX()),
                         "y", String.valueOf(spot.getBlockY()), "z", String.valueOf(spot.getBlockZ())));
-            } else messages.send(search.player, "rtp.failed");
-        }, null);
+            } else messages.send(search.player, search.first == null ? "rtp.failed" : "rtp.first-failed");
+        }, retired) == null && search.first != null) {
+            firstJoins.remove(search.id, search.first);
+        }
     }
 
     private boolean isCurrent(Search search) {
@@ -282,25 +430,41 @@ public final class RtpService implements Listener {
     }
 
     private void abandon(Search search) {
-        if (active.remove(search.id, search)) nextAllowed.remove(search.id, search.cooldown);
+        if (active.remove(search.id, search)) {
+            search.permitted.set(null);
+            if (search.cooldown != null) nextAllowed.remove(search.id, search.cooldown);
+            if (search.first != null) firstJoins.remove(search.id, search.first);
+        }
     }
 
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
-        Search search = active.get(event.getPlayer().getUniqueId());
-        if (search != null) abandon(search);
+        Player player = event.getPlayer();
+        UUID id = player.getUniqueId();
+        Search search = active.get(id);
+        if (search != null && search.player == player) abandon(search);
+        firstJoins.computeIfPresent(id, (key, first) -> first.player == player ? null : first);
     }
 
     public void shutdown() {
         closed = true;
         active.clear();
         nextAllowed.clear();
+        firstJoins.clear();
     }
 
     /** Identity matters when an old failed search and a new search finish concurrently. */
     private static final class Cooldown {
         final long readyAt;
         Cooldown(long readyAt) { this.readyAt = readyAt; }
+    }
+
+    /** Connection-specific state; all fields are accessed on this player's owner. */
+    private static final class FirstJoin {
+        final Player player;
+        boolean ready, queued;
+        Location waiting;
+        FirstJoin(Player player, boolean ready) { this.player = player; this.ready = ready; }
     }
 
     private static final class Search {
@@ -311,9 +475,11 @@ public final class RtpService implements Listener {
         final long radius, minDistance, countdownSeconds, deadline;
         final int maxAttempts;
         final Cooldown cooldown;
+        final FirstJoin first;
+        final AtomicReference<Location> permitted = new AtomicReference<>();
         volatile int attempts;
         Search(UUID id, Player player, World world, RtpColumnSearch.Mode mode, long radius,
-               long minDistance, int maxAttempts, long countdownSeconds, Cooldown cooldown) {
+               long minDistance, int maxAttempts, long countdownSeconds, Cooldown cooldown, FirstJoin first) {
             this.id = id;
             this.player = player;
             this.world = world;
@@ -323,6 +489,7 @@ public final class RtpService implements Listener {
             this.maxAttempts = maxAttempts;
             this.countdownSeconds = countdownSeconds;
             this.cooldown = cooldown;
+            this.first = first;
             this.deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(SEARCH_SECONDS);
         }
     }

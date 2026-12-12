@@ -8,7 +8,7 @@ import org.bukkit.NamespacedKey;
 public final class CollectibleCatalog {
     public record Entry(String id, Material material, NamespacedKey model, String displayName) { }
     private static final List<Entry> ENTRIES = List.of(
-            new Entry("christmas_hat", Material.PAPER,
+            new Entry("christmas_hat", Material.LEATHER_HELMET,
                     java.util.Objects.requireNonNull(NamespacedKey.fromString("veltryx:christmas_hat")),
                     "§cC§fh§cr§fi§cs§ft§cm§fa§cs §fH§ca§ft"));
     public List<Entry> all() { return ENTRIES; }

@@ -13,7 +13,7 @@ import dev.superseller.veltryx.config.Messages;
 import dev.superseller.veltryx.util.PlatformScheduler;
 
 /**
- * The wall-clock self-destruct: shard tools live 24 real-time hours and
+ * The wall-clock self-destruct: shard tools live 48 real-time hours and
  * then vanish, even while the holder is offline. A slow sweep over the
  * inventories of online players removes expired items and sends the
  * remaining-time warnings.
@@ -44,12 +44,19 @@ public final class ShardExpiryService implements Listener {
             if (items.itemId(stack) == null) {
                 continue;
             }
+            // Extend legacy 24-hour tools before testing for expiry: a tool
+            // aged 24–48 hours must not be removed during the upgrade.
+            ItemStack upgraded = items.upgradeLifetime(stack);
+            if (upgraded != stack) {
+                player.getInventory().setItem(slot, upgraded);
+                stack = upgraded;
+            }
             if (items.expired(stack, nowMs)) {
                 player.getInventory().setItem(slot, new ItemStack(Material.AIR, 1));
                 messages.send(player, "shards.expired", Map.of("item", displayName(stack)));
                 continue;
             }
-            ItemStack upgraded = items.upgradeLegacy(stack);
+            upgraded = items.upgradeLegacy(stack);
             if (upgraded != stack) {
                 player.getInventory().setItem(slot, upgraded);
                 stack = upgraded;
@@ -67,7 +74,7 @@ public final class ShardExpiryService implements Listener {
 
     private void warnIfNeeded(Player player, ItemStack stack, long nowMs) {
         Long created = items.created(stack);
-        Long lifetime = items.lifetime(stack);
+        Long lifetime = items.effectiveLifetime(stack);
         if (created == null || lifetime == null || lifetime <= 0L) {
             return;
         }

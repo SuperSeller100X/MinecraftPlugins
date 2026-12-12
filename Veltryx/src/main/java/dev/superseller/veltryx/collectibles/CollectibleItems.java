@@ -59,16 +59,35 @@ public final class CollectibleItems {
         return data.has(ID) || data.has(OWNER) || CATALOG.knownModel(meta.getItemModel());
     }
     public boolean validFor(ItemStack stack, UUID player) {
+        return validForMaterial(stack, player, false);
+    }
+
+    /** The old paper hat must meet every ownership/model check before conversion. */
+    private boolean validForMaterial(ItemStack stack, UUID player, boolean legacyPaper) {
         if (!marked(stack) || player == null) return false;
         ItemMeta meta = stack.getItemMeta();
         if (meta == null) return false;
         String id = meta.getPersistentDataContainer().get(ID, PersistentDataType.STRING);
         String owner = meta.getPersistentDataContainer().get(OWNER, PersistentDataType.STRING);
         CollectibleCatalog.Entry entry = CATALOG.find(id);
-        return entry != null && player.toString().equals(owner) && stack.getType() == entry.material()
-                && entry.model().equals(meta.getItemModel()) && meta.hasEquippable()
+        if (entry == null || !player.toString().equals(owner) || !store.ownsCollectible(player, id)) return false;
+        if (legacyPaper ? !"christmas_hat".equals(id) || stack.getType() != org.bukkit.Material.PAPER
+                : stack.getType() != entry.material()) return false;
+        return entry.model().equals(meta.getItemModel()) && meta.hasEquippable()
                 && meta.getEquippable().getSlot() == org.bukkit.inventory.EquipmentSlot.HEAD
-                && meta.getEquippable().getModel() == null && store.ownsCollectible(player, id);
+                && meta.getEquippable().getModel() == null;
+    }
+
+    /** Preserve all item components, including custom metadata, or retain the old item for retry. */
+    private ItemStack migratePaperHat(ItemStack old, UUID owner) {
+        ItemStack converted = old.withType(org.bukkit.Material.LEATHER_HELMET);
+        if (converted.getAmount() != old.getAmount() || !validFor(converted, owner)
+                || !converted.withType(org.bukkit.Material.PAPER).isSimilar(old)) {
+            // Sanitizers and death handling catch this and keep the original;
+            // an unusual server must not silently delete or strip a real hat.
+            throw new IllegalStateException("Could not safely migrate the paper Christmas Hat");
+        }
+        return converted;
     }
     /** Detect markers inside bundles and block-entity item inventories too. */
     public static boolean containsBound(ItemStack stack) {
@@ -95,7 +114,12 @@ public final class CollectibleItems {
     private ItemStack removeInvalid(ItemStack stack, UUID owner, int depth, int[] visited) {
         if (stack == null || stack.getType().isAir() || stack.getAmount() <= 0) return stack;
         if (++visited[0] > 512 || depth > 12) throw new IllegalStateException("Collectible container nesting too large");
-        if (marked(stack)) return validFor(stack, owner) ? stack : null;
+        if (marked(stack)) {
+            // Migration must precede exact-material validation, including for
+            // hats inside bundles/containers and in death drops.
+            if (validForMaterial(stack, owner, true)) return migratePaperHat(stack, owner);
+            return validFor(stack, owner) ? stack : null;
+        }
         ItemMeta meta = stack.getItemMeta();
         if (meta instanceof BundleMeta bundle && bundle.hasItems()) {
             List<ItemStack> before = bundle.getItems(), after = new java.util.ArrayList<>(); boolean changed = false;

@@ -603,7 +603,7 @@ public final class SmokeTest {
         t("tree leaves none", Integer.valueOf(dev.superseller.veltryx.shards.TreeFeller
                 .collectLeaves(java.util.List.of(), single, n -> true, 256).size()), Integer.valueOf(0));
 
-        // Shard tools: ExpiryMath (24h wall-clock self-destruct)
+        // Shard tools: ExpiryMath (wall-clock self-destruct)
         t("expiry permanent", Long.valueOf(dev.superseller.veltryx.shards.ExpiryMath.expiresAt(100L, 0L)), Long.valueOf(Long.MAX_VALUE));
         t("expiry at", Long.valueOf(dev.superseller.veltryx.shards.ExpiryMath.expiresAt(1000L, 2000L)), Long.valueOf(3000L));
         t("expiry remaining", Long.valueOf(dev.superseller.veltryx.shards.ExpiryMath.remaining(1000L, 2000L, 2500L)), Long.valueOf(500L));
@@ -638,7 +638,7 @@ public final class SmokeTest {
         t("catalog axe", Long.valueOf(cat.byId("shard_axe").priceShards()), Long.valueOf(400L));
         t("catalog pickaxe", Long.valueOf(cat.byId("shard_pickaxe").priceShards()), Long.valueOf(400L));
         t("catalog totem", Long.valueOf(cat.byId("void_totem").priceShards()), Long.valueOf(150L));
-        t("catalog 24h", Long.valueOf(cat.byId("shard_spear").lifetimeMs()), Long.valueOf(24L * 60 * 60 * 1000));
+        t("catalog 48h", Long.valueOf(cat.byId("shard_spear").lifetimeMs()), Long.valueOf(48L * 60 * 60 * 1000));
         t("catalog totem permanent", cat.byId("void_totem").expires(), false);
         t("catalog spear behavior", cat.byId("shard_spear").behavior(), dev.superseller.veltryx.shards.Behavior.LUNGE_SPEAR);
         t("catalog trident behavior", cat.byId("shard_trident").behavior(), dev.superseller.veltryx.shards.Behavior.RIPTIDE_TRIDENT);

@@ -68,8 +68,8 @@ tpa:
 # Shards (/shard): a second currency earned by playing — 1 shard per minute
 # of playtime. Shards buy the shard weapons and tools (spear, trident, axe,
 # pickaxe) and the void totem in the shard shop. Weapons and tools
-# self-destruct 24 real-time hours after purchase, like the ShardTools
-# plugin. There is deliberately no way to buy shards with money — they are
+# self-destruct 48 real-time hours after purchase. There is deliberately no
+# way to buy shards with money — they are
 # earned by playing, paid between players or given by staff.
 shards:
   per-minute: 1
@@ -84,6 +84,9 @@ shards:
   # Haste II duration of the shard potion of haste, in minutes.
   haste-minutes: 60
 
+# New players also get an automatic safe Overworld RTP on their first server
+# login, without a countdown or cooldown, before rules agreement. If it fails,
+# they remain gated until a successful retry on the next login or re-enable.
 # Random teleport (/rtp): choose the Overworld surface, Overworld caves,
 # Nether or End. Surface searches never fall back into caves. The Nether has
 # a natural roof, so it requires open headroom below the roof instead of sky.

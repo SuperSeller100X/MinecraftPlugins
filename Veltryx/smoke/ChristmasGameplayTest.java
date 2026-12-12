@@ -80,6 +80,8 @@ public final class ChristmasGameplayTest {
         Click give=new Click(alice,alice.top,15,15,ClickType.LEFT,false,-1); guard.onClick(give); gui.onClick(give);
         ItemStack hat=alice.inventory.getItem(0);
         check("Give delivers one item",hat!=null && hat.getAmount()==1);
+        check("hat is a leather cap with its custom item model",hat.getType()==Material.LEATHER_HELMET
+                && catalogue.find("christmas_hat").model().equals(hat.getItemMeta().getItemModel()));
         check("item carries a protected owner marker",CollectibleItems.marked(hat));
         check("owner can possess hat",items.validFor(hat,alice.id));
         check("another player cannot possess hat",!items.validFor(hat,bob.id));
@@ -88,6 +90,26 @@ public final class ChristmasGameplayTest {
                 && hat.getItemMeta().getEquippable().getModel()==null);
         Click repeat=new Click(alice,alice.top,15,15,ClickType.LEFT,false,-1); guard.onClick(repeat); gui.onClick(repeat);
         check("cooldown prevents a second item",alice.inventory.getItem(1)==null);
+        ItemStack legacy=hat.withType(Material.PAPER);
+        var legacyMeta=legacy.getItemMeta();
+        legacyMeta.getPersistentDataContainer().set(org.bukkit.NamespacedKey.fromString("other:custom"),
+                org.bukkit.persistence.PersistentDataType.STRING,"retained");
+        legacyMeta.lore(List.of(net.kyori.adventure.text.Component.text("custom lore"))); legacy.setItemMeta(legacyMeta);
+        alice.inventory.setItem(2,legacy); guard.sanitize(alice.player);
+        ItemStack migrated=alice.inventory.getItem(2);
+        check("owned paper hat migrates before invalid-item cleanup",migrated!=null && migrated.getType()==Material.LEATHER_HELMET && items.validFor(migrated,alice.id));
+        check("legacy conversion preserves all item metadata",migrated.withType(Material.PAPER).isSimilar(legacy));
+        ItemStack oldBundle=new ItemStack(Material.BUNDLE); BundleMeta oldBundleMeta=(BundleMeta)oldBundle.getItemMeta();
+        oldBundleMeta.addItem(legacy); oldBundleMeta.addItem(new ItemStack(Material.DIAMOND,3)); oldBundle.setItemMeta(oldBundleMeta);
+        alice.inventory.setItem(3,oldBundle); guard.sanitize(alice.player);
+        var migratedChildren=((BundleMeta)alice.inventory.getItem(3).getItemMeta()).getItems();
+        check("nested legacy hat also migrates safely",migratedChildren.size()==2 && migratedChildren.get(0).getType()==Material.LEATHER_HELMET
+                && items.validFor(migratedChildren.get(0),alice.id) && migratedChildren.get(1).getType()==Material.DIAMOND);
+        Death legacyDeath=new Death(alice,legacy); guard.onDeath(legacyDeath);
+        check("legacy hat is retained and migrated on death",legacyDeath.getDrops().isEmpty() && legacyDeath.getItemsToKeep().size()==1
+                && items.validFor(legacyDeath.getItemsToKeep().get(0),alice.id));
+        bob.inventory.setItem(0,legacy.clone()); guard.sanitize(bob.player);
+        check("foreign paper hat is not legitimized by migration",bob.inventory.getItem(0)==null);
         bob.inventory.setItem(0,hat.clone()); guard.sanitize(bob.player);
         check("foreign item is removed from inventory",bob.inventory.getItem(0)==null);
         check("rightful item remains",items.validFor(alice.inventory.getItem(0),alice.id));

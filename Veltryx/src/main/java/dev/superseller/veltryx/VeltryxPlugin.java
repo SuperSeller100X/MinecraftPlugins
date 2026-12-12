@@ -158,7 +158,8 @@ public final class VeltryxPlugin extends JavaPlugin {
             RuleAgreementStore agreements = new RuleAgreementStore(
                     getDataFolder().toPath().resolve("rules-agreements.properties"), getLogger());
             agreements.load();
-            rules = new RulesService(agreements, messages, getLogger());
+            rules = new RulesService(agreements, messages, getLogger(),
+                    dev.superseller.veltryx.rtp.RtpService::pendingFirstRtp);
 
             stage = "ranks";
             ranks = new RankStore(getDataFolder().toPath().resolve("ranks.properties"), getLogger());
@@ -245,7 +246,7 @@ public final class VeltryxPlugin extends JavaPlugin {
             marketPricePrompt.attachPromptCancellation(player -> {
                 homesGui.cancelPendingRename(player); virtualSign.cancelPending(player);
             });
-            rtpService = new dev.superseller.veltryx.rtp.RtpService(config, messages);
+            rtpService = new dev.superseller.veltryx.rtp.RtpService(config, messages, rules::promptWhenReady);
             rtpGui = new dev.superseller.veltryx.rtp.RtpGui(rtpService);
             preferences = new dev.superseller.veltryx.settings.PreferencesStore(
                     getDataFolder().toPath().resolve("player-preferences.properties"), getLogger());
@@ -284,6 +285,7 @@ public final class VeltryxPlugin extends JavaPlugin {
             rankDisplay.start();
             // This also gates players already online when the plugin is enabled or reloaded.
             rules.promptOnlinePlayers();
+            rtpService.resumePendingForOnlinePlayers();
             stage = "countdown timer";
             countdowns.start();
             votes.start();
@@ -462,6 +464,8 @@ public final class VeltryxPlugin extends JavaPlugin {
         bind("balance", ecoCommand, ecoCommand);
         var statsCommand = new dev.superseller.veltryx.stats.StatsCommand(statsService, economy, shardService, store, messages);
         bind("stats", statsCommand, statsCommand);
+        var killCommand = new dev.superseller.veltryx.command.KillCommand(messages);
+        bind("kill", killCommand, killCommand);
         bind("pay", ecoCommand, ecoCommand);
         bind("baltop", ecoCommand, ecoCommand);
         SellCommand sellCommand = new SellCommand(sellGui, messages);
@@ -538,7 +542,7 @@ public final class VeltryxPlugin extends JavaPlugin {
 
     private void registerListeners(ReportService reports) {
         // Register first at LOWEST so other Veltryx listeners see cancelled actions.
-        register(new RulesListener(rules));
+        register(new RulesListener(rules, rtpService::permitFirstJoinTeleport));
         register(rankDisplay);
         register(new EconomyListener(store, economy, messages));
         register(new AntiCheatListener(anticheat, config, obfuscator));
