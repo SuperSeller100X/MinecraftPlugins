@@ -25,11 +25,12 @@ on older client versions merely because they are within the metadata range.
 
 ## Candy Cane
 
-The candy uses the supplied `assets/candy_cane.json` and `.bbmodel`. Its five
-geometry elements, UVs, display transforms and five referenced embedded PNGs
-are preserved. The export reuses one path for multiple different PNGs; the
-importer resolves numeric texture IDs individually and uses the first for the
-particle texture. The `veltryx:candy_cane` item model is selected by the plugin.
+The candy is built directly from `assets/candy_cane.bbmodel`, including its
+geometry, UVs, display transforms, referenced embedded PNGs and the explicitly
+marked particle texture. Editing the `.bbmodel` no longer silently reuses an
+older `candy_cane.json` export. The importer supports Java cubes with per-face
+UVs and rejects unsupported project features rather than silently dropping
+them. The `veltryx:candy_cane` item model is selected by the plugin.
 Its appearance has **not yet been visually verified** in a 26.3 client.
 
 After changing either source model, regenerate and validate the pack:
@@ -37,13 +38,15 @@ After changing either source model, regenerate and validate the pack:
 ```sh
 python3 Veltryx/tools/import_christmas_hat.py
 python3 Veltryx/tools/import_candy_cane.py
+python3 Veltryx/tools/test_resourcepack.py
 python3 Veltryx/tools/build_resourcepack.py
 python3 Veltryx/tools/build_resourcepack.py --check
 ```
 
-The importers extract embedded PNGs and rewrite only texture locations; the
-build checks that the totem is unchanged and both models match their sources,
-then creates a deterministic ZIP with `pack.mcmeta` at its root.
+The hat importer uses the JSON export and embedded textures; the candy importer
+builds from the Blockbench project itself. The build checks that the totem is
+unchanged and both models match their sources, then creates a deterministic
+ZIP with `pack.mcmeta` at its root.
 
 ## Hosting
 

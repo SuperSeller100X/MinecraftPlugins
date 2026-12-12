@@ -52,6 +52,11 @@ def imported_model_and_textures(model_path: Path, blockbench_path: Path,
                                 model_id: str = "christmas_hat") -> tuple[dict, dict[str, bytes]]:
     if not re.fullmatch(r"[a-z0-9_]{1,32}", model_id):
         raise ValueError("Invalid model id")
+    if model_id == "candy_cane":
+        # The project itself is authoritative: a newly saved .bbmodel must not
+        # silently reuse stale geometry or display transforms from the old JSON.
+        from blockbench_candy import candy_model_and_textures
+        return candy_model_and_textures(blockbench_path)
     model = json.loads(model_path.read_text(encoding="utf-8"))
     source = json.loads(blockbench_path.read_text(encoding="utf-8"))
     textures: dict[str, bytes] = {}
@@ -110,6 +115,9 @@ def import_model(model_id: str) -> None:
     model_path.parent.mkdir(parents=True, exist_ok=True)
     texture_dir.mkdir(parents=True, exist_ok=True)
     model_path.write_text(json.dumps(model, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    for old in texture_dir.glob("*.png"):
+        if old.name not in {f"{texture_id}.png" for texture_id in textures}:
+            old.unlink()
     for texture_id, png in textures.items():
         (texture_dir / f"{texture_id}.png").write_bytes(png)
     print(f"Imported {model_id} geometry, display transforms and {len(textures)} embedded PNG textures.")
