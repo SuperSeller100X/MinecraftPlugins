@@ -2,6 +2,7 @@ package dev.superseller.veltryx.skins;
 
 import dev.superseller.veltryx.collectibles.CollectibleCatalog;
 import dev.superseller.veltryx.rank.Rank;
+import dev.superseller.veltryx.shards.ShardItems;
 import dev.superseller.veltryx.util.YamlTextMerge;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -30,14 +31,21 @@ public final class SkinCatalog {
     }
     private final List<Entry> entries;
     private final Map<String, Entry> byId;
-    private SkinCatalog(List<Entry> entries) {
+    private final int ignoredShopEntries;
+    private SkinCatalog(List<Entry> entries, int ignoredShopEntries) {
         this.entries = List.copyOf(entries);
         Map<String, Entry> ids = new LinkedHashMap<>();
         for (Entry entry : entries) ids.put(entry.id(), entry);
         byId = Map.copyOf(ids);
+        this.ignoredShopEntries = ignoredShopEntries;
     }
-    public static SkinCatalog empty() { return new SkinCatalog(List.of()); }
+    public static SkinCatalog empty() { return new SkinCatalog(List.of(), 0); }
     public List<Entry> entries() { return entries; }
+    int ignoredShopEntries() { return ignoredShopEntries; }
+    /** The shop item and aliases of its model can never become skin entries. */
+    static boolean isShopTrident(String id, NamespacedKey model) {
+        return "shard_trident".equalsIgnoreCase(id) || ShardItems.SHARD_TRIDENT_MODEL.equals(model);
+    }
     /** Exact ID or case-insensitive display name; IDs take precedence. */
     public Entry find(String input) {
         if (input == null) return null;
@@ -62,11 +70,21 @@ public final class SkinCatalog {
         Set<String> ids = new HashSet<>(), names = new HashSet<>();
         List<Entry> result = new ArrayList<>();
         CollectibleCatalog collectibles = new CollectibleCatalog();
+        int ignoredShopEntries = 0;
         for (String key : section.getKeys(false)) {
             String id = key.toLowerCase(Locale.ROOT);
+            // Old bundled files still contain this entry. Skip it without
+            // rewriting the administrator's file or invalidating other skins.
+            if (isShopTrident(id, null)) { ignoredShopEntries++; continue; }
             if (!validId(id) || !ids.add(id)) throw new IllegalArgumentException("Invalid or duplicate skin ID: " + key);
             ConfigurationSection item = section.getConfigurationSection(key);
             if (item == null) throw new IllegalArgumentException("Skin " + key + " must be a mapping");
+            // An alias of the shop model is still the shop item, not a skin.
+            // Skip before checking display names so a stale alias cannot break
+            // an unrelated custom skin that happens to share that name.
+            if (ShardItems.SHARD_TRIDENT_MODEL.toString().equals(item.getString("model", ""))) {
+                ignoredShopEntries++; continue;
+            }
             String name = item.getString("name", id);
             if (name == null || name.isBlank() || !name.equals(name.trim()) || name.length() > 64
                     || name.chars().anyMatch(Character::isISOControl) || !names.add(name.toLowerCase(Locale.ROOT)))
@@ -95,6 +113,6 @@ public final class SkinCatalog {
                 throw new IllegalArgumentException("Theo Trident requires TRIDENT material");
             result.add(entry);
         }
-        return new SkinCatalog(result);
+        return new SkinCatalog(result, ignoredShopEntries);
     }
 }

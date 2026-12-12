@@ -8,14 +8,11 @@
 # item already held in the main hand. The resource pack must contain the model.
 # A direct grant lets any player use a skin, including Theo Trident and its
 # aliases, regardless of rank. Rank-based access to Theo additionally needs OG.
+# Shard Trident is a shard-shop item, not a skin. Legacy definitions for its
+# ID or model are ignored without modifying this file or old ownership records.
 skins:
   theo_trident:
     name: "Theo Trident"
     material: TRIDENT
     model: "veltryx:theo_trident"
-    ranks: ""
-  shard_trident:
-    name: "Shard Trident"
-    material: TRIDENT
-    model: "veltryx:shard_trident"
     ranks: ""

@@ -232,12 +232,17 @@ public final class PlatformScheduler {
 
     /** Schedule delayed entity work; never fall back to a global thread on Folia. */
     public static boolean tryRunForPlayerLater(Player player, Runnable task, long delayTicks) {
+        return tryRunForPlayerLater(player, task, null, delayTicks);
+    }
+
+    /** The optional retirement callback must only perform thread-safe cleanup. */
+    public static boolean tryRunForPlayerLater(Player player, Runnable task, Runnable retired, long delayTicks) {
         if (player == null || !player.isOnline()) return false;
         long delay = Math.max(1L, delayTicks);
         if (entityRunDelayed != null) {
             try {
                 return entityRunDelayed.invoke(entitySchedulerGet.invoke(player), plugin,
-                        (Consumer<Object>) ignored -> task.run(), null, delay) != null;
+                        (Consumer<Object>) ignored -> task.run(), retired, delay) != null;
             } catch (ReflectiveOperationException | RuntimeException | LinkageError ex) {
                 logger.warning("Delayed entity scheduler unavailable: " + ex.getMessage());
                 if (regionScheduling) return false;
@@ -247,6 +252,31 @@ public final class PlatformScheduler {
         catch (RuntimeException | LinkageError ex) {
             logger.warning("Delayed Bukkit scheduler unavailable: " + ex.getMessage());
             return false;
+        }
+    }
+
+    /**
+     * Schedule cancellable work that only reads global data, or return null if
+     * it could not be scheduled. Never silently fall back on Folia when its
+     * global scheduler is unavailable.
+     */
+    public static Cancellable tryRunGlobalCancellable(Runnable task) {
+        if (globalRun != null && paperTaskCancel != null) {
+            try {
+                Object scheduled = globalRun.invoke(globalSchedulerGet.invoke(null), plugin,
+                        (Consumer<Object>) ignored -> task.run());
+                return paperCancellable(scheduled);
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError ex) {
+                logger.warning("Global scheduler unavailable: " + ex.getMessage());
+                if (regionScheduling || runningFolia) return null;
+            }
+        } else if (regionScheduling || runningFolia) return null;
+        try {
+            org.bukkit.scheduler.BukkitTask scheduled = Bukkit.getScheduler().runTask(plugin, task);
+            return scheduled == null ? null : scheduled::cancel;
+        } catch (RuntimeException | LinkageError ex) {
+            logger.warning("Bukkit scheduler unavailable: " + ex.getMessage());
+            return null;
         }
     }
 

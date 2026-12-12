@@ -86,8 +86,10 @@ shards:
 # Random teleport (/rtp): choose the Overworld surface, Overworld caves,
 # Nether or End. Surface searches never fall back into caves. The Nether has
 # a natural roof, so it requires open headroom below the roof instead of sky.
-# Chunk loading is asynchronous; columns are inspected on their owning region.
-# The Nether radius is divided by 8 to match the coordinate scale.
+# Chunks are chosen inside the world border and loaded asynchronously; up to
+# 16 columns per chunk are inspected on their owning region. Radius and minimum
+# distance are squares around world origin (0, 0), not the current player.
+# The Nether radius is divided by 8; its minimum distance is not divided.
 rtp:
   radius: 10000000
   min-distance: 500

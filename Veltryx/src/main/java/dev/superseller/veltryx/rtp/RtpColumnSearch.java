@@ -21,7 +21,27 @@ final class RtpColumnSearch {
     private static final int NETHER_AIR_HEIGHT = 8;
     private static final int NETHER_MAX_FEET_Y = 110;
 
+    // Several columns per already-loaded chunk greatly improve the odds near
+    // water, void and broken cave terrain without generating more chunks.
+    private static final int COLUMNS_PER_CHUNK = 16;
+
     private RtpColumnSearch() { }
+
+    static Location findInChunk(World world, int x, int z, Mode mode, RandomGenerator random, RtpSearchArea area) {
+        int chunkX = x & ~15, chunkZ = z & ~15;
+        int first = ((x & 15) << 4) | (z & 15);
+        int stride = random.nextInt(128) * 2 + 1; // odd: no repeats over 256 positions
+        int inspected = 0;
+        for (int i = 0; i < 256 && inspected < COLUMNS_PER_CHUNK; i++) {
+            int index = (first + i * stride) & 255;
+            int candidateX = chunkX + (index >> 4), candidateZ = chunkZ + (index & 15);
+            if (!area.contains(candidateX, candidateZ)) continue;
+            inspected++;
+            Location found = find(world, candidateX, candidateZ, mode, random);
+            if (found != null) return found;
+        }
+        return null;
+    }
 
     static Location find(World world, int x, int z, Mode mode, RandomGenerator random) {
         int min = world.getMinHeight();

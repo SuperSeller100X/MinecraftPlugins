@@ -451,7 +451,7 @@ public final class VeltryxConfig {
         return Math.max(1000L, config.getLong("rtp.radius", 10_000_000L));
     }
 
-    /** Never land closer than this to spawn. */
+    /** Exclude the square this many blocks around the world origin. */
     public long rtpMinDistance() {
         return Math.max(0L, config.getLong("rtp.min-distance", 500L));
     }

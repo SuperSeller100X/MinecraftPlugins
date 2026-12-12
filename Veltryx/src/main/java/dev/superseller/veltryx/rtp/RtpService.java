@@ -15,6 +15,7 @@ import org.bukkit.Bukkit;
 import org.bukkit.Chunk;
 import org.bukkit.Location;
 import org.bukkit.World;
+import org.bukkit.WorldBorder;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
@@ -23,7 +24,6 @@ import org.bukkit.event.player.PlayerQuitEvent;
 /** Random teleport with asynchronous chunk loads and region-owned block reads. */
 public final class RtpService implements Listener {
     private static final Logger LOG = Logger.getLogger(RtpService.class.getName());
-    private static final long WORLD_LIMIT = 29_999_984L;
     private static final int MAX_ATTEMPTS = 256;
     private static final long SEARCH_SECONDS = 90;
     private static final long CHUNK_TIMEOUT_SECONDS = 15;
@@ -74,7 +74,7 @@ public final class RtpService implements Listener {
             return;
         }
         long divisor = mode == RtpColumnSearch.Mode.NETHER ? config.rtpNetherDivisor() : 1L;
-        long radius = Math.max(1L, Math.min(WORLD_LIMIT, config.rtpRadius() / divisor));
+        long radius = Math.max(1L, Math.min(RtpSearchArea.WORLD_LIMIT, config.rtpRadius() / divisor));
         long seconds = Math.min(config.rtpCooldownSeconds(), (Long.MAX_VALUE - now) / 1000L);
         Cooldown cooldown = new Cooldown(now + seconds * 1000L);
         Search search = new Search(id, player, world, mode, radius, config.rtpMinDistance(),
@@ -101,22 +101,51 @@ public final class RtpService implements Listener {
         return null;
     }
 
-    /** Runs only on the player's scheduler; at most one chunk request is outstanding. */
+    /** Runs on the player owner; at most one planned chunk request is outstanding. */
     private void requestNext(Search search) {
         if (!isCurrent(search)) return;
-        ThreadLocalRandom random = ThreadLocalRandom.current();
-        while (search.attempts++ < search.maxAttempts && System.nanoTime() - search.deadline < 0) {
-            int x = (int) random.nextLong(-search.radius, search.radius + 1);
-            int z = (int) random.nextLong(-search.radius, search.radius + 1);
-            if (Math.abs((long) x) < search.minDistance && Math.abs((long) z) < search.minDistance) continue;
-            loadChunk(search, x, z, null);
+        if (search.attempts >= search.maxAttempts || System.nanoTime() - search.deadline >= 0) {
+            finish(search, false, null);
             return;
         }
-        finish(search, false, null);
+        // On Folia the world border is global data, not owned by the player
+        // or target region. Take a fresh snapshot before every chunk request.
+        if (PlatformScheduler.tryRunGlobalCancellable(() -> planOnGlobal(search)) == null) {
+            finish(search, false, null);
+        }
+    }
+
+    private void planOnGlobal(Search search) {
+        if (!isCurrent(search)) return;
+        if (search.attempts >= search.maxAttempts || System.nanoTime() - search.deadline >= 0) {
+            finish(search, false, null);
+            return;
+        }
+        try {
+            WorldBorder border = search.world.getWorldBorder();
+            RtpSearchArea area = searchArea(search, border);
+            if (area == null) {
+                LOG.warning("RTP has no eligible coordinates in " + search.world.getName()
+                        + "; check the world border, rtp.radius and rtp.min-distance.");
+                finish(search, false, null);
+                return;
+            }
+            search.attempts++;
+            RtpSearchArea.Point point = area.choose(ThreadLocalRandom.current());
+            Location anchor = new Location(search.world, point.x() + 0.5, 0, point.z() + 0.5);
+            if (!border.isInside(anchor)) {
+                retryOrFail(search, null);
+                return;
+            }
+            onPlayer(search, () -> loadChunk(search, point.x(), point.z(), null, area));
+        } catch (RuntimeException | LinkageError ex) {
+            LOG.log(Level.WARNING, "Could not plan an RTP search inside the world border", ex);
+            finish(search, false, null);
+        }
     }
 
     /** Load without blocking. A callback never reads blocks or touches a player. */
-    private void loadChunk(Search search, int x, int z, Location recheck) {
+    private void loadChunk(Search search, int x, int z, Location recheck, RtpSearchArea area) {
         if (!isCurrent(search)) return;
         try {
             CompletableFuture<Chunk> loading = search.world.getChunkAtAsync(x >> 4, z >> 4, true);
@@ -129,7 +158,7 @@ public final class RtpService implements Listener {
                 }
                 Location anchor = recheck != null ? recheck : new Location(search.world, x + 0.5, 0, z + 0.5);
                 if (PlatformScheduler.tryRunForLocationCancellable(anchor,
-                        () -> inspectOnRegion(search, x, z, recheck)) == null) {
+                        () -> inspectOnRegion(search, x, z, recheck, area)) == null) {
                     finish(search, false, null);
                 }
             });
@@ -139,13 +168,11 @@ public final class RtpService implements Listener {
         }
     }
 
-    /** All border/height/block access is confined to the destination region. */
-    private void inspectOnRegion(Search search, int x, int z, Location recheck) {
+    /** Height and block access are confined to the already-loaded destination region. */
+    private void inspectOnRegion(Search search, int x, int z, Location recheck, RtpSearchArea area) {
         if (!isCurrent(search)) return;
         try {
-            Location anchor = recheck != null ? recheck : new Location(search.world, x + 0.5, 0, z + 0.5);
-            if (!search.world.isChunkLoaded(x >> 4, z >> 4)
-                    || !search.world.getWorldBorder().isInside(anchor)) {
+            if (!search.world.isChunkLoaded(x >> 4, z >> 4)) {
                 retryOrFail(search, recheck);
                 return;
             }
@@ -154,16 +181,43 @@ public final class RtpService implements Listener {
                     finish(search, false, null);
                     return;
                 }
-                onPlayer(search, () -> teleport(search, recheck));
+                insideBorder(search, recheck, false, () -> teleport(search, recheck));
                 return;
             }
-            Location spot = RtpColumnSearch.find(search.world, x, z, search.mode, ThreadLocalRandom.current());
+            Location spot = RtpColumnSearch.findInChunk(search.world, x, z, search.mode,
+                    ThreadLocalRandom.current(), area);
             if (spot == null) retryOrFail(search, null);
-            else onPlayer(search, () -> countdown(search, spot, search.countdownSeconds));
+            else insideBorder(search, spot, true, () -> countdown(search, spot, search.countdownSeconds));
         } catch (RuntimeException | LinkageError ex) {
             LOG.log(Level.WARNING, "Could not inspect an RTP column", ex);
             finish(search, false, null);
         }
+    }
+
+    private RtpSearchArea searchArea(Search search, WorldBorder border) {
+        Location center = border.getCenter();
+        return RtpSearchArea.create(search.radius, search.minDistance, center.getX(), center.getZ(), border.getSize());
+    }
+
+    /** Recheck the live border on its owner before countdown, reload and teleport. */
+    private void insideBorder(Search search, Location spot, boolean retry, Runnable validOnPlayer) {
+        if (!isCurrent(search)) return;
+        if (PlatformScheduler.tryRunGlobalCancellable(() -> {
+            if (!isCurrent(search)) return;
+            try {
+                WorldBorder border = search.world.getWorldBorder();
+                RtpSearchArea current = searchArea(search, border);
+                // isInside alone can accept a block that only overlaps a
+                // moving border. Keep the whole destination block inside.
+                if (current == null || !current.contains(spot.getBlockX(), spot.getBlockZ()) || !border.isInside(spot)) {
+                    if (retry) retryOrFail(search, null);
+                    else finish(search, false, null);
+                } else onPlayer(search, validOnPlayer);
+            } catch (RuntimeException | LinkageError ex) {
+                LOG.log(Level.WARNING, "Could not recheck the RTP world border", ex);
+                finish(search, false, null);
+            }
+        }) == null) finish(search, false, null);
     }
 
     private void retryOrFail(Search search, Location recheck) {
@@ -184,13 +238,16 @@ public final class RtpService implements Listener {
     private void countdown(Search search, Location spot, long seconds) {
         if (!isCurrent(search)) return;
         if (seconds <= 0) {
-            // A player or another plugin may have changed the ground during the countdown.
-            loadChunk(search, spot.getBlockX(), spot.getBlockZ(), spot);
+            // The border or ground may have changed during the countdown.
+            // Check the border before requesting the chunk again, then recheck
+            // both terrain and border once more immediately before teleport.
+            insideBorder(search, spot, false,
+                    () -> loadChunk(search, spot.getBlockX(), spot.getBlockZ(), spot, null));
             return;
         }
         search.player.sendActionBar(messages.render("rtp.countdown", Map.of("seconds", String.valueOf(seconds))));
         if (!PlatformScheduler.tryRunForPlayerLater(search.player,
-                () -> countdown(search, spot, seconds - 1), 20L)) {
+                () -> countdown(search, spot, seconds - 1), () -> abandon(search), 20L)) {
             finish(search, false, null);
         }
     }
@@ -254,7 +311,7 @@ public final class RtpService implements Listener {
         final long radius, minDistance, countdownSeconds, deadline;
         final int maxAttempts;
         final Cooldown cooldown;
-        int attempts;
+        volatile int attempts;
         Search(UUID id, Player player, World world, RtpColumnSearch.Mode mode, long radius,
                long minDistance, int maxAttempts, long countdownSeconds, Cooldown cooldown) {
             this.id = id;

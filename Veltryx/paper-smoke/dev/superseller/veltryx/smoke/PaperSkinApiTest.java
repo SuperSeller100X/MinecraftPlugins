@@ -36,28 +36,33 @@ public final class PaperSkinApiTest {
             YamlConfiguration definitions = YamlConfiguration.loadConfiguration(config.toFile());
             check("Paper YAML reads Theo material without an automatic rank", "TRIDENT".equals(definitions.getString("skins.theo_trident.material"))
                     && "".equals(definitions.getString("skins.theo_trident.ranks")));
-            check("Paper YAML reads empty rank grant", "".equals(definitions.getString("skins.shard_trident.ranks")));
+            check("Paper YAML has no shop-item skin definition", definitions.getString("skins.shard_trident.ranks") == null);
             // Registry-backed Material.isItem() needs a real server, so exercise
             // entitlement with real API objects here; the live server probe
             // separately loads the full catalog with the actual item registry.
             var theo = new SkinCatalog.Entry("theo_trident", "Theo Trident", Material.TRIDENT,
                     org.bukkit.NamespacedKey.fromString("veltryx:theo_trident"), java.util.List.of("OG"));
-            var shard = new SkinCatalog.Entry("shard_trident", "Shard Trident", Material.TRIDENT,
-                    org.bukkit.NamespacedKey.fromString("veltryx:shard_trident"), java.util.List.of());
+            var custom = new SkinCatalog.Entry("custom_trident", "Custom Trident", Material.TRIDENT,
+                    org.bukkit.NamespacedKey.fromString("example:custom_trident"), java.util.List.of());
             RankStore ranks = new RankStore(dir.resolve("ranks.properties"), logger); ranks.load();
             SkinOwnershipStore grants = new SkinOwnershipStore(dir.resolve("grants.properties"), logger); grants.load();
             SkinService service = new SkinService(config, grants, ranks, logger); UUID id = UUID.randomUUID();
-            check("ungranted shard is unavailable", service.entitlement(id, shard) == SkinService.Result.NOT_OWNED);
+            var shopAlias = new SkinCatalog.Entry("shop_alias", "Shop alias", Material.TRIDENT,
+                    dev.superseller.veltryx.shards.ShardItems.SHARD_TRIDENT_MODEL, java.util.List.of("MODERATOR"));
+            grants.grant(id, "shop_alias");
+            check("shop item cannot receive a new raw grant", grants.grant(id, "shard_trident") == SkinOwnershipStore.Result.UNAVAILABLE);
+            check("real Paper shop-model alias cannot be entitled", service.entitlement(id, shopAlias) == SkinService.Result.UNKNOWN);
+            check("ungranted custom skin is unavailable", service.entitlement(id, custom) == SkinService.Result.NOT_OWNED);
             check("Theo hard restriction fails closed", service.entitlement(id, theo) == SkinService.Result.OG_ONLY);
             ranks.set(id, Rank.CONTRIBUTOR, RankStore.PERMANENT); ranks.set(id, Rank.OG, RankStore.PERMANENT);
             check("legacy OG entry does not grant Theo", service.entitlement(id, theo) == SkinService.Result.NOT_OWNED);
-            var legacyShard = new SkinCatalog.Entry("shard_trident", "Shard Trident", Material.TRIDENT,
-                    shard.model(), java.util.List.of("og"));
-            check("OG does not grant another skin either", service.entitlement(id, legacyShard) == SkinService.Result.NOT_OWNED);
+            var legacyCustom = new SkinCatalog.Entry("custom_trident", "Custom Trident", Material.TRIDENT,
+                    custom.model(), java.util.List.of("og"));
+            check("OG does not grant another skin either", service.entitlement(id, legacyCustom) == SkinService.Result.NOT_OWNED);
             check("an explicit Theo grant works for OG", grants.grant(id, "theo_trident") == SkinOwnershipStore.Result.SAVED
                     && service.entitlement(id, theo) == SkinService.Result.APPLIED);
-            grants.grant(id, "shard_trident");
-            check("direct grant works", service.entitlement(id, shard) == SkinService.Result.APPLIED);
+            grants.grant(id, "custom_trident");
+            check("direct grant works", service.entitlement(id, custom) == SkinService.Result.APPLIED);
             ranks.remove(id, "OG"); ranks.remove(id, "CONTRIBUTOR");
             check("directly granted Theo works without any assigned rank", ranks.view(id).rank().equals(Rank.PLAYER)
                     && service.entitlement(id, theo) == SkinService.Result.APPLIED);
@@ -65,9 +70,9 @@ public final class PaperSkinApiTest {
             SkinService noRankStore = new SkinService(config, grants, unavailableRanks, logger);
             check("direct grant works even if rank storage is unavailable", noRankStore.entitlement(id, theo) == SkinService.Result.APPLIED);
             ranks.set(id, Rank.CONTRIBUTOR, RankStore.PERMANENT);
-            var rankSkin = new SkinCatalog.Entry("shard_trident", "Shard Trident", Material.TRIDENT,
-                    shard.model(), java.util.List.of("CONTRIBUTOR", "MODERATOR"));
-            grants.revoke(id, "shard_trident");
+            var rankSkin = new SkinCatalog.Entry("custom_trident", "Custom Trident", Material.TRIDENT,
+                    custom.model(), java.util.List.of("CONTRIBUTOR", "MODERATOR"));
+            grants.revoke(id, "custom_trident");
             check("configured rank grants skin", service.entitlement(id, rankSkin) == SkinService.Result.APPLIED);
             var alias = new SkinCatalog.Entry("alias", "Alias", Material.TRIDENT, theo.model(), java.util.List.of("CONTRIBUTOR"));
             check("rank-based Theo alias requires OG", service.entitlement(id, alias) == SkinService.Result.OG_ONLY);

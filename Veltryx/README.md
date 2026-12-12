@@ -136,10 +136,10 @@ tools, and custom spawners.
 
   ```yaml
   skins:
-    shard_trident:
-      name: "Shard Trident"
-      material: TRIDENT
-      model: "veltryx:shard_trident"
+    custom_sword:
+      name: "Custom Sword"
+      material: DIAMOND_SWORD
+      model: "example:custom_sword"
       ranks: "CONTRIBUTOR,MODERATOR"
   ```
 
@@ -156,9 +156,10 @@ tools, and custom spawners.
   default an operator grants it with `/skin give <player> theo_trident`; a
   directly granted Theo skin, including an alias of its model, can be equipped
   without any rank. Alternatively, a configured non-OG rank can grant it
-  automatically to a player who also holds OG. Shard Trident likewise has no
-  automatic rank grant by default; its appearance alone does not add shard
-  weapon abilities.
+  automatically to a player who also holds OG. **Shard Trident is a shard-shop
+  item, not a skin**; it is sold with its own model and abilities. Old skin definitions
+  for its ID or model are ignored without rewriting `skins.yml` or deleting old
+  grant records. Appearances already applied to items are not removed.
 - Host the combined [resource pack](resourcepack/README.md). Both trident
   projects contain their own embedded textures; the pack uses item models
   without changing ordinary vanilla tridents. Held and inventory models use
@@ -885,11 +886,19 @@ between players (`/shard pay`) or given by staff (`/shard give`).
   pockets. Ground hazards, the void and locations outside the world border
   are rejected in all modes.
 - The search radius is **10 million blocks** by default (the Nether radius is
-  divided by 8); `rtp:` also configures the cooldown, countdown and attempts.
-  There are at most 256 attempts; no new attempt starts after 90 seconds, and
-  each chunk request times out after 15 seconds. Chunk loading is asynchronous;
-  block reads run on the destination region. The chosen spot is rechecked after
-  the default **3-second** countdown, and a failed search refunds the cooldown.
+  divided by 8); `rtp:` also configures the minimum distance, cooldown,
+  countdown and attempts. Radius and minimum distance are squares around
+  world origin (0, 0); the Nether minimum is not divided. Candidates are
+  sampled within the intersection with the world's current border, and up to
+  16 eligible columns in each asynchronously loaded chunk are checked. Border
+  reads use the global scheduler; block reads use the destination region.
+- There are at most 256 chunk attempts; no new attempt starts after 90 seconds,
+  and each chunk request times out after 15 seconds. The border and chosen spot
+  are rechecked after the default **3-second** countdown, and a failed search
+  refunds the cooldown. A border entirely inside the minimum-distance square,
+  or a border containing no suitable terrain (particularly End void), cannot
+  produce a destination: adjust the border or `rtp:` settings. The server logs a
+  warning when the configured radius, minimum and border do not overlap.
 
 ## 📜 Commands
 

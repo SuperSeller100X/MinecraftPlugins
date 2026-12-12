@@ -130,6 +130,7 @@ public final class RtpGuiTest {
             searched.clear();
             int before = loads.size();
             scheduler.owned(() -> command.onCommand(direct.player, rtp, "rtp", new String[]{word}));
+            scheduler.drain(); // global border planning, then the player-owned chunk request
             eq("/rtp " + word + " uses the Overworld", searched, List.of(World.Environment.NORMAL));
             eq("/rtp " + word + " requests a chunk", loads.size(), before + 1);
             check("/rtp " + word + " does not open the picker", direct.open == null && direct.wrongOwner == 0);
@@ -147,6 +148,7 @@ public final class RtpGuiTest {
         int before = loads.size();
         Click click = new Click(player.open, player.open, player.player, slot);
         scheduler.owned(() -> gui.onClick(click));
+        scheduler.drain(); // global border planning, then the player-owned chunk request
         check(name + " click is cancelled to protect inventory", click.isCancelled());
         eq(name + " closes the menu", player.closes, 1);
         eq(name + " routes to the correct world environment", searched, expected);
@@ -159,6 +161,15 @@ public final class RtpGuiTest {
         return (World) Proxy.newProxyInstance(World.class.getClassLoader(), new Class<?>[]{World.class},
                 (proxy, method, args) -> {
                     if (method.getName().equals("getEnvironment")) { searched.add(environment); return environment; }
+                    if (method.getName().equals("getWorldBorder")) {
+                        return (org.bukkit.WorldBorder) Proxy.newProxyInstance(org.bukkit.WorldBorder.class.getClassLoader(),
+                                new Class<?>[]{org.bukkit.WorldBorder.class}, (border, called, values) -> switch (called.getName()) {
+                                    case "getCenter" -> new org.bukkit.Location((World) proxy, 0, 0, 0);
+                                    case "getSize" -> 60_000_000d;
+                                    case "isInside" -> true;
+                                    default -> defaultValue(called.getReturnType());
+                                });
+                    }
                     if (method.getName().equals("getChunkAtAsync")) {
                         var future = new java.util.concurrent.CompletableFuture<org.bukkit.Chunk>();
                         loads.add(future);

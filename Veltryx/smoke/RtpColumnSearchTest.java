@@ -79,6 +79,17 @@ public final class RtpColumnSearchTest {
         nether.set(57, Material.NETHERRACK);
         check("new Nether obstruction invalidates the position", !RtpColumnSearch.stillValid(netherSpot, RtpColumnSearch.Mode.NETHER));
         check("Nether with no safe air has no result", find(solid(0, 128, 127, Material.NETHERRACK), RtpColumnSearch.Mode.NETHER) == null);
+
+        RtpSearchArea strip = RtpSearchArea.create(10_000_000, 500, 0, 0, 1000);
+        GroundWorld broken = new GroundWorld(-500, 0, false);
+        Location nearby = RtpColumnSearch.findInChunk(broken.world, -500, 0, RtpColumnSearch.Mode.SURFACE, new Random(3), strip);
+        check("search finds another eligible column in the same chunk when the first is water", nearby != null
+                && nearby.getBlockX() == -500 && nearby.getBlockZ() != 0 && broken.columns >= 2
+                && broken.columns <= 16 && RtpColumnSearch.stillValid(nearby, RtpColumnSearch.Mode.SURFACE));
+        check("nearby search never reads a neighboring chunk", !broken.neighborRead);
+        GroundWorld allWater = new GroundWorld(-500, 0, true);
+        check("nearby search never falls back to unsafe footing", RtpColumnSearch.findInChunk(allWater.world, -500, 0,
+                RtpColumnSearch.Mode.SURFACE, new Random(3), strip) == null && allWater.columns == 16 && !allWater.neighborRead);
         System.out.println("RTP column search: " + passed + " passed.");
     }
 
@@ -96,6 +107,40 @@ public final class RtpColumnSearchTest {
         if (!value) throw new AssertionError(name);
         passed++;
     }
+    /** Surface ground differs by x/z to exercise multiple columns per chunk. */
+    private static final class GroundWorld {
+        final int firstX, firstZ;
+        final boolean allWater;
+        int columns;
+        boolean neighborRead;
+        final World world;
+        GroundWorld(int firstX, int firstZ, boolean allWater) {
+            this.firstX = firstX; this.firstZ = firstZ; this.allWater = allWater;
+            world = (World) Proxy.newProxyInstance(World.class.getClassLoader(), new Class<?>[]{World.class}, (proxy, method, args) -> {
+                return switch (method.getName()) {
+                    case "getMinHeight" -> -64;
+                    case "getMaxHeight" -> 320;
+                    case "getHighestBlockYAt" -> {
+                        int x = (int) args[0], z = (int) args[1];
+                        neighborRead |= (x >> 4) != (firstX >> 4) || (z >> 4) != (firstZ >> 4);
+                        columns++;
+                        yield 64;
+                    }
+                    case "getBlockAt" -> {
+                        int x = (int) args[0], y = (int) args[1], z = (int) args[2];
+                        neighborRead |= (x >> 4) != (firstX >> 4) || (z >> 4) != (firstZ >> 4);
+                        Material material = y == 64 ? (allWater || (x == firstX && z == firstZ) ? Material.WATER : Material.STONE) : Material.AIR;
+                        yield Proxy.newProxyInstance(Block.class.getClassLoader(), new Class<?>[]{Block.class},
+                                (p, m, a) -> m.getName().equals("getType") ? material : null);
+                    }
+                    case "equals" -> proxy == args[0];
+                    case "hashCode" -> System.identityHashCode(proxy);
+                    default -> null;
+                };
+            });
+        }
+    }
+
     private static final class Column {
         final int min, max;
         final Map<Integer, Material> blocks = new HashMap<>();

@@ -64,6 +64,7 @@ find smoke -name '*.java' >target/smoke-sources.txt
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.rank.RankDisplayTest
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.RtpGuiTest
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.rtp.RtpColumnSearchTest
+"$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.rtp.RtpSearchAreaTest
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.LinksCatalogTest
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.CandyAndLinksTest
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.ChristmasStorageTest
@@ -136,6 +137,13 @@ if [[ -n "${PAPER_API_CLASSPATH:-}" ]]; then
     dev.superseller.veltryx.rank.PaperRankDisplayTest
   "$JAVA_BIN" -cp "$PAPER_API_CLASSPATH:$PAPER_API_OUT:$PAPER_SMOKE_OUT:src/main/resources" \
     dev.superseller.veltryx.smoke.PaperRtpGuiTest
+  # Compile, but never start, the opt-in destructive live-server probe.
+  # Running it requires a disposable Paper server; see paper-live-smoke/README.md.
+  LIVE_OUT="target/paper-live-smoke-classes"
+  rm -rf "$LIVE_OUT"; mkdir -p "$LIVE_OUT"
+  find paper-live-smoke -name '*.java' >target/paper-live-smoke-sources.txt
+  "$JAVA_BIN" -jar "$ECJ" -nowarn --release 25 -encoding UTF-8 \
+    -cp "$PAPER_API_CLASSPATH:$PAPER_API_OUT" -d "$LIVE_OUT" @target/paper-live-smoke-sources.txt
 fi
 # Optional actual-NMS integration. Supply the unpacked 26.3 Paper server jar
 # and its libraries, not the Paperclip launcher. This does not start a server.

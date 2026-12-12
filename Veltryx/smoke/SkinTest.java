@@ -51,15 +51,65 @@ public final class SkinTest {
         SkinCommands command = new SkinCommands(service, messages);
         Viewer alice = new Viewer("Alice", false), operator = new Viewer("Operator", true), bob = new Viewer("Bob", false);
         Bukkit.testOnlinePlayers = List.of(alice.player, operator.player, bob.player);
-        check("bundled definitions and display-name lookup", service.catalog().entries().size() == 2
+        check("bundled catalog has Theo, not the shard-shop item", service.catalog().entries().size() == 1
                 && service.catalog().find("Theo Trident").id().equals("theo_trident")
-                && service.catalog().find("SHARD_TRIDENT").id().equals("shard_trident"));
-        String defaults = Files.readString(cfg);
-        check("neither bundled skin has an automatic rank grant", service.catalog().entries().stream().allMatch(e -> e.ranks().isEmpty()));
+                && service.catalog().find("shard_trident") == null && service.catalog().find("Shard Trident") == null);
+        String bundled = Files.readString(cfg);
+        String defaults = bundled + """
+                  custom_trident:
+                    name: "Custom Trident"
+                    material: TRIDENT
+                    model: "example:custom_trident"
+                    ranks: ""
+                """;
+        Files.writeString(cfg, defaults); service.reload();
+        check("unrelated custom skins and display-name lookup still work", service.catalog().entries().size() == 2
+                && service.catalog().find("CUSTOM_TRIDENT").id().equals("custom_trident"));
+
+        // Existing files and ownership records from the earlier bundled catalog
+        // must remain untouched, but neither the shop ID nor its model aliases
+        // may be equipped, granted or exposed in the skin GUI.
+        String oldShopConfig = defaults + """
+                  SHARD_TRIDENT:
+                    name: "Shard Trident"
+                    material: TRIDENT
+                    model: "veltryx:shard_trident"
+                    ranks: "MODERATOR"
+                  old_shard_alias:
+                    name: "Custom Trident"
+                    material: TRIDENT
+                    model: "veltryx:shard_trident"
+                    ranks: "MODERATOR"
+                """;
+        Files.writeString(cfg, oldShopConfig);
+        String oldGrants = bob.id + "=old_shard_alias,shard_trident\n";
+        Files.writeString(root.resolve("skins.properties"), oldGrants, StandardCharsets.ISO_8859_1);
+        grants.load();
+        check("legacy ownership file loads successfully", grants.available());
+        eq("storage rejects new direct shop-item grants", grants.grant(alice.id, "shard_trident"), SkinOwnershipStore.Result.UNAVAILABLE);
+        service.reload();
+        check("legacy shop definitions ignored without damaging custom skins or rewriting file", Files.readString(cfg).equals(oldShopConfig)
+                && service.catalog().entries().size() == 2 && service.catalog().find("custom_trident") != null
+                && service.catalog().find("Shard Trident") == null && service.catalog().find("old_shard_alias") == null);
+        check("old ownership data is retained but does not grant a skin", grants.owns(bob.id, "shard_trident")
+                && grants.owns(bob.id, "old_shard_alias") && service.availableTo(bob.id).isEmpty()
+                && Files.readString(root.resolve("skins.properties"), StandardCharsets.ISO_8859_1).equals(oldGrants));
+        eq("legacy shop ID cannot be equipped", service.apply(bob.player, "shard_trident"), SkinService.Result.UNKNOWN);
+        eq("legacy shop-model alias cannot be equipped", service.apply(bob.player, "old_shard_alias"), SkinService.Result.UNKNOWN);
+        var synthetic = new SkinCatalog.Entry("fake_alias", "Fake alias", Material.TRIDENT,
+                ShardItems.SHARD_TRIDENT_MODEL, List.of("MODERATOR"));
+        eq("a synthetic shop-model entry cannot bypass the catalog", service.entitlement(bob.id, synthetic), SkinService.Result.UNKNOWN);
+        run(command, operator, "skin", "give", "Alice", "shard_trident");
+        run(command, operator, "skin", "give", "Alice", "old_shard_alias");
+        check("operator cannot issue new shop-item skin grants", !grants.owns(alice.id, "shard_trident") && !grants.owns(alice.id, "old_shard_alias"));
+        check("shop ID and alias are not offered by grant completion", command.onTabComplete(operator.player, null, "skin", new String[]{"give", "Alice", ""}).stream()
+                .noneMatch(id -> id.equals("shard_trident") || id.equals("old_shard_alias")));
+        Files.writeString(cfg, defaults); service.reload();
+        check("bundled and custom skin have no default rank grant", service.catalog().entries().stream().allMatch(e -> e.ranks().isEmpty()));
         ranks.set(bob.id, Rank.OG, RankStore.PERMANENT);
         check("OG alone receives no skins", service.availableTo(bob.id).isEmpty());
         eq("OG alone does not own Theo", service.apply(bob.player, "theo_trident"), SkinService.Result.NOT_OWNED);
-        eq("OG alone does not own the shard appearance", service.apply(bob.player, "shard_trident"), SkinService.Result.NOT_OWNED);
+        eq("OG alone does not own the custom skin", service.apply(bob.player, "custom_trident"), SkinService.Result.NOT_OWNED);
         run(command, bob, "skins");
         check("OG player's GUI has no unlocked skin", bob.top.getItem(0) == null && bob.top.getItem(22) != null);
 
@@ -70,30 +120,30 @@ public final class SkinTest {
         check("legacy config remains unchanged", Files.readString(cfg).equals(legacyConfig));
         check("legacy OG entries do not unlock skins", service.availableTo(bob.id).isEmpty()
                 && service.entitlement(bob.id, service.catalog().find("theo_trident")) == SkinService.Result.NOT_OWNED
-                && service.entitlement(bob.id, service.catalog().find("shard_trident")) == SkinService.Result.NOT_OWNED);
+                && service.entitlement(bob.id, service.catalog().find("custom_trident")) == SkinService.Result.NOT_OWNED);
         Files.writeString(cfg, defaults.replace("ranks: \"\"", "ranks: \"OG,MODERATOR\"")); service.reload();
         ranks.set(bob.id, Rank.MODERATOR, RankStore.PERMANENT);
         check("another configured rank can still grant skins to an OG", service.availableTo(bob.id).size() == 2);
         ranks.remove(bob.id, "OG");
         eq("another rank cannot bypass Theo's OG restriction", service.entitlement(bob.id, service.catalog().find("theo_trident")), SkinService.Result.OG_ONLY);
-        eq("another rank still grants a normal skin", service.entitlement(bob.id, service.catalog().find("shard_trident")), SkinService.Result.APPLIED);
+        eq("another rank still grants a normal skin", service.entitlement(bob.id, service.catalog().find("custom_trident")), SkinService.Result.APPLIED);
         ranks.remove(bob.id, "MODERATOR");
         Files.writeString(cfg, defaults); service.reload();
 
-        eq("unowned shard skin rejected", service.apply(alice.player, "shard_trident"), SkinService.Result.NOT_OWNED);
+        eq("unowned custom skin rejected", service.apply(alice.player, "custom_trident"), SkinService.Result.NOT_OWNED);
         eq("Theo restricted before OG even without a grant", service.apply(alice.player, "theo_trident"), SkinService.Result.OG_ONLY);
-        run(command, alice, "skin", "give", "Alice", "shard_trident");
-        check("non-op with permission cannot grant", !grants.owns(alice.id, "shard_trident"));
+        run(command, alice, "skin", "give", "Alice", "custom_trident");
+        check("non-op with permission cannot grant", !grants.owns(alice.id, "custom_trident"));
         check("operator and recipient both have the default rank", ranks.view(operator.id).rank().equals(Rank.PLAYER)
                 && ranks.view(alice.id).rank().equals(Rank.PLAYER));
         run(command, operator, "skin", "give", "Alice", "theo_trident");
         check("OP can give Theo to a player without any assigned rank", grants.owns(alice.id, "theo_trident")
                 && service.availableTo(alice.id).stream().anyMatch(e -> e.id().equals("theo_trident")));
-        run(command, operator, "skin", "give", "Alice", "Shard", "Trident");
-        check("OP can grant by display name", grants.owns(alice.id, "shard_trident"));
+        run(command, operator, "skin", "give", "Alice", "Custom", "Trident");
+        check("OP can grant by display name", grants.owns(alice.id, "custom_trident"));
         SkinOwnershipStore restarted = new SkinOwnershipStore(root.resolve("skins.properties"), plugin.log); restarted.load();
-        check("direct grants survive restart", restarted.owns(alice.id, "shard_trident") && restarted.owns(alice.id, "theo_trident"));
-        eq("requires a matching held item", service.apply(alice.player, "shard_trident"), SkinService.Result.WRONG_ITEM);
+        check("direct grants survive restart", restarted.owns(alice.id, "custom_trident") && restarted.owns(alice.id, "theo_trident"));
+        eq("requires a matching held item", service.apply(alice.player, "custom_trident"), SkinService.Result.WRONG_ITEM);
 
         ShardItems shard = new ShardItems(plugin);
         ItemStack item = shard.create(new ShardCatalog().byId("shard_trident"), 0);
@@ -134,8 +184,8 @@ public final class SkinTest {
         ranks.set(alice.id, Rank.CONTRIBUTOR, RankStore.PERMANENT);
         ranks.set(alice.id, Rank.MODERATOR, RankStore.PERMANENT);
         ranks.set(alice.id, Rank.OG, 2);
-        run(command, alice, "skin", "equip", "shard_trident");
-        eq("no cooldown and another owned model may be applied immediately", after.getItemMeta().getItemModel(), ShardItems.SHARD_TRIDENT_MODEL);
+        run(command, alice, "skin", "equip", "custom_trident");
+        eq("no cooldown and another owned model may be applied immediately", after.getItemMeta().getItemModel(), NamespacedKey.fromString("example:custom_trident"));
         run(command, alice, "skin", "equip", "theo_trident");
         clock.addAndGet(2_000L);
         eq("direct Theo grant remains usable after OG expires", service.apply(alice.player, "theo_trident"), SkinService.Result.APPLIED);
@@ -187,19 +237,19 @@ public final class SkinTest {
         scheduler.next.remove(0).run();
         eq("old GUI cannot apply a redefined skin", after.getItemMeta().getItemModel(), ShardItems.SHARD_TRIDENT_MODEL);
         Click staleGrant = new Click(alice, alice.player, 1, ClickType.LEFT); command.onClick(staleGrant);
-        eq("direct grant revoked before queued click", grants.revoke(alice.id, "shard_trident"), SkinOwnershipStore.Result.SAVED);
+        eq("direct grant revoked before queued click", grants.revoke(alice.id, "custom_trident"), SkinOwnershipStore.Result.SAVED);
         var beforeRevokedClick = after.getItemMeta(); beforeRevokedClick.setItemModel(SkinCatalog.THEO_MODEL); after.setItemMeta(beforeRevokedClick);
         scheduler.next.remove(0).run();
         eq("queued GUI cannot bypass grant revocation", after.getItemMeta().getItemModel(), SkinCatalog.THEO_MODEL);
-        eq("direct grant restored for subsequent checks", grants.grant(alice.id, "shard_trident"), SkinOwnershipStore.Result.SAVED);
+        eq("direct grant restored for subsequent checks", grants.grant(alice.id, "custom_trident"), SkinOwnershipStore.Result.SAVED);
         Files.writeString(cfg, "skins:\n  bad:\n    material: STONE\n    model: 'bad model'\n"); service.reload();
         check("invalid catalog keeps last valid snapshot", service.catalog().find("Renamed Theo") != null);
         Files.writeString(cfg, original.replace("ranks: \"\"", "ranks: \"MODERATOR\"")); service.reload();
-        run(command, operator, "skin", "revoke", "Alice", "shard_trident");
-        check("rank-configured skin still available after direct revoke", !grants.owns(alice.id, "shard_trident")
-                && service.entitlement(alice.id, service.catalog().find("shard_trident")) == SkinService.Result.APPLIED);
+        run(command, operator, "skin", "revoke", "Alice", "custom_trident");
+        check("rank-configured skin still available after direct revoke", !grants.owns(alice.id, "custom_trident")
+                && service.entitlement(alice.id, service.catalog().find("custom_trident")) == SkinService.Result.APPLIED);
         ranks.remove(alice.id, "MODERATOR");
-        eq("rank skin stops being applicable immediately on removal", service.apply(alice.player, "shard_trident"), SkinService.Result.NOT_OWNED);
+        eq("rank skin stops being applicable immediately on removal", service.apply(alice.player, "custom_trident"), SkinService.Result.NOT_OWNED);
         // Rank-based access to a Theo alias still needs OG, but a direct grant does not.
         Files.writeString(cfg, "skins:\n  alias:\n    name: Alias\n    material: TRIDENT\n    model: 'veltryx:theo_trident'\n    ranks: 'CONTRIBUTOR'\n"); service.reload();
         ranks.remove(alice.id, "OG");
@@ -224,11 +274,11 @@ public final class SkinTest {
         var pool = Executors.newFixedThreadPool(6); CountDownLatch start = new CountDownLatch(1);
         try {
             List<Future<SkinOwnershipStore.Result>> writes = new ArrayList<>();
-            for (UUID id : ids) writes.add(pool.submit(() -> { start.await(); return store.grant(id, "shard_trident"); }));
+            for (UUID id : ids) writes.add(pool.submit(() -> { start.await(); return store.grant(id, "custom_trident"); }));
             start.countDown(); for (var write : writes) eq("concurrent grant saved", write.get(30, TimeUnit.SECONDS), SkinOwnershipStore.Result.SAVED);
         } finally { pool.shutdownNow(); }
         SkinOwnershipStore read = new SkinOwnershipStore(file, log); read.load();
-        for (UUID id : ids) check("concurrent grant survives restart", read.owns(id, "shard_trident"));
+        for (UUID id : ids) check("concurrent grant survives restart", read.owns(id, "custom_trident"));
         UUID first = ids.get(0); Path backup = root.resolve("grants-backup"); Files.move(file, backup); Files.createDirectory(file);
         eq("failed save reported", store.grant(first, "other"), SkinOwnershipStore.Result.UNAVAILABLE);
         check("failed save did not publish grant", !store.owns(first, "other"));

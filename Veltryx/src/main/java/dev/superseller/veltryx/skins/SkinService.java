@@ -28,6 +28,9 @@ public final class SkinService {
     public synchronized void reload() {
         try {
             catalog = SkinCatalog.load(file);
+            if (catalog.ignoredShopEntries() > 0) {
+                logger.warning("Ignoring Shard Trident definitions in skins.yml: it is a shard-shop item, not a skin. The file and old grants were not changed.");
+            }
             if (catalog.entries().stream().anyMatch(entry -> entry.ranks().stream().anyMatch("OG"::equalsIgnoreCase))) {
                 logger.warning("OG entries in skins.yml no longer grant skins automatically; use a direct grant or another rank.");
             }
@@ -40,7 +43,7 @@ public final class SkinService {
     public boolean hasOg(UUID player) { return ranks.hasRank(player, "OG"); }
     public Result entitlement(UUID player, SkinCatalog.Entry entry) {
         if (!ownership.available()) return Result.UNAVAILABLE;
-        if (entry == null) return Result.UNKNOWN;
+        if (entry == null || SkinCatalog.isShopTrident(entry.id(), entry.model())) return Result.UNKNOWN;
         // Direct grants work for every player regardless of rank, including
         // Theo and aliases of its model. Rank-based access remains separate.
         if (ownership.owns(player, entry.id())) return Result.APPLIED;

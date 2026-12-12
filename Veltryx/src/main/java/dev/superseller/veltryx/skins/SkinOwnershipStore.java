@@ -69,7 +69,9 @@ public final class SkinOwnershipStore {
 
     private Result change(UUID player, String id, boolean grant) {
         Objects.requireNonNull(player);
-        if (!readable || !SkinCatalog.validId(id)) return Result.UNAVAILABLE;
+        // Keep old shop-item IDs readable on disk, but never create a new
+        // direct skin grant for the reserved Shard Trident item.
+        if (!readable || !SkinCatalog.validId(id) || (grant && SkinCatalog.isShopTrident(id, null))) return Result.UNAVAILABLE;
         Set<String> current = owned.getOrDefault(player, Set.of());
         if (grant && current.contains(id)) return Result.ALREADY_OWNED;
         if (!grant && !current.contains(id)) return Result.NOT_OWNED;
