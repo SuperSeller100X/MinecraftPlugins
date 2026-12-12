@@ -174,14 +174,16 @@ if [[ -n "${NMS_SERVER_CLASSPATH:-}" ]]; then
     -cp "$NMS_SERVER_CLASSPATH:$PAPER_API_OUT" -d "$NMS_LIVE_OUT" @target/nms-live-smoke-sources.txt
 fi
 
-VERSION="vx-0.8-beta"
-echo "==> assembling test-only target/${VERSION}.jar"
+# Keep the plugin's displayed version separate from the branded jar name.
+VERSION="0.8.1"
+JAR_NAME="vx-${VERSION}"
+echo "==> assembling test-only target/${JAR_NAME}.jar"
 rm -rf target/jar
-rm -f "target/${VERSION}.jar"
+rm -f "target/${JAR_NAME}.jar"
 mkdir -p target/jar
 cp -r "$OUT"/dev target/jar/
 cp src/main/resources/*.yml src/main/resources/*.txt target/jar/
 sed -i.bak "s/\\\${project.version}/${VERSION}/" target/jar/plugin.yml && rm -f target/jar/plugin.yml.bak
-(cd target/jar && zip -qr "../${VERSION}.jar" .)
+(cd target/jar && zip -qr "../${JAR_NAME}.jar" .)
 
-echo "OK: target/${VERSION}.jar (test-only; do not deploy: stub ABI and no shaded SQLite)"
+echo "OK: target/${JAR_NAME}.jar (test-only; do not deploy: stub ABI and no shaded SQLite)"

@@ -3,10 +3,9 @@
 
 The sandbox this runs in has no JDK and no access to Maven Central, so the real
 `mvn clean verify` happens in CI. These checks cover the class of bug a compiler
-cannot see: a message key, config path, command registration or permission
-referenced from Java that does not exist in the shipped resource files (and
-placeholders passed to messages that the template does not declare, and
-missing placeholders in literal call sites).
+cannot see: inconsistent plugin versions/artifact paths, or a message key,
+config path, command registration or permission referenced from Java that does
+not exist in the shipped resources (and mismatched message placeholders).
 
 Self-contained: no third-party modules required (this file ships its own small
 YAML-subset parser because PyYAML is not guaranteed to be installed).
@@ -17,6 +16,7 @@ from __future__ import annotations
 
 import re
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -96,6 +96,25 @@ plugin_yaml = parse_yaml_keys(plugin_text)
 
 config_text = (RES / "config.yml").read_text()
 config_keys = parse_yaml_keys(config_text)
+
+# ------------------------------------------------------- version and artifact
+
+pom = ET.parse(ROOT / "pom.xml").getroot()
+ns = {"m": "http://maven.apache.org/POM/4.0.0"}
+version = pom.findtext("m:version", namespaces=ns)
+final_name = pom.findtext("m:build/m:finalName", namespaces=ns)
+build_text = (ROOT / "build.sh").read_text()
+build_version = re.search(r'^VERSION="([^"\n]+)"$', build_text, flags=re.MULTILINE)
+if not version or not build_version or build_version.group(1) != version:
+    fail("pom.xml and build.sh must use the same plugin version")
+if plugin_yaml.get("version", "").strip("\"'") != "${project.version}":
+    fail("plugin.yml must filter the Maven project version")
+build_jar = re.search(r'^JAR_NAME="vx-\$\{VERSION\}"$', build_text, flags=re.MULTILINE)
+if final_name != "vx-${project.version}" or not build_jar:
+    fail("Maven and the offline build must use the same vx- jar name")
+workflow = (ROOT / ".github/workflows/build.yml").read_text()
+if version and f"path: Veltryx/target/vx-{version}.jar" not in workflow:
+    fail("the workflow artifact path must match the project version")
 
 # ------------------------------------------------------- message key usage
 

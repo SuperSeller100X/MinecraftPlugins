@@ -3,7 +3,7 @@
 **Use only isolated, disposable offline-mode servers and fresh world data.**
 These probes change world/player data and shut the server down. Never install
 one on a production server. Use a real-Paper-built Veltryx plugin, not the
-stub-compiled `target/vx-0.8-beta.jar` produced by `build.sh`.
+stub-compiled `target/vx-0.8.1.jar` produced by `build.sh`.
 
 ## RTP and shop (proxy players)
 

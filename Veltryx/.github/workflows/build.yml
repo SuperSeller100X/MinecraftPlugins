@@ -52,5 +52,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Veltryx
-          path: Veltryx/target/vx-0.8-beta.jar
+          path: Veltryx/target/vx-0.8.1.jar
           if-no-files-found: error

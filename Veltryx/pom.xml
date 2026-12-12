@@ -6,7 +6,7 @@
 
     <groupId>dev.superseller</groupId>
     <artifactId>Veltryx</artifactId>
-    <version>vx-0.8-beta</version>
+    <version>0.8.1</version>
     <packaging>jar</packaging>
 
     <name>Veltryx</name>
@@ -48,8 +48,8 @@
     </dependencies>
 
     <build>
-        <!-- The jar is named exactly the version: vx-0.8-beta.jar -->
-        <finalName>${project.version}</finalName>
+        <!-- Keep the vx- filename prefix separate from the plugin version. -->
+        <finalName>vx-${project.version}</finalName>
         <resources>
             <resource>
                 <directory>src/main/resources</directory>
