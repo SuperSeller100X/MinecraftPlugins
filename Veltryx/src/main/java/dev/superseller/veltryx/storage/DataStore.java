@@ -75,6 +75,12 @@ public interface DataStore {
     Profile getProfile(UUID uuid);
 
     /**
+     * Most recently seen profile with this case-insensitive last-known name,
+     * or {@code null}. Uses the local profile cache, never a network lookup.
+     */
+    Profile findProfileByName(String name);
+
+    /**
      * Creates or updates a player profile.
      *
      * @param now            current epoch millis

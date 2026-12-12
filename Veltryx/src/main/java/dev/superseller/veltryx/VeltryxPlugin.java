@@ -460,6 +460,8 @@ public final class VeltryxPlugin extends JavaPlugin {
         EcoCommand ecoCommand = new EcoCommand(economy, messages, config);
         bind("eco", ecoCommand, ecoCommand);
         bind("balance", ecoCommand, ecoCommand);
+        var statsCommand = new dev.superseller.veltryx.stats.StatsCommand(statsService, economy, shardService, store, messages);
+        bind("stats", statsCommand, statsCommand);
         bind("pay", ecoCommand, ecoCommand);
         bind("baltop", ecoCommand, ecoCommand);
         SellCommand sellCommand = new SellCommand(sellGui, messages);

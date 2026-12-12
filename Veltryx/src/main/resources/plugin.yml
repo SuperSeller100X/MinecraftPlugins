@@ -28,6 +28,10 @@ commands:
     description: View your balance or another player's balance.
     usage: /<command> [player]
     aliases: [bal, money]
+  stats:
+    description: View your stats or another player's stats.
+    usage: /<command> [player]
+    permission: veltryx.stats
   pay:
     description: Send money to an online player.
     usage: /<command> <player> <amount>
@@ -203,6 +207,7 @@ permissions:
     default: op
     children:
       veltryx.eco.*: true
+      veltryx.stats: true
       veltryx.sell: true
       veltryx.adventcalendar: true
       veltryx.collectibles: true
@@ -245,6 +250,9 @@ permissions:
     default: false
   veltryx.sell:
     description: Use the /sell GUI to sell items.
+    default: true
+  veltryx.stats:
+    description: View your own and other players' stats, including money and shards.
     default: true
   veltryx.adventcalendar:
     description: Open the Advent calendar and claim available rewards.

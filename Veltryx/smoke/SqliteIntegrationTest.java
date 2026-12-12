@@ -35,6 +35,7 @@ public final class SqliteIntegrationTest {
         try {
             run(dir.resolve("old.db"));
             testBountyTransactions(dir.resolve("bounty.db"));
+            testStatsProfiles(dir.resolve("stats.db"));
             testHighValueSale(dir.resolve("high-value-sale.db"));
             testAdventTransactions(dir.resolve("advent.db"));
             testAdventRollbackFailure(dir.resolve("advent-rollback.db"));
@@ -46,6 +47,30 @@ public final class SqliteIntegrationTest {
         System.out.println("SQLite integration: "+passed+" passed, "+failed+" failed.");
         if(failed>0)System.exit(1);
     }
+    private static void testStatsProfiles(Path file) {
+        Logger log=Logger.getLogger("sqlite-stats-test"); log.setLevel(java.util.logging.Level.OFF);
+        UUID older=UUID.randomUUID(), newer=UUID.randomUUID();
+        SqliteDataStore store=new SqliteDataStore(file.toFile(),log); store.load();
+        store.upsertProfile(older,"Alex",1_000L,3_600_000L,true);
+        store.upsertProfile(newer,"aLEX",2_000L,120_000L,true);
+        eq("SQLite case-insensitive name lookup selects latest",store.findProfileByName("alex").uuid(),newer);
+        store.upsertProfile(newer,"Blake",3_000L,0L,true);
+        eq("SQLite renamed player does not shadow old name",store.findProfileByName("ALEX").uuid(),older);
+        eq("SQLite unknown profile is not fabricated",store.findProfileByName("Nobody"),null);
+        store.setBalanceExact(older,"Alex",Money.parseExact("12345678901234567890.75"));
+        store.setShards(older,12_345L); store.setDeaths(older,67L); store.setKills(older,89L);
+        store.close();
+        SqliteDataStore restarted=new SqliteDataStore(file.toFile(),log); restarted.load();
+        eq("SQLite offline name survives restart",restarted.findProfileByName("aLeX").uuid(),older);
+        eq("SQLite playtime survives restart",restarted.getProfile(older).playtimeMs(),3_600_000L);
+        eq("SQLite stats money stays exact",restarted.getBalanceExact(older),Money.parseExact("12345678901234567890.75"));
+        eq("SQLite stats shards survive restart",restarted.shards(older),12_345L);
+        eq("SQLite stats deaths survive restart",restarted.deaths(older),67L);
+        eq("SQLite stats kills survive restart",restarted.kills(older),89L);
+        eq("SQLite renamed profile survives restart",restarted.findProfileByName("blake").uuid(),newer);
+        restarted.close();
+    }
+
     private static void testBountyTransactions(Path file) throws Exception {
         String url="jdbc:sqlite:"+file.toAbsolutePath();
         Logger log=Logger.getLogger("sqlite-bounty-test");log.setLevel(java.util.logging.Level.OFF);

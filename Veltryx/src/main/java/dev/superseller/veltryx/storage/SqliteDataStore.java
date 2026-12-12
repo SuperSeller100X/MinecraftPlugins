@@ -484,6 +484,13 @@ public final class SqliteDataStore implements DataStore {
     }
 
     @Override
+    public Profile findProfileByName(String name) {
+        return profiles.values().stream()
+                .filter(profile -> profile.name() != null && profile.name().equalsIgnoreCase(name))
+                .max(Comparator.comparingLong(Profile::lastSeen).thenComparing(Profile::uuid)).orElse(null);
+    }
+
+    @Override
     public void upsertProfile(UUID uuid, String name, long now, long sessionMillis, boolean joined) {
         Profile existing = profiles.get(uuid);
         Profile updated;

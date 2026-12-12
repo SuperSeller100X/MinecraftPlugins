@@ -62,6 +62,10 @@ rules.save-failed-de: "<red>Deine Zustimmung konnte nicht gespeichert werden. Bi
 rules.save-failed-en: "<red>Your agreement could not be saved. Please contact server staff; you cannot play yet.</red>"
 rules.usage: "<yellow>/rules [de|en|agree]</yellow>"
 
+# ---------------------------------------------------------------- stats
+stats.usage: "<yellow>Use <white>{command} [player]</white>. Console must specify a player.</yellow>"
+stats.display: "<dark_gray>━━━</dark_gray> <gradient:#6dd5fa:#bd77ff><bold>{player}'s stats</bold></gradient> <dark_gray>━━━</dark_gray>\n<green>◆</green> <gray>Money:</gray> <white>{money}</white>\n<light_purple>✦</light_purple> <gray>Shards:</gray> <white>{shards}</white>\n<yellow>⏱</yellow> <gray>Playtime:</gray> <white>{playtime}</white>\n<gold>☠</gold> <gray>Deaths:</gray> <white>{deaths}</white>\n<red>⚔</red> <gray>Kills (PvP):</gray> <white>{kills}</white>"
+
 # --------------------------------------------------------------- economy
 economy.starting-balance: "<green>Welcome! You received a starting balance of <white>{amount}</white>.</green>"
 economy.balance-self: "<aqua>Balance:</aqua> <green>{amount}</green>"

@@ -457,6 +457,22 @@ upgrade to confirmation on by default.
 
 ### 📊 Stats display
 
+`/stats` shows your money, shards, playtime, deaths and PvP kills; use
+`/stats <player>` to view another online player or a previously recorded
+player while offline. Everyone has `veltryx.stats` by default, including
+access to other players' shard balances. Hidden online players are omitted
+from name suggestions and cannot be queried by viewers who cannot see them.
+Console must supply a player name. Offline names come from Veltryx's locally
+stored profiles, not a remote name lookup; if a name was reused, the most
+recently seen matching profile is selected. Messages can be customized in
+`messages.yml`. If another plugin owns `/stats`, use `/veltryx:stats`.
+
+The command uses the same balances and Veltryx-tracked stats as the sidebar,
+including the current online session. Kills count player-versus-player kills;
+deaths count all deaths. These are Veltryx's records since tracking began,
+not imported lifetime vanilla statistics. `/stats` works even if scoreboards
+are disabled or unavailable.
+
 The sidebar shows cash, shards, deaths, kills, and playtime without visible
 ordering numbers. Money and shard changes schedule a refresh on the next
 player tick; death/kill changes refresh affected displays. Playtime uses the
@@ -916,6 +932,7 @@ between players (`/shard pay`) or given by staff (`/shard give`).
 | `/rank` · `/rank set <player> <rank> [time]` · `/rank remove <player> <rank>` | none / operator status | all players / op |
 | `/skins` · `/skin equip <skin>` · `/skin give\|revoke <player> <skin>` | `veltryx.skins` / operator status for grants | true / op |
 | `/eco` · `/bal` · `/balance` · `/money` · `/pay` · `/baltop` | `veltryx.eco.balance` / `.pay` / `.top` / `.admin` | true / op |
+| `/stats` [player] | `veltryx.stats` | true |
 | `/vote` [list\|id option\|create\|close] | `veltryx.vote`; create/close also require operator status | true / op |
 | `/tpa` · `/tpahere` · `/tphere` · `/tpaccept` | `veltryx.tpa` | true |
 | `/tp <player>` | `veltryx.tp` | op |
