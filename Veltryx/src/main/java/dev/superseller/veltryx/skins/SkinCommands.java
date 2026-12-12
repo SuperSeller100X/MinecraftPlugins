@@ -69,9 +69,6 @@ public final class SkinCommands implements CommandExecutor, TabCompleter, Listen
         if (entry == null) { messages.send(sender, "skins.unknown"); return true; }
         OfflinePlayer target = Players.offline(args[1]);
         if (target == null) { messages.send(sender, "general.player-not-found", Map.of("input", args[1])); return true; }
-        if (give && entry.ogOnly() && !skins.hasOg(target.getUniqueId())) {
-            messages.send(sender, "skins.og-only"); return true;
-        }
         SkinOwnershipStore.Result result = give ? skins.ownership().grant(target.getUniqueId(), entry.id())
                 : skins.ownership().revoke(target.getUniqueId(), entry.id());
         Map<String, String> values = Map.of("player", Players.name(target, args[1]), "skin", entry.name());

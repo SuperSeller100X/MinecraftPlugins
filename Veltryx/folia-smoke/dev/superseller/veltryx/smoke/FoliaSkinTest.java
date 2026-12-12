@@ -45,7 +45,10 @@ public final class FoliaSkinTest {
                     && SkinCatalog.THEO_MODEL.equals(b.inv.item.getItemMeta().getItemModel()));
             check("no cross-region player access",a.wrongOwner==0 && b.wrongOwner==0);
             with(a.id,()->command.onClick(new Click(a)));ranks.remove(a.id,"OG");a.region.drain();
-            check("queued application rechecks rank",!ranks.hasRank(a.id,"OG") && a.messages.get(a.messages.size()-1).contains("OG rank"));
+            check("direct grant still works when OG is removed before the queued click",!ranks.hasRank(a.id,"OG")
+                    && a.messages.get(a.messages.size()-1).contains("Applied"));
+            with(a.id,()->command.onClick(new Click(a)));grants.revoke(a.id,"theo_trident");a.region.drain();
+            check("queued click still rechecks direct grant revocation",a.messages.get(a.messages.size()-1).contains("direct grant"));
             with(b.id,()->command.onClick(new Click(b)));b.region.drain();
             check("repeated application has no cooldown",b.messages.get(b.messages.size()-1).contains("Applied"));
             with(b.id,()->command.onClick(new Click(b)));b.region.retireNext();

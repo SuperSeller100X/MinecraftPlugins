@@ -6,8 +6,8 @@
 # /skin give <player> <skin_id> and /skin revoke <player> <skin_id>.
 # A skin never gives a player the item: it changes the model on a matching
 # item already held in the main hand. The resource pack must contain the model.
-# Theo Trident and aliases always require OG as well as a direct grant or a
-# separate configured rank grant.
+# A direct grant lets any player use a skin, including Theo Trident and its
+# aliases, regardless of rank. Rank-based access to Theo additionally needs OG.
 skins:
   theo_trident:
     name: "Theo Trident"

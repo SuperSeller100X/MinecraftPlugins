@@ -84,12 +84,15 @@ public final class SkinTest {
         eq("Theo restricted before OG even without a grant", service.apply(alice.player, "theo_trident"), SkinService.Result.OG_ONLY);
         run(command, alice, "skin", "give", "Alice", "shard_trident");
         check("non-op with permission cannot grant", !grants.owns(alice.id, "shard_trident"));
+        check("operator and recipient both have the default rank", ranks.view(operator.id).rank().equals(Rank.PLAYER)
+                && ranks.view(alice.id).rank().equals(Rank.PLAYER));
         run(command, operator, "skin", "give", "Alice", "theo_trident");
-        check("OP cannot give OG-only skin to non-OG", !grants.owns(alice.id, "theo_trident"));
+        check("OP can give Theo to a player without any assigned rank", grants.owns(alice.id, "theo_trident")
+                && service.availableTo(alice.id).stream().anyMatch(e -> e.id().equals("theo_trident")));
         run(command, operator, "skin", "give", "Alice", "Shard", "Trident");
         check("OP can grant by display name", grants.owns(alice.id, "shard_trident"));
         SkinOwnershipStore restarted = new SkinOwnershipStore(root.resolve("skins.properties"), plugin.log); restarted.load();
-        check("direct grant survives restart", restarted.owns(alice.id, "shard_trident"));
+        check("direct grants survive restart", restarted.owns(alice.id, "shard_trident") && restarted.owns(alice.id, "theo_trident"));
         eq("requires a matching held item", service.apply(alice.player, "shard_trident"), SkinService.Result.WRONG_ITEM);
 
         ShardItems shard = new ShardItems(plugin);
@@ -100,14 +103,11 @@ public final class SkinTest {
         item.setItemMeta(meta); shard.toggleAbility(item); shard.markWarned(item, 1);
         ItemStack before = item.clone();
         alice.inv.setItemInMainHand(item);
-        // Use another skin first so the resulting change is observable.
-        ranks.set(alice.id, Rank.CONTRIBUTOR, RankStore.PERMANENT);
-        ranks.set(alice.id, Rank.MODERATOR, RankStore.PERMANENT);
-        ranks.set(alice.id, Rank.OG, 2);
-        check("OG as third rank does not automatically grant Theo", service.availableTo(alice.id).stream().noneMatch(e -> e.id().equals("theo_trident")));
-        run(command, operator, "skin", "give", "Alice", "theo_trident");
-        check("OP can grant Theo to an OG", grants.owns(alice.id, "theo_trident")
-                && service.availableTo(alice.id).stream().anyMatch(e -> e.id().equals("theo_trident")));
+        // Direct ownership must not depend on rank storage being available.
+        RankStore unavailableRanks = new RankStore(root.resolve("unavailable-ranks.properties"), plugin.log);
+        SkinService noRankStore = new SkinService(cfg, grants, unavailableRanks, plugin.log); noRankStore.reload();
+        eq("direct Theo grant does not require rank storage", noRankStore.entitlement(alice.id, noRankStore.catalog().find("theo_trident")), SkinService.Result.APPLIED);
+        // Apply Theo before assigning Alice any rank.
         AtomicBoolean protectedWrite = new AtomicBoolean();
         alice.inv.beforeWrite = () -> protectedWrite.set(Thread.holdsLock(service)
                 && Thread.holdsLock(ranks) && Thread.holdsLock(grants));
@@ -121,18 +121,31 @@ public final class SkinTest {
                 && shard.created(after) != null && shard.lifetime(after) != null && shard.warnedBits(after) == 2
                 && !shard.abilityEnabled(after) && after.getEnchantmentLevel(Enchantment.RIPTIDE) == 3);
         eq("already-customized shard trident is not overwritten by migration", shard.upgradeLegacy(after), after);
+        check("direct Theo equip works with no assigned rank", ranks.view(alice.id).rank().equals(Rank.PLAYER)
+                && SkinCatalog.THEO_MODEL.equals(after.getItemMeta().getItemModel()));
+        run(command, alice, "skins");
+        check("rankless player sees directly granted Theo in GUI", alice.top.getItem(0) != null);
+        int unrankedCount = alice.inv.count();
+        Click unrankedClick = new Click(alice, alice.player, 0, ClickType.LEFT); command.onClick(unrankedClick);
+        check("rankless GUI click is scheduled", unrankedClick.isCancelled() && scheduler.next.size() == 1);
+        scheduler.next.remove(0).run();
+        check("rankless GUI applies without giving an item", alice.inv.count() == unrankedCount && alice.inv.addCalls == 0
+                && SkinCatalog.THEO_MODEL.equals(after.getItemMeta().getItemModel()));
+        ranks.set(alice.id, Rank.CONTRIBUTOR, RankStore.PERMANENT);
+        ranks.set(alice.id, Rank.MODERATOR, RankStore.PERMANENT);
+        ranks.set(alice.id, Rank.OG, 2);
         run(command, alice, "skin", "equip", "shard_trident");
         eq("no cooldown and another owned model may be applied immediately", after.getItemMeta().getItemModel(), ShardItems.SHARD_TRIDENT_MODEL);
         run(command, alice, "skin", "equip", "theo_trident");
         clock.addAndGet(2_000L);
-        eq("expired OG removes entitlement independently", service.apply(alice.player, "theo_trident"), SkinService.Result.OG_ONLY);
+        eq("direct Theo grant remains usable after OG expires", service.apply(alice.player, "theo_trident"), SkinService.Result.APPLIED);
         eq("already-applied skin persists after rank expiry", after.getItemMeta().getItemModel(), SkinCatalog.THEO_MODEL);
         check("other simultaneous ranks remain", ranks.hasRank(alice.id, "contributor") && ranks.hasRank(alice.id, "moderator"));
         eq("remove earlier direct Theo grant", grants.revoke(alice.id, "theo_trident"), SkinOwnershipStore.Result.SAVED);
-        eq("forced direct grant cannot bypass OG check", grants.grant(alice.id, "theo_trident"), SkinOwnershipStore.Result.SAVED);
-        eq("direct grant still fails without OG", service.apply(alice.player, "theo_trident"), SkinService.Result.OG_ONLY);
+        eq("revoked Theo grant is no longer available without OG", service.apply(alice.player, "theo_trident"), SkinService.Result.OG_ONLY);
+        eq("direct grant can be restored without OG", grants.grant(alice.id, "theo_trident"), SkinOwnershipStore.Result.SAVED);
+        eq("restored grant immediately works without OG", service.apply(alice.player, "theo_trident"), SkinService.Result.APPLIED);
         ranks.set(alice.id, Rank.OG, RankStore.PERMANENT);
-        eq("regained OG immediately restores access", service.apply(alice.player, "theo_trident"), SkinService.Result.APPLIED);
 
         ItemStack legacy = shard.create(new ShardCatalog().byId("shard_trident"), 0);
         var oldMeta = legacy.getItemMeta(); oldMeta.setItemModel(null); ((Damageable) oldMeta).setDamage(37); legacy.setItemMeta(oldMeta);
@@ -161,11 +174,12 @@ public final class SkinTest {
         scheduler.next.remove(0).run();
         check("GUI applies without delivering an item", alice.inv.count() == beforeCount && alice.inv.addCalls == 0
                 && alice.inv.getItemInMainHand().getItemMeta().getItemModel().equals(SkinCatalog.THEO_MODEL));
-        // Remove rank between click and scheduled application.
+        // A direct grant remains usable if OG is removed before the click runs.
         Click staleRank = new Click(alice, alice.player, 0, ClickType.RIGHT); command.onClick(staleRank);
         ranks.remove(alice.id, "OG"); var mm = after.getItemMeta(); mm.setItemModel(ShardItems.SHARD_TRIDENT_MODEL); after.setItemMeta(mm);
         scheduler.next.remove(0).run();
-        eq("stale GUI cannot bypass rank removal", after.getItemMeta().getItemModel(), ShardItems.SHARD_TRIDENT_MODEL);
+        eq("queued direct grant still works after rank removal", after.getItemMeta().getItemModel(), SkinCatalog.THEO_MODEL);
+        mm = after.getItemMeta(); mm.setItemModel(ShardItems.SHARD_TRIDENT_MODEL); after.setItemMeta(mm);
         ranks.set(alice.id, Rank.OG, RankStore.PERMANENT);
         Click staleConfig = new Click(alice, alice.player, 0, ClickType.LEFT); command.onClick(staleConfig);
         String original = Files.readString(cfg);
@@ -186,10 +200,14 @@ public final class SkinTest {
                 && service.entitlement(alice.id, service.catalog().find("shard_trident")) == SkinService.Result.APPLIED);
         ranks.remove(alice.id, "MODERATOR");
         eq("rank skin stops being applicable immediately on removal", service.apply(alice.player, "shard_trident"), SkinService.Result.NOT_OWNED);
-        // An alias or deliberately permissive rank list cannot bypass Theo's hard restriction.
+        // Rank-based access to a Theo alias still needs OG, but a direct grant does not.
         Files.writeString(cfg, "skins:\n  alias:\n    name: Alias\n    material: TRIDENT\n    model: 'veltryx:theo_trident'\n    ranks: 'CONTRIBUTOR'\n"); service.reload();
         ranks.remove(alice.id, "OG");
-        eq("Theo model alias remains OG-only", service.apply(alice.player, "alias"), SkinService.Result.OG_ONLY);
+        eq("Theo alias rank access still needs OG", service.apply(alice.player, "alias"), SkinService.Result.OG_ONLY);
+        run(command, operator, "skin", "give", "Alice", "alias");
+        eq("directly granted Theo alias works without OG", service.apply(alice.player, "alias"), SkinService.Result.APPLIED);
+        run(command, operator, "skin", "revoke", "Alice", "alias");
+        eq("revoking Theo alias restores rank-based restriction", service.apply(alice.player, "alias"), SkinService.Result.OG_ONLY);
         Path invalid = root.resolve("invalid.yml");
         for (String yaml : List.of("skins:\n  bad:\n    name: Bad\n    material: PAPER\n    model: 'veltryx:christmas_hat'\n",
                 "skins:\n  bad:\n    material: TRIDENT\n    model: 'invalid'\n",

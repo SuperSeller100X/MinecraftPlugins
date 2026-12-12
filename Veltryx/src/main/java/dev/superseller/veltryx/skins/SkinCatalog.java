@@ -25,7 +25,7 @@ public final class SkinCatalog {
     public static final NamespacedKey THEO_MODEL = java.util.Objects.requireNonNull(NamespacedKey.fromString("veltryx:theo_trident"));
     public record Entry(String id, String name, Material material, NamespacedKey model, List<String> ranks) {
         public Entry { ranks = List.copyOf(ranks); }
-        /** This restriction also applies to aliases of the model, not just its default ID. */
+        /** Rank-based access to Theo and its aliases requires OG; direct grants do not. */
         public boolean ogOnly() { return id.equals("theo_trident") || THEO_MODEL.equals(model); }
     }
     private final List<Entry> entries;

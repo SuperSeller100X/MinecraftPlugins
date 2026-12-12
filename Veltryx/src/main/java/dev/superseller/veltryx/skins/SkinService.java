@@ -41,10 +41,12 @@ public final class SkinService {
     public Result entitlement(UUID player, SkinCatalog.Entry entry) {
         if (!ownership.available()) return Result.UNAVAILABLE;
         if (entry == null) return Result.UNKNOWN;
-        if (entry.ogOnly() && !hasOg(player)) return Result.OG_ONLY;
+        // Direct grants work for every player regardless of rank, including
+        // Theo and aliases of its model. Rank-based access remains separate.
         if (ownership.owns(player, entry.id())) return Result.APPLIED;
-        // OG is an eligibility restriction, never an automatic skin grant.
-        // Ignore it even in existing configs without rewriting the owner's file.
+        if (entry.ogOnly() && !hasOg(player)) return Result.OG_ONLY;
+        // OG itself never automatically grants a skin. Ignore it even in
+        // existing configs without rewriting the owner's file.
         for (String rank : entry.ranks()) {
             if (!"OG".equalsIgnoreCase(rank) && ranks.hasRank(player, rank)) return Result.APPLIED;
         }

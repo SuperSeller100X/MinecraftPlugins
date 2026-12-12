@@ -152,13 +152,13 @@ tools, and custom spawners.
   the player holds that rank. Already-applied appearance stays on the item
   after a rank expires, a grant is revoked, or the item is traded. These
   cosmetic ranks do not provide gameplay permissions.
-- **Theo Trident** (`theo_trident`) is not automatically granted by OG. Its use
-  is hard-restricted to players who currently have **OG**, including if
-  directly granted or its model is given another skin ID. By default it must be
-  granted with `/skin give <player> theo_trident`; an operator cannot grant it
-  to a player who lacks OG. A separate configured rank may also grant it to an
-  OG player. Shard Trident likewise has no automatic rank grant by default; its
-  appearance alone does not add shard weapon abilities.
+- **Theo Trident** (`theo_trident`) is not automatically granted by OG. By
+  default an operator grants it with `/skin give <player> theo_trident`; a
+  directly granted Theo skin, including an alias of its model, can be equipped
+  without any rank. Alternatively, a configured non-OG rank can grant it
+  automatically to a player who also holds OG. Shard Trident likewise has no
+  automatic rank grant by default; its appearance alone does not add shard
+  weapon abilities.
 - Host the combined [resource pack](resourcepack/README.md). Both trident
   projects contain their own embedded textures; the pack uses item models
   without changing ordinary vanilla tridents. Held and inventory models use

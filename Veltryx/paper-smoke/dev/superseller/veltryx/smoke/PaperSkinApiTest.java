@@ -58,14 +58,23 @@ public final class PaperSkinApiTest {
                     && service.entitlement(id, theo) == SkinService.Result.APPLIED);
             grants.grant(id, "shard_trident");
             check("direct grant works", service.entitlement(id, shard) == SkinService.Result.APPLIED);
-            ranks.remove(id, "OG");
-            check("direct grant cannot bypass OG requirement", service.entitlement(id, theo) == SkinService.Result.OG_ONLY);
+            ranks.remove(id, "OG"); ranks.remove(id, "CONTRIBUTOR");
+            check("directly granted Theo works without any assigned rank", ranks.view(id).rank().equals(Rank.PLAYER)
+                    && service.entitlement(id, theo) == SkinService.Result.APPLIED);
+            RankStore unavailableRanks = new RankStore(dir.resolve("unavailable.properties"), logger);
+            SkinService noRankStore = new SkinService(config, grants, unavailableRanks, logger);
+            check("direct grant works even if rank storage is unavailable", noRankStore.entitlement(id, theo) == SkinService.Result.APPLIED);
+            ranks.set(id, Rank.CONTRIBUTOR, RankStore.PERMANENT);
             var rankSkin = new SkinCatalog.Entry("shard_trident", "Shard Trident", Material.TRIDENT,
                     shard.model(), java.util.List.of("CONTRIBUTOR", "MODERATOR"));
             grants.revoke(id, "shard_trident");
             check("configured rank grants skin", service.entitlement(id, rankSkin) == SkinService.Result.APPLIED);
             var alias = new SkinCatalog.Entry("alias", "Alias", Material.TRIDENT, theo.model(), java.util.List.of("CONTRIBUTOR"));
-            check("Theo model alias remains OG-only", service.entitlement(id, alias) == SkinService.Result.OG_ONLY);
+            check("rank-based Theo alias requires OG", service.entitlement(id, alias) == SkinService.Result.OG_ONLY);
+            grants.grant(id, "alias");
+            check("direct Theo alias grant does not require OG", service.entitlement(id, alias) == SkinService.Result.APPLIED);
+            grants.revoke(id, "alias");
+            check("revoked Theo alias returns to rank-based restriction", service.entitlement(id, alias) == SkinService.Result.OG_ONLY);
 
             YamlConfiguration yaml = YamlConfiguration.loadConfiguration(Path.of("src/main/resources/messages.yml").toFile());
             Map<String, String> templates = new HashMap<>();

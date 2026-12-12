@@ -27,6 +27,9 @@ shards.totem-saved: "<green>Your Void Totem saved you from the void!</green>"
 spawner.picked-up: "<green>Your {type} spawner and its stored loot were added to your inventory.</green>"
 settings.updated: "<gray>{setting} is now <white>{state}</white>.</gray>"
 
+# Exact default from before direct Theo skin grants became rank-independent.
+skins.og-only: "<red>Theo Trident is only available while you have the OG rank.</red>"
+
 # Exact defaults from before the deposit tray and metadata-safe spawner listings.
 shop.nothing: "<red>Nothing in your inventory can be sold.</red>"
 spawner.market-disabled: "<red>Spawners cannot be traded through the auction house or buy orders; trade them directly to preserve their storage.</red>"

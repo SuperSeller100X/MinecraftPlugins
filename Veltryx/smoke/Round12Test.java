@@ -583,7 +583,7 @@ public final class Round12Test {
             eq("custom marketplace message remains " + key,
                     Messages.mergeTemplates(Map.of(key,newValue),Map.of(key,"server custom"),Map.of(key,oldValue)).get(key),"server custom");
         }
-        for (String key : List.of("shop.nothing", "spawner.market-disabled", "shop.search-prompt", "shop.search-unavailable", "shop.no-sell")) {
+        for (String key : List.of("shop.nothing", "spawner.market-disabled", "shop.search-prompt", "shop.search-unavailable", "shop.no-sell", "skins.og-only")) {
             String oldValue = oldDefaults.getString(key), newValue = currentDefaults.getString(key);
             check("old changed default recorded " + key, oldValue != null && newValue != null && !oldValue.equals(newValue));
             eq("old changed message upgrades " + key,
@@ -597,11 +597,13 @@ public final class Round12Test {
         Path messageDir=dir.resolve("old-search-messages"); Files.createDirectories(messageDir);
         String oldMessages="shop.search-prompt: \"<gray>Type your search in chat (or <white>cancel</white>) — e.g. <white>diamond</white>.</gray>\"\n"
                 + "shop.search-unavailable: \"<red>The sign search could not be opened. Please use the shop categories.</red>\"\n"
+                + "skins.og-only: \"<red>Theo Trident is only available while you have the OG rank.</red>\"\n"
                 + "shop.no-sell: \"Custom translation\"\n";
         Files.writeString(messageDir.resolve("messages.yml"),oldMessages);
         Messages upgraded=new Messages(new FakePlugin(messageDir)); upgraded.reload();
         check("runtime updates unchanged old chat prompt to anvil",((StubComponent)upgraded.render("shop.search-prompt")).content.contains("anvil"));
         check("runtime updates unchanged old sign fallback",!((StubComponent)upgraded.render("shop.search-unavailable")).content.contains("sign search"));
+        check("runtime updates the old Theo rank-only wording",((StubComponent)upgraded.render("skins.og-only")).content.contains("direct grant"));
         eq("runtime preserves customized sell message",((StubComponent)upgraded.render("shop.no-sell")).content,"Custom translation");
         eq("message upgrade leaves user file unchanged",Files.readString(messageDir.resolve("messages.yml")),oldMessages);
         UUID alice = UUID.randomUUID(), bob = UUID.randomUUID();

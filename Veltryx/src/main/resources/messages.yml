@@ -37,7 +37,7 @@ skins.usage: "<yellow>Use /skins, /skin equip skin, or (operators) /skin give|re
 skins.unknown: "<red>Unknown skin. Ask an operator to check skins.yml.</red>"
 skins.unavailable: "<red>Skins are unavailable or could not be saved. Ask an operator to check the server log.</red>"
 skins.not-owned: "<red>You do not own or currently have access to that skin.</red>"
-skins.og-only: "<red>Theo Trident is only available while you have the OG rank.</red>"
+skins.og-only: "<red>Theo Trident needs a direct grant, or OG plus a configured rank grant.</red>"
 skins.wrong-item: "<red>Hold a matching {material} in your main hand first.</red>"
 skins.protected: "<red>Owner-bound collectibles cannot have their model changed.</red>"
 skins.changed: "<yellow>That skin changed. Reopen /skins to see the current menu.</yellow>"
