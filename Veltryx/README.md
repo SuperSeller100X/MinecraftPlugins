@@ -96,18 +96,26 @@ tools, and custom spawners.
   its assignment is hidden but retained (and still occupies one of the three
   slots) until removed or expired; restoring the definition restores it.
   `/rank remove Alex vip` also removes a no-longer-defined ID.
-- All active labels are shown in assignment order above heads, in chat and on
-  Tab, for example `[Contributor] [Moderator] [OG] Alex`. Head/Tab updates
-  normally take about a second; these displays are independent of scoreboard
-  settings. Assignments **do not grant permissions or operator status**; an
-  Owner label cannot administer ranks. Separately, an operator may configure
-  cosmetic skin entitlements in `skins.yml` (below).
-- Head labels use a composite client-only scoreboard team, and Tab uses
-  per-viewer packets, without changing server teams or permissions. Other
-  team/name-tag/Tab/chat plugins may override or duplicate labels. Veltryx
-  preserves the existing Tab name as a base, respects hidden players and
-  removes its client-only labels on disable. The bridge targets Mojang-mapped
-  Paper/Purpur/Folia 26.3; changing internals may require an update.
+- One decorated rank badge is shown at a time above heads, in Tab and in chat.
+  Multiple active ranks cycle in assignment order, about **three seconds per
+  rank**: `✦ [Contributor] ✦ Alex` → `✦ [Moderator] ✦ Alex` → `✦ [OG] ✦ Alex`.
+  Built-in ranks have their own bold RGB gradients and star accents; custom IDs
+  get a stable colorful palette. Labels stay literal text, not formatting code,
+  and the badge needs no resource pack. The carousel starts with the first
+  available assignment on join; a single rank stays visible. Head/Tab refreshes
+  normally run once a second, so packets and chat can briefly differ during a
+  transition or under lag. Expired, removed or undefined ranks drop out; Player
+  appears only when no active, defined rank remains. Assignments **do not grant
+  permissions or operator status**; an Owner label cannot administer ranks.
+  Separately, an operator may configure cosmetic skin entitlements in
+  `skins.yml` (below).
+- Head labels use single-rank client-only scoreboard teams, and Tab uses
+  per-viewer packets, without changing server teams or permissions. These
+  displays are independent of scoreboard settings. Other team/name-tag/Tab/chat
+  plugins may override or duplicate labels. Veltryx preserves the existing Tab
+  name as a base, respects hidden players and removes its client-only labels on
+  disable. The bridge targets Mojang-mapped Paper/Purpur/Folia 26.3; changing
+  internals may require an update.
 - Back up `plugins/Veltryx/ranks.properties` independently of the economy store.
   Existing single-rank files load unchanged. Writes are synchronized and
   write-through; failed writes do not publish changes. Malformed files are not
@@ -1109,7 +1117,9 @@ These API tests do not start a live server. Use jars from a trusted
 distribution matching your server. To exercise the real 26.3 biome codec,
 rank teams and packet constructors too, supply `NMS_SERVER_CLASSPATH` with the unpacked
 Paper server jar and its libraries, plus `PAPER_API_CLASSPATH` as above; this
-still does not launch a server.
+still does not launch a server. An additional opt-in [rank packet codec probe](nms-live-smoke/README.md)
+can be run on a **disposable** Paper server; it shuts that server down and does
+not test a connected client.
 
 Offline consistency and combined resource-pack checks:
 

@@ -61,6 +61,7 @@ find smoke -name '*.java' >target/smoke-sources.txt
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.RulesTest
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.RankTest
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.SkinTest
+"$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.rank.RankRotationTest
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.rank.RankDisplayTest
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.RtpGuiTest
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.rtp.RtpColumnSearchTest
@@ -161,6 +162,12 @@ if [[ -n "${NMS_SERVER_CLASSPATH:-}" ]]; then
     -cp "$NMS_SERVER_CLASSPATH:$PAPER_API_OUT:$NMS_OUT" dev.superseller.veltryx.christmas.RealSnowNmsTest
   "$JAVA_BIN" --enable-native-access=ALL-UNNAMED \
     -cp "$NMS_SERVER_CLASSPATH:$PAPER_API_OUT:$NMS_OUT" dev.superseller.veltryx.rank.RealRankNmsTest
+  # Compile the opt-in, disposable-server-only packet codec probe; do not run it here.
+  NMS_LIVE_OUT="target/nms-live-smoke-classes"
+  rm -rf "$NMS_LIVE_OUT"; mkdir -p "$NMS_LIVE_OUT"
+  find nms-live-smoke -name '*.java' >target/nms-live-smoke-sources.txt
+  "$JAVA_BIN" -jar "$ECJ" -nowarn --release 25 -encoding UTF-8 \
+    -cp "$NMS_SERVER_CLASSPATH:$PAPER_API_OUT" -d "$NMS_LIVE_OUT" @target/nms-live-smoke-sources.txt
 fi
 
 VERSION="vx-0.8-beta"

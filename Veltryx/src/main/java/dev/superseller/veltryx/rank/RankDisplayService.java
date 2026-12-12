@@ -5,15 +5,16 @@ import io.papermc.paper.chat.ChatRenderer;
 import io.papermc.paper.event.player.AsyncChatEvent;
 import io.papermc.paper.event.player.PlayerClientLoadedWorldEvent;
 import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.Set;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
+import java.util.function.LongSupplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import net.kyori.adventure.text.Component;
@@ -30,26 +31,46 @@ import org.bukkit.event.player.PlayerShowEntityEvent;
 
 /** Rank labels in chat, above heads and in Tab, independently of stats boards. */
 public final class RankDisplayService implements Listener {
+    @FunctionalInterface
+    private interface Dispatcher { boolean schedule(Player player, Runnable task); }
+
     private final RankStore ranks;
     private final RankPackets packets;
-    private final BiConsumer<Player, Runnable> onPlayer;
+    private final Dispatcher onPlayer;
     private final Logger logger;
+    private final LongSupplier clock;
     private final Map<UUID, Target> targets = new ConcurrentHashMap<>();
     private final Map<UUID, Viewer> viewers = new ConcurrentHashMap<>();
+    private final Map<UUID, RotationSession> rotations = new ConcurrentHashMap<>();
     private final AtomicBoolean packetFailureLogged = new AtomicBoolean();
     private volatile boolean active = true;
     private PlatformScheduler.Cancellable timer;
 
     public RankDisplayService(RankStore ranks, Logger logger) {
-        this(ranks, createPackets(logger), PlatformScheduler::runForPlayer, logger);
+        this(ranks, createPackets(logger), (Dispatcher) PlatformScheduler::tryRunForPlayer, logger, System::nanoTime);
     }
 
     RankDisplayService(RankStore ranks, RankPackets packets,
             BiConsumer<Player, Runnable> onPlayer, Logger logger) {
+        this(ranks, packets, onPlayer, logger, System::nanoTime);
+    }
+
+    // The injected monotonic clock and dispatcher make timing/region tests deterministic.
+    RankDisplayService(RankStore ranks, RankPackets packets,
+            BiConsumer<Player, Runnable> onPlayer, Logger logger, LongSupplier clock) {
+        this(ranks, packets, (Dispatcher) (player, task) -> {
+            onPlayer.accept(player, task);
+            return true;
+        }, logger, clock);
+    }
+
+    private RankDisplayService(RankStore ranks, RankPackets packets,
+            Dispatcher onPlayer, Logger logger, LongSupplier clock) {
         this.ranks = ranks;
         this.packets = packets;
         this.onPlayer = onPlayer;
         this.logger = logger;
+        this.clock = clock;
     }
 
     private static RankPackets createPackets(Logger logger) {
@@ -64,16 +85,17 @@ public final class RankDisplayService implements Listener {
 
     /** Start after listener registration, including players already online on enable. */
     public void start() {
-        if (packets == null || !active) return;
+        if (!active) return;
+        // Chat rotation must also work when the optional packet bridge fails.
         timer = PlatformScheduler.tryRunTimerCancellable(this::tick, 20L);
-        if (timer == null) logger.severe("Could not start the rank display refresh timer; timed labels may not update.");
+        if (timer == null) logger.severe("Could not start the rank display refresh timer; head/Tab rotation may not update until another refresh.");
         for (Player player : Bukkit.getOnlinePlayers()) schedule(player, () -> registerPlayer(player));
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onJoin(PlayerJoinEvent event) {
         Player player = event.getPlayer();
-        if (packets != null) schedule(player, () -> registerPlayer(player));
+        schedule(player, () -> registerPlayer(player));
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
@@ -81,11 +103,14 @@ public final class RankDisplayService implements Listener {
         Player player = event.getPlayer();
         UUID id = player.getUniqueId();
         Viewer viewer = viewers.get(id);
-        if (viewer == null || viewer.player != player) return;
-        synchronized (viewer) {
-            if (!viewers.remove(id, viewer)) return;
-            targets.computeIfPresent(id, (key, target) -> target.player == player ? null : target);
+        if (viewer != null && viewer.player != player) return; // stale quit from an older session
+        if (viewer != null) {
+            synchronized (viewer) {
+                if (!viewers.remove(id, viewer)) return;
+                targets.computeIfPresent(id, (key, target) -> target.player == player ? null : target);
+            }
         }
+        rotations.computeIfPresent(id, (key, session) -> session.player == player ? null : session);
         // The disconnected client discards its own teams; other clients must forget this entry.
         refreshViewers();
     }
@@ -121,14 +146,37 @@ public final class RankDisplayService implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onChat(AsyncChatEvent event) {
         if (!active || event.isCancelled()) return;
-        List<RankStore.View> views = ranks.views(event.getPlayer().getUniqueId());
+        Player player = event.getPlayer();
+        UUID id = player.getUniqueId();
+        Viewer session = viewers.get(id);
+        if (session != null && session.player != player) return; // stale session
+        List<RankStore.View> views = ranks.views(id);
         if (views == null) return;
-        Component prefix = RankGroup.fromViews(views).prefix();
+        Rank selected = select(player, views);
+        Target target = targets.get(id);
+        if (target != null && target.player == player) {
+            Rank shown = target.group == null ? null : target.group.rank();
+            boolean same = java.util.Objects.equals(selected, shown);
+            // Also lets chat drive an eventual update if a timer could not start.
+            boolean refreshing = same || (session != null && schedule(player, () -> updateTarget(session)));
+            // Until the next packet refresh, match the published head/Tab snapshot,
+            // but never keep a removed rank or freeze chat if scheduling fails.
+            if (packets != null && refreshing && shown != null
+                    && views.stream().anyMatch(view -> view.rank().equals(shown))) selected = shown;
+        }
+        Component prefix = RankGroup.single(selected).prefix();
         ChatRenderer previous = event.renderer();
         // Prefix the rendered message rather than changing displayName: legacy
         // format renderers may ignore the supplied sourceDisplayName entirely.
         event.renderer((source, displayName, message, viewer) ->
                 prefix.append(previous.render(source, displayName, message, viewer)));
+    }
+
+    private Rank select(Player player, List<RankStore.View> views) {
+        UUID id = player.getUniqueId();
+        RotationSession session = rotations.compute(id, (key, old) -> old != null && old.player == player
+                ? old : new RotationSession(player, new RankRotation()));
+        return session.rotation.select(views, clock.getAsLong());
     }
 
     /** Called only after an assignment has actually been persisted. */
@@ -140,13 +188,13 @@ public final class RankDisplayService implements Listener {
     /** Reconcile updated rank definitions on each player's own thread. */
     public void refreshDefinitions() { tick(); }
 
-    /** Refresh snapshots on their owners' threads; expiry is checked at least once a second. */
+    /** Refresh snapshots on their owners' threads, normally once per second. */
     void tick() {
         if (!active) return;
         for (Viewer viewer : viewers.values()) {
             schedule(viewer.player, () -> {
                 updateTarget(viewer);
-                reconcile(viewer); // also catches visibility changes and retryable packet failures
+                requestReconcile(viewer); // also catches visibility changes and retryable packet failures
             });
         }
     }
@@ -172,7 +220,8 @@ public final class RankDisplayService implements Listener {
             Component listName = viewer.player.playerListName();
             String name = viewer.player.getName();
             if (listName == null) listName = Component.text(name);
-            Target next = new Target(viewer.id, name, viewer.player, views == null ? null : RankGroup.fromViews(views), listName);
+            Target next = new Target(viewer.id, name, viewer.player,
+                    views == null ? null : RankGroup.single(select(viewer.player, views)), listName);
             Target old = targets.put(viewer.id, next);
             changed = !next.equals(old);
         }
@@ -180,11 +229,22 @@ public final class RankDisplayService implements Listener {
     }
 
     private void refreshViewers() {
-        if (!active) return;
-        for (Viewer viewer : viewers.values()) schedule(viewer.player, () -> reconcile(viewer));
+        if (!active || packets == null) return;
+        for (Viewer viewer : viewers.values()) requestReconcile(viewer);
+    }
+
+    /** Coalesce simultaneous player rotations into one pending refresh per viewer. */
+    private void requestReconcile(Viewer viewer) {
+        if (!active || packets == null || !viewer.reconcileQueued.compareAndSet(false, true)) return;
+        if (!schedule(viewer.player, () -> {
+            // Clear first: a target changing during reconciliation queues another pass.
+            viewer.reconcileQueued.set(false);
+            reconcile(viewer);
+        })) viewer.reconcileQueued.set(false);
     }
 
     private void refreshViewer(Player player, UUID resetTab) {
+        if (packets == null) return;
         Viewer viewer = viewers.get(player.getUniqueId());
         if (viewer == null || viewer.player != player) return;
         schedule(player, () -> {
@@ -200,14 +260,15 @@ public final class RankDisplayService implements Listener {
         return active && viewers.get(viewer.id) == viewer;
     }
 
-    private void schedule(Player player, Runnable task) {
-        if (!active || packets == null) return;
+    private boolean schedule(Player player, Runnable task) {
+        if (!active) return false;
         try {
-            onPlayer.accept(player, task);
+            return onPlayer.schedule(player, task);
         } catch (RuntimeException ex) {
             if (packetFailureLogged.compareAndSet(false, true)) {
                 logger.log(Level.WARNING, "Could not schedule a rank display refresh", ex);
             }
+            return false;
         }
     }
 
@@ -217,14 +278,9 @@ public final class RankDisplayService implements Listener {
             if (!isCurrent(viewer)) return;
             try {
                 List<Rank> definitions = ranks.definitions();
-                Set<Rank> configured = new HashSet<>(definitions);
                 Set<RankGroup> defined = new HashSet<>();
                 for (Rank rank : definitions) defined.add(RankGroup.single(rank));
-                // A player can only be on one client team; make one team for
-                // each active combination, not one team per assigned rank.
-                for (Target target : targets.values()) {
-                    if (target.group != null && configured.containsAll(target.group.ranks())) defined.add(target.group);
-                }
+                // A target belongs to exactly one single-rank team at any time.
                 Map<UUID, Target> desired = new HashMap<>();
                 for (Target target : targets.values()) {
                     if (target.group != null && defined.contains(target.group)
@@ -320,14 +376,17 @@ public final class RankDisplayService implements Listener {
         }
         viewers.clear();
         targets.clear();
+        rotations.clear();
     }
 
     private record Target(UUID id, String name, Player player, RankGroup group, Component listName) { }
     private record Member(String name, RankGroup group) { }
     private record Tab(String name, RankGroup group, Component listName) { }
+    private record RotationSession(Player player, RankRotation rotation) { }
     private static final class Viewer {
         final UUID id;
         final Player player;
+        final AtomicBoolean reconcileQueued = new AtomicBoolean();
         final Set<RankGroup> created = new HashSet<>();
         final Map<UUID, Member> members = new HashMap<>();
         final Map<UUID, Tab> tabs = new HashMap<>();

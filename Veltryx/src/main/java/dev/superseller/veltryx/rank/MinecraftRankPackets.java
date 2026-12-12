@@ -40,10 +40,6 @@ final class MinecraftRankPackets implements RankPackets {
     private final Constructor<?> infoPacketConstructor;
     private final EnumSet<?> infoActions;
     private final Object defaultGameMode;
-    // Composite groups receive distinct short IDs; single-rank IDs remain
-    // compatible with the previous client-only team format.
-    private final java.util.concurrent.ConcurrentMap<RankGroup, String> compositeIds = new java.util.concurrent.ConcurrentHashMap<>();
-    private final java.util.concurrent.atomic.AtomicLong nextCompositeId = new java.util.concurrent.atomic.AtomicLong();
 
     MinecraftRankPackets() throws ReflectiveOperationException {
         this(Class.forName("org.bukkit.craftbukkit.entity.CraftPlayer"));
@@ -126,10 +122,8 @@ final class MinecraftRankPackets implements RankPackets {
     }
 
     private Object team(RankGroup group) throws ReflectiveOperationException {
-        String id;
-        if (group.ranks().size() == 1) id = "vxr_" + group.ranks().get(0).name().toLowerCase(Locale.ROOT);
-        else id = compositeIds.computeIfAbsent(group, ignored -> "vxm_" + Long.toUnsignedString(nextCompositeId.incrementAndGet(), 36));
-        if (id.length() > 16) throw new IllegalStateException("Too many distinct rank groups");
+        String id = "vxr_" + group.rank().name().toLowerCase(Locale.ROOT);
+        if (id.length() > 16) throw new IllegalStateException("Rank team identifier is too long");
         return teamConstructor.newInstance(scoreboardConstructor.newInstance(), id);
     }
 

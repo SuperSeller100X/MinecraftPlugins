@@ -2,11 +2,13 @@
 # Edit this file and use /veltryx reload (or restart) to apply changes.
 # Keys are the IDs used in /rank set <player> <id> [time]. Use 1-12 ASCII
 # letters, digits or underscores; IDs are case-insensitive. The player ID is
-# required. Text labels are displayed in square brackets above heads, in chat
-# and in Tab. Keep labels to 32 characters or fewer; plain text only.
+# required. Text labels are displayed in decorated, colorful badges above
+# heads, in chat and in Tab. Keep labels to 32 characters or fewer; plain text
+# only (labels are not parsed as MiniMessage).
 #
 # Add an entry such as `  vip: "VIP"`, then use /rank set Alex vip.
-# Up to three labels may be assigned. /rank remove Alex vip removes one;
+# Up to three labels may be assigned; one is shown at a time, rotating in
+# assignment order about every three seconds. /rank remove Alex vip removes one;
 # /rank set Alex player clears all assignments and restores the fallback.
 # Removing a definition hides (but does not delete) that assignment; it still
 # uses a slot until removed or expired. Re-adding it restores the label.

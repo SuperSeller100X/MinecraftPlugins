@@ -13,7 +13,12 @@ public final class StubComponent implements Component {
     @Override public int hashCode() { return java.util.Objects.hash(content, italicDisabled, insertion); }
     @Override public String insertion() { return insertion; }
     @Override public Component insertion(String value) { insertion = value; return this; }
-    @Override public Component append(Component other) { return this; }
+    @Override public Component append(Component other) {
+        // Adventure components are immutable: append returns a new component.
+        StubComponent result = new StubComponent(content + ((StubComponent) other.asComponent()).content);
+        result.italicDisabled = italicDisabled; result.insertion = insertion; result.click = click;
+        return result;
+    }
     @Override public Component decoration(net.kyori.adventure.text.format.TextDecoration decoration, boolean value) {
         if (decoration == net.kyori.adventure.text.format.TextDecoration.ITALIC && !value) italicDisabled = true;
         return this;

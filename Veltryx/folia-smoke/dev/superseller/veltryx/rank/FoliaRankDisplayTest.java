@@ -1,6 +1,7 @@
 package dev.superseller.veltryx.rank;
 
 import dev.superseller.veltryx.util.PlatformScheduler;
+import io.papermc.paper.event.player.AsyncChatEvent;
 import io.papermc.paper.threadedregions.scheduler.EntityScheduler;
 import io.papermc.paper.threadedregions.scheduler.GlobalRegionScheduler;
 import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
@@ -55,7 +56,7 @@ public final class FoliaRankDisplayTest {
             RankStore ranks = new RankStore(dir.resolve("ranks.properties"), LOG, clock::get);
             ranks.load();
             Packets packets = new Packets();
-            RankDisplayService display = new RankDisplayService(ranks, packets, PlatformScheduler::runForPlayer, LOG);
+            RankDisplayService display = new RankDisplayService(ranks, packets, PlatformScheduler::runForPlayer, LOG, () -> clock.get() * 1_000_000L);
             Session a = new Session("RegionA"), b = new Session("RegionB");
             Bukkit.testPlayers = List.of(a.player, b.player);
             display.start();
@@ -63,7 +64,7 @@ public final class FoliaRankDisplayTest {
             drain(pool, a.region, b.region);
             check("both viewers see both Player head tags", packets.client(a).teams.get(RankGroup.single(Rank.PLAYER)).equals(Set.of("RegionA", "RegionB"))
                     && packets.client(b).teams.get(RankGroup.single(Rank.PLAYER)).equals(Set.of("RegionA", "RegionB")));
-            eq("default tab on the other region", text(packets.client(a).tabs.get(b.id)), "[Player] ");
+            eq("default tab on the other region", text(packets.client(a).tabs.get(b.id)), badge(Rank.PLAYER) + "RegionB");
 
             CountDownLatch go = new CountDownLatch(1);
             var first = pool.submit(() -> { go.await(); ranks.set(a.id, Rank.ADMIN, 2); display.rankChanged(a.id); return null; });
@@ -73,15 +74,50 @@ public final class FoliaRankDisplayTest {
             for (Session viewer : List.of(a, b)) {
                 check("concurrent assignment updates both viewers", packets.client(viewer).teams.get(RankGroup.single(Rank.ADMIN)).contains("RegionA")
                         && packets.client(viewer).teams.get(RankGroup.single(Rank.CONTRIBUTOR)).contains("RegionB"));
-                eq("concurrent admin tab", text(packets.client(viewer).tabs.get(a.id)), "[Admin] ");
-                eq("concurrent contributor tab", text(packets.client(viewer).tabs.get(b.id)), "[Contributor] ");
+                eq("concurrent admin tab", text(packets.client(viewer).tabs.get(a.id)), badge(Rank.ADMIN) + "RegionA");
+                eq("concurrent contributor tab", text(packets.client(viewer).tabs.get(b.id)), badge(Rank.CONTRIBUTOR) + "RegionB");
             }
             clock.addAndGet(2_000L);
             global.timer.fire(); // on the global thread, not a player region
             drain(pool, a.region, b.region);
             check("global expiry tick schedules both player regions", packets.client(a).teams.get(RankGroup.single(Rank.PLAYER)).containsAll(Set.of("RegionA", "RegionB"))
                     && packets.client(b).teams.get(RankGroup.single(Rank.PLAYER)).containsAll(Set.of("RegionA", "RegionB")));
-            eq("expired tab is Player", text(packets.client(b).tabs.get(a.id)), "[Player] ");
+            eq("expired tab is Player", text(packets.client(b).tabs.get(a.id)), badge(Rank.PLAYER) + "RegionA");
+
+            ranks.set(a.id, Rank.ADMIN, RankStore.PERMANENT); ranks.set(a.id, Rank.OG, RankStore.PERMANENT);
+            ranks.set(b.id, Rank.CONTRIBUTOR, RankStore.PERMANENT); ranks.set(b.id, Rank.MODERATOR, RankStore.PERMANENT);
+            display.rankChanged(a.id); display.rankChanged(b.id); drain(pool, a.region, b.region);
+            for (Session viewer : List.of(a, b)) {
+                check("two regions start with the first assigned badges",
+                        packets.client(viewer).teams.get(RankGroup.single(Rank.ADMIN)).contains("RegionA")
+                        && packets.client(viewer).teams.get(RankGroup.single(Rank.CONTRIBUTOR)).contains("RegionB"));
+            }
+            clock.addAndGet(3_000L); global.timer.fire(); drain(pool, a.region, b.region);
+            for (Session viewer : List.of(a, b)) {
+                Client client = packets.client(viewer);
+                check("concurrent region rotations select one head team each",
+                        client.teams.get(RankGroup.single(Rank.OG)).contains("RegionA")
+                        && client.teams.get(RankGroup.single(Rank.MODERATOR)).contains("RegionB")
+                        && client.teams.values().stream().filter(names -> names.contains("RegionA")).count() == 1
+                        && client.teams.values().stream().filter(names -> names.contains("RegionB")).count() == 1);
+                eq("rotated Tab A matches head", text(client.tabs.get(a.id)), badge(Rank.OG) + "RegionA");
+                eq("rotated Tab B matches head", text(client.tabs.get(b.id)), badge(Rank.MODERATOR) + "RegionB");
+            }
+            clock.addAndGet(3_000L);
+            CountDownLatch chatGate = new CountDownLatch(1);
+            var chatA = pool.submit(() -> { chatGate.await(); return chat(display, a); });
+            var chatB = pool.submit(() -> { chatGate.await(); return chat(display, b); });
+            chatGate.countDown();
+            eq("async chat A uses the published badge", chatA.get(10, TimeUnit.SECONDS), badge(Rank.OG) + "RegionA: hello");
+            eq("async chat B uses the published badge", chatB.get(10, TimeUnit.SECONDS), badge(Rank.MODERATOR) + "RegionB: hello");
+            drain(pool, a.region, b.region);
+            for (Session viewer : List.of(a, b)) {
+                check("async chat requests rotations on the correct regions",
+                        packets.client(viewer).teams.get(RankGroup.single(Rank.ADMIN)).contains("RegionA")
+                        && packets.client(viewer).teams.get(RankGroup.single(Rank.CONTRIBUTOR)).contains("RegionB"));
+            }
+            ranks.set(a.id, Rank.PLAYER, RankStore.PERMANENT); ranks.set(b.id, Rank.PLAYER, RankStore.PERMANENT);
+            display.rankChanged(a.id); display.rankChanged(b.id); drain(pool, a.region, b.region);
 
             display.rankChanged(a.id); // queue a task for the old session
             a.online = false;
@@ -126,6 +162,16 @@ public final class FoliaRankDisplayTest {
     private static void withOwner(UUID id, Runnable task) {
         UUID before = OWNER.get(); OWNER.set(id);
         try { task.run(); } finally { if (before == null) OWNER.remove(); else OWNER.set(before); }
+    }
+    private static String chat(RankDisplayService display, Session session) {
+        AsyncChatEvent event = new AsyncChatEvent() { @Override public Player getPlayer() { return session.player; } };
+        event.renderer((source, name, message, audience) -> name.append(Component.text(": ")).append(message));
+        display.onChat(event);
+        return text(event.renderer().render(session.player, Component.text(session.name), Component.text("hello"), null));
+    }
+    private static String badge(Rank rank) {
+        String star = rank.name().equals("PLAYER") ? "✧" : "✦";
+        return star + " [" + rank.displayName() + "] " + star + " ";
     }
     private static String text(Component c) { return c == null ? null : ((StubComponent) c).content; }
     private static void check(String name, boolean value) { if (!value) throw new AssertionError(name); passed++; }

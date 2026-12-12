@@ -28,7 +28,7 @@ public final class RankPacketBridgeTest {
             eq("team operation", packet.operation(), "create");
             eq("short unique team identifier", packet.name(), "vxr_" + rank.name().toLowerCase(java.util.Locale.ROOT));
             check("team id fits vanilla length", packet.name().length() <= 16);
-            eq("head prefix", text(packet.prefix().adventure()), "[" + rank.displayName() + "] ");
+            eq("head prefix contains exactly one decorated rank", text(packet.prefix().adventure()), badge(rank));
             eq("team packet has initial members", packet.players(), List.of("Alice", "Bob"));
             check("same-rank invisibility does not leak", !packet.seeInvisibles());
         }
@@ -64,14 +64,14 @@ public final class RankPacketBridgeTest {
         } finally { executor.shutdownNow(); }
         eq("concurrent viewers have isolated team packets", first.connection.sent.size(), Rank.values().length + 3 + n);
         eq("concurrent viewers have isolated tab packets", second.connection.sent.size(), 2 + n);
-        RankGroup group = new RankGroup(List.of(Rank.CONTRIBUTOR, Rank.MODERATOR, Rank.OG));
+        RankGroup group = RankGroup.single(Rank.OG);
         int firstIndex = first.connection.sent.size(), secondIndex = second.connection.sent.size();
         bridge.createTeam(alice, group, List.of("Alice")); bridge.createTeam(bob, group, List.of("Alice"));
-        ClientboundSetPlayerTeamPacket composite = (ClientboundSetPlayerTeamPacket) first.connection.sent.get(firstIndex);
+        ClientboundSetPlayerTeamPacket single = (ClientboundSetPlayerTeamPacket) first.connection.sent.get(firstIndex);
         ClientboundSetPlayerTeamPacket sameGroup = (ClientboundSetPlayerTeamPacket) second.connection.sent.get(secondIndex);
-        check("composite team uses a short non-singleton ID", composite.name().startsWith("vxm_") && composite.name().length() <= 16);
-        eq("same combination uses same ID across viewers", sameGroup.name(), composite.name());
-        eq("composite prefix contains all ranks", text(composite.prefix().adventure()), "[Contributor] [Moderator] [OG] ");
+        eq("single team has a stable short ID", single.name(), "vxr_og");
+        eq("same rank uses the same ID across viewers", sameGroup.name(), single.name());
+        eq("team prefix contains only the selected rank", text(single.prefix().adventure()), badge(Rank.OG));
         first.connection = null;
         boolean failed = false;
         try { bridge.createTeam(alice, RankGroup.single(Rank.PLAYER), List.of()); } catch (IllegalStateException expected) { failed = true; }
@@ -86,6 +86,10 @@ public final class RankPacketBridgeTest {
                     case "hashCode" -> System.identityHashCode(proxy);
                     default -> null;
                 });
+    }
+    private static String badge(Rank rank) {
+        String star = rank.name().equals("PLAYER") ? "✧" : "✦";
+        return star + " [" + rank.displayName() + "] " + star + " ";
     }
     private static String text(Component value) { return ((StubComponent) value).content; }
     private static void check(String name, boolean condition) { if (!condition) throw new AssertionError(name); passed++; }

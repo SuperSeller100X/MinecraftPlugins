@@ -9,4 +9,5 @@ public interface Component extends ComponentLike {
     default String insertion() { return null; }
     default Component insertion(String value) { return this; }
     static Component text(String content) { return new StubComponent(content); }
+    static Component text(String content, net.kyori.adventure.text.format.TextColor color) { return new StubComponent(content); }
 }
