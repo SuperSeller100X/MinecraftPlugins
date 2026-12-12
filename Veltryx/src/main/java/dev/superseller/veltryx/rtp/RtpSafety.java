@@ -34,6 +34,23 @@ public final class RtpSafety {
         return "AIR".equals(name) || "CAVE_AIR".equals(name) || "VOID_AIR".equals(name);
     }
 
+    /**
+     * A natural roof is a conservative cave heuristic, not a biome or a
+     * guarantee that nobody has modified the cave. In particular, leaf
+     * canopies and man-made roofs do not make a surface spot a cave.
+     */
+    public static boolean isNaturalCaveRoof(String name) {
+        if (name == null) return false;
+        return switch (name) {
+            case "STONE", "DEEPSLATE", "TUFF", "CALCITE", "GRANITE", "DIORITE", "ANDESITE",
+                 "DRIPSTONE_BLOCK", "DIRT", "COARSE_DIRT", "ROOTED_DIRT", "GRASS_BLOCK",
+                 "PODZOL", "MYCELIUM", "MOSS_BLOCK", "CLAY", "MUD", "PACKED_MUD", "GRAVEL",
+                 "SAND", "RED_SAND", "SANDSTONE", "RED_SANDSTONE", "TERRACOTTA",
+                 "SNOW_BLOCK", "ICE", "PACKED_ICE", "BLUE_ICE" -> true;
+            default -> name.endsWith("_ORE") || name.endsWith("_TERRACOTTA");
+        };
+    }
+
     /** Ground you must never stand on. */
     public static boolean isDangerous(String name) {
         if (name == null) {

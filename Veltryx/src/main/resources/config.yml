@@ -83,16 +83,18 @@ shards:
   # Haste II duration of the shard potion of haste, in minutes.
   haste-minutes: 60
 
-# Random teleport (/rtp): picks a random spot, searches for a safe block
-# column (never lava, cactus, fire, the void or the nether roof), counts
-# down 3 seconds and teleports. The nether radius is divided by 8 to match
-# the coordinate scale.
+# Random teleport (/rtp): choose the Overworld surface, Overworld caves,
+# Nether or End. Surface searches never fall back into caves. The Nether has
+# a natural roof, so it requires open headroom below the roof instead of sky.
+# Chunk loading is asynchronous; columns are inspected on their owning region.
+# The Nether radius is divided by 8 to match the coordinate scale.
 rtp:
   radius: 10000000
   min-distance: 500
   nether-divisor: 8
   cooldown-seconds: 60
   countdown-seconds: 3
+  # At most 256 attempts; no new attempt starts after 90 seconds.
   max-attempts: 25
 
 # Legacy QuickShop list retained for older configurations; it is no longer

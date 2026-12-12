@@ -17,6 +17,7 @@ public interface Player extends HumanEntity, OfflinePlayer, CommandSender {
     java.util.Locale locale();
     net.kyori.adventure.text.Component playerListName();
     java.util.concurrent.CompletableFuture<Boolean> teleportAsync(org.bukkit.Location location);
+    void sendActionBar(net.kyori.adventure.text.Component message);
     void sendBlockChange(org.bukkit.Location location, org.bukkit.block.data.BlockData data);
     boolean canSee(org.bukkit.entity.Entity entity);
     void openBook(net.kyori.adventure.inventory.Book book);

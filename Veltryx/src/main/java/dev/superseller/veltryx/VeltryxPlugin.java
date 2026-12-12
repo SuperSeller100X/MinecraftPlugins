@@ -398,6 +398,7 @@ public final class VeltryxPlugin extends JavaPlugin {
         if (ranks != null) ranks.close();
         if (countdowns != null) countdowns.shutdown();
         if (votes != null) votes.shutdown();
+        if (rtpService != null) rtpService.shutdown();
         if (candyCane != null) candyCane.stop();
         if (christmasProgress != null) christmasProgress.close();
         if (snowView != null) snowView.stop();
@@ -553,6 +554,7 @@ public final class VeltryxPlugin extends JavaPlugin {
         register(settingsGui);
         register(settingsListener);
         register(rtpGui);
+        register(rtpService);
         Runnable statsRefresh = () -> { };
         if (scoreboardService != null) {
             statsRefresh = scoreboardService::refreshAll;

@@ -8,7 +8,7 @@ public enum Material {
     SPAWNER,
     WRITABLE_BOOK,
     ENDER_PEARL,
-    AIR, STONE, DEEPSLATE, NETHERRACK, TUFF, WATER, LAVA, BUBBLE_COLUMN, POWDER_SNOW,
+    AIR, CAVE_AIR, VOID_AIR, STONE, DEEPSLATE, NETHERRACK, TUFF, BEDROCK, WATER, LAVA, BUBBLE_COLUMN, POWDER_SNOW,
     SWEET_BERRY_BUSH, CAVE_VINES, CAVE_VINES_PLANT, TWISTING_VINES_PLANT, WEEPING_VINES_PLANT,
     ICE, PACKED_ICE, BLUE_ICE, FROSTED_ICE, SLIME_BLOCK, HONEY_BLOCK,
     LADDER, VINE, SCAFFOLDING, TWISTING_VINES, WEEPING_VINES,
@@ -205,13 +205,15 @@ public enum Material {
     // replacement for Paper's material registry.
     public boolean isSolid() {
         return switch (this) {
-            case STONE, STONE_SLAB, STONE_STAIRS, OAK_FENCE, HONEY_BLOCK, SLIME_BLOCK,
+            case STONE, DEEPSLATE, NETHERRACK, TUFF, GRASS_BLOCK, DIRT, OAK_LEAVES,
+                 OAK_PLANKS, END_STONE, BEDROCK, MAGMA_BLOCK, CACTUS, CAMPFIRE,
+                 STONE_SLAB, STONE_STAIRS, OAK_FENCE, HONEY_BLOCK, SLIME_BLOCK,
                  ICE, PACKED_ICE, BLUE_ICE, FROSTED_ICE, SOUL_SAND, SOUL_SOIL -> true;
             default -> false;
         };
     }
     public boolean isOccluding() { return this == STONE || this == DEEPSLATE || this == NETHERRACK; }
-    public boolean isAir() { return this == AIR; }
+    public boolean isAir() { return this == AIR || this == CAVE_AIR || this == VOID_AIR; }
     public boolean isLegacy() { return false; }
     public boolean isItem() { return this != AIR && this != WATER && this != LAVA && this != POWDER_SNOW
             && this != BUBBLE_COLUMN && this != SWEET_BERRY_BUSH && this != CAVE_VINES

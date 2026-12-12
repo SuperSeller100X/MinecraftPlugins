@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Import the supplied candy cane Blockbench export and its embedded PNGs."""
+"""Import candy cane geometry, display transforms and PNGs from the .bbmodel."""
 from import_christmas_hat import import_model
 
 if __name__ == "__main__":

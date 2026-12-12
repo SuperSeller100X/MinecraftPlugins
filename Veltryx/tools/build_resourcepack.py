@@ -3,6 +3,7 @@
 
     python3 Veltryx/tools/import_christmas_hat.py  # only after source edits
     python3 Veltryx/tools/import_candy_cane.py     # only after source edits
+    python3 Veltryx/tools/test_resourcepack.py
     python3 Veltryx/tools/build_resourcepack.py
     python3 Veltryx/tools/build_resourcepack.py --check
 """
@@ -47,7 +48,7 @@ def validate() -> None:
             REPOSITORY / f"assets/{model_id}.json", REPOSITORY / f"assets/{model_id}.bbmodel", model_id)
         actual = load_json(PACK / f"assets/veltryx/models/item/{model_id}.json")
         if actual != expected:
-            raise ValueError(f"Packed {model_id} geometry, transforms or textures differ from the source export")
+            raise ValueError(f"Packed {model_id} geometry, transforms or textures differ from their source")
         texture_dir = PACK / f"assets/veltryx/textures/item/{model_id}"
         if {p.name for p in texture_dir.glob("*.png")} != {f"{key}.png" for key in textures}:
             raise ValueError(f"Packed {model_id} textures differ from the embedded source textures")

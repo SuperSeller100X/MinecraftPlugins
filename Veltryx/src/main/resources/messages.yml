@@ -374,6 +374,7 @@ rtp.searching: "<gray>Searching for a safe spot in the <white>{world}</white>...
 rtp.countdown: "<gray>Teleporting in <white>{seconds}</white>...</gray>"
 rtp.teleported: "<green>Teleported to <white>{world}</white> <gray>(<white>{x}</white>, <white>{y}</white>, <white>{z}</white>)</gray>.</green>"
 rtp.cooldown: "<red>RTP is on cooldown for <white>{seconds}</white> more seconds.</red>"
+rtp.in-progress: "<yellow>Your random teleport is already in progress.</yellow>"
 rtp.world-missing: "<red>The <white>{world}</white> is not loaded on this server.</red>"
 rtp.failed: "<red>Could not find a safe spot — try again.</red>"
 

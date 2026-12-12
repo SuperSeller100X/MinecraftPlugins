@@ -13,7 +13,7 @@ import dev.superseller.veltryx.config.Messages;
 
 /**
  * {@code /rtp} — random teleport. Opens the world picker GUI, or accepts
- * {@code /rtp overworld|nether|end} to go directly.
+ * {@code /rtp overworld|caves|nether|end} to go directly.
  */
 public final class RtpCommand implements CommandExecutor, TabCompleter {
 
@@ -44,6 +44,7 @@ public final class RtpCommand implements CommandExecutor, TabCompleter {
         String kind = args[0].toLowerCase(java.util.Locale.ROOT);
         switch (kind) {
             case "overworld", "world", "ow" -> service.start(player, "overworld");
+            case "caves", "cave" -> service.start(player, "caves");
             case "nether", "hell" -> service.start(player, "nether");
             case "end" -> service.start(player, "end");
             default -> gui.open(player);
@@ -55,7 +56,7 @@ public final class RtpCommand implements CommandExecutor, TabCompleter {
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         List<String> out = new ArrayList<>();
         if (args.length == 1) {
-            for (String s : new String[] {"overworld", "nether", "end"}) {
+            for (String s : new String[] {"overworld", "caves", "nether", "end"}) {
                 if (s.startsWith(args[0].toLowerCase(java.util.Locale.ROOT))) {
                     out.add(s);
                 }

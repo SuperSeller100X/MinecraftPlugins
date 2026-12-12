@@ -21,6 +21,11 @@ public interface World {
     int getMinHeight();
     int getMaxHeight();
     int getHighestBlockYAt(int x, int z);
+    default int getHighestBlockYAt(int x, int z, HeightMap heightMap) { return getHighestBlockYAt(x, z); }
+    default java.util.concurrent.CompletableFuture<Chunk> getChunkAtAsync(int x, int z, boolean generate) {
+        return java.util.concurrent.CompletableFuture.completedFuture(getChunkAt(x, z));
+    }
+    WorldBorder getWorldBorder();
     Environment getEnvironment();
     enum Environment { NORMAL, NETHER, THE_END, CUSTOM }
     String getName();

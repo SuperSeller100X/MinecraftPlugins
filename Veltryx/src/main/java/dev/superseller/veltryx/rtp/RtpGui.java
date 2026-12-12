@@ -18,15 +18,15 @@ import dev.superseller.veltryx.util.PlatformScheduler;
 import dev.superseller.veltryx.util.Txt;
 
 /**
- * The {@code /rtp} GUI: pick Overworld, Nether or End. Each option shows
- * the search radius; the search then finds a safe block and the teleport
- * happens after a 3 second countdown.
+ * The {@code /rtp} GUI: pick the Overworld surface, caves, Nether or End.
+ * The search finds a suitable block before the teleport countdown.
  */
 public final class RtpGui implements Listener {
 
     private static final int OVERWORLD_SLOT = 11;
     private static final int NETHER_SLOT = 13;
     private static final int END_SLOT = 15;
+    private static final int CAVES_SLOT = 20;
 
     /** Marks the world picker. */
     public static final class Holder implements InventoryHolder {
@@ -66,6 +66,12 @@ public final class RtpGui implements Listener {
                     "§7Outer islands — never in the void",
                     "",
                     "§eClick to teleport")));
+            inventory.setItem(CAVES_SLOT, item("DEEPSLATE", "§bCaves", List.of(
+                    "§7Underground in the Overworld",
+                    "§7Finds a safe spot beneath natural rock",
+                    "§7Watch out for darkness and mobs!",
+                    "",
+                    "§eClick to teleport")));
             inventory.setItem(22, item("CLOCK", "§7Teleporting takes 3 seconds", List.of(
                     "§7A safe spot is searched first, then a",
                     "§7short countdown, then you teleport.")));
@@ -98,6 +104,10 @@ public final class RtpGui implements Listener {
             case END_SLOT -> {
                 player.closeInventory();
                 service.start(player, "end");
+            }
+            case CAVES_SLOT -> {
+                player.closeInventory();
+                service.start(player, "caves");
             }
             default -> { }
         }

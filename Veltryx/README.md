@@ -819,16 +819,24 @@ between players (`/shard pay`) or given by staff (`/shard give`).
 
 ### 🎲 Random teleport (`/rtp`)
 
-- **`/rtp`** opens a world picker: **Overworld**, **Nether** or **End**
-  (`/rtp overworld|nether|end` goes directly).
-- The search radius is **10 million blocks** by default (the nether radius
-  is divided by 8 to match its coordinate scale) — all configurable under
-  `rtp:`.
-- The plugin **searches for a safe block column**: never lava, magma,
-  cactus, fire, campfires, sweet berries, powder snow, the void or the
-  nether's bedrock roof — then counts down **3 seconds** (action bar) and
-  teleports. The spot search runs asynchronously, so the server never
-  stutters; `/rtp` has a 60s cooldown by default.
+- **`/rtp`** opens a picker for **Overworld surface**, **Caves**, **Nether**
+  and **End**. Use `/rtp overworld|caves|nether|end` to go directly
+  (`/rtp cave` is an alias). Caves are in the loaded Overworld.
+- Overworld and End searches check only the top of a column; an unsafe surface
+  is rejected, never replaced with an underground pocket. Caves require safe
+  footing and headroom at least four blocks below the column top, with a
+  natural ceiling within 64 blocks. This is a terrain heuristic, so it can
+  include natural overhangs and does not guarantee protection from mobs.
+- The Nether naturally has a roof, so its normal destination instead looks
+  below the roof for safe footing with eight blocks of air, avoiding cramped
+  pockets. Ground hazards, the void and locations outside the world border
+  are rejected in all modes.
+- The search radius is **10 million blocks** by default (the Nether radius is
+  divided by 8); `rtp:` also configures the cooldown, countdown and attempts.
+  There are at most 256 attempts; no new attempt starts after 90 seconds, and
+  each chunk request times out after 15 seconds. Chunk loading is asynchronous;
+  block reads run on the destination region. The chosen spot is rechecked after
+  the default **3-second** countdown, and a failed search refunds the cooldown.
 
 ## 📜 Commands
 
@@ -848,7 +856,7 @@ between players (`/shard pay`) or given by staff (`/shard give`).
 | `/shard` (`/shardtools`, `/st`) <balance\|pay\|top\|shop\|spawners\|toggle\|info> | `veltryx.shards` (give/set: `veltryx.shards.admin`) | true / op |
 | `/home` (`/h`) · `/homes` (`/hs`) · `/sethome` (`/sh`) · `/delhome` (`/dh`) · `/buyhome` (`/bh`) | `veltryx.home` | true |
 | `/settings` | `veltryx.settings` | true |
-| `/rtp` [overworld\|nether\|end] | `veltryx.rtp` | true |
+| `/rtp` [overworld\|caves\|nether\|end] | `veltryx.rtp` | true |
 | `/offend` | `veltryx.offend` | op |
 | `/ban` | `veltryx.bans.ban` | op |
 | `/bans` · `/unban` | `veltryx.bans.manage` | op |
