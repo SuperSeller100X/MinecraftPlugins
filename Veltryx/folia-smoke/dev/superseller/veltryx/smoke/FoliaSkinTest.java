@@ -32,6 +32,8 @@ public final class FoliaSkinTest {
             SkinService service=new SkinService(dir.resolve("skins.yml"),grants,ranks,LOG);service.reload();
             Messages messages=new Messages(plugin);messages.reload();SkinCommands command=new SkinCommands(service,messages);
             Viewer a=new Viewer(),b=new Viewer();ranks.set(a.id,Rank.OG,RankStore.PERMANENT);ranks.set(b.id,Rank.OG,RankStore.PERMANENT);
+            check("OG alone has no automatic skins",service.availableTo(a.id).isEmpty() && service.availableTo(b.id).isEmpty());
+            grants.grant(a.id,"theo_trident");grants.grant(b.id,"theo_trident");
             with(a.id,()->command.onCommand(a.player,null,"skins",new String[0]));
             with(b.id,()->command.onCommand(b.player,null,"skins",new String[0]));
             check("each player gets an owned-skin GUI",a.top.getItem(0)!=null && b.top.getItem(0)!=null);

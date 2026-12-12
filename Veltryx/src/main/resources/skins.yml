@@ -1,18 +1,19 @@
 # Item-model skins. Edit this file, then run /veltryx reload.
-# Each listed rank ID automatically receives that skin while it is held.
-# Use a comma-separated string, e.g. "OG,MODERATOR", or "" for no rank grants.
-# Ranks are IDs from ranks.yml, not display names. OPs can additionally use
+# Listed rank IDs automatically receive that skin while held, except OG.
+# OG never grants a skin by itself, even when listed in an existing file.
+# Use a comma-separated string, e.g. "CONTRIBUTOR,MODERATOR", or "" for no
+# rank grants. Ranks are IDs from ranks.yml, not display names. OPs can use
 # /skin give <player> <skin_id> and /skin revoke <player> <skin_id>.
 # A skin never gives a player the item: it changes the model on a matching
 # item already held in the main hand. The resource pack must contain the model.
-# Theo Trident and aliases of its model always require the OG rank, even when
-# directly granted or listed under another rank.
+# Theo Trident and aliases always require OG as well as a direct grant or a
+# separate configured rank grant.
 skins:
   theo_trident:
     name: "Theo Trident"
     material: TRIDENT
     model: "veltryx:theo_trident"
-    ranks: "OG"
+    ranks: ""
   shard_trident:
     name: "Shard Trident"
     material: TRIDENT

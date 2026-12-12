@@ -54,6 +54,32 @@ public final class SkinTest {
         check("bundled definitions and display-name lookup", service.catalog().entries().size() == 2
                 && service.catalog().find("Theo Trident").id().equals("theo_trident")
                 && service.catalog().find("SHARD_TRIDENT").id().equals("shard_trident"));
+        String defaults = Files.readString(cfg);
+        check("neither bundled skin has an automatic rank grant", service.catalog().entries().stream().allMatch(e -> e.ranks().isEmpty()));
+        ranks.set(bob.id, Rank.OG, RankStore.PERMANENT);
+        check("OG alone receives no skins", service.availableTo(bob.id).isEmpty());
+        eq("OG alone does not own Theo", service.apply(bob.player, "theo_trident"), SkinService.Result.NOT_OWNED);
+        eq("OG alone does not own the shard appearance", service.apply(bob.player, "shard_trident"), SkinService.Result.NOT_OWNED);
+        run(command, bob, "skins");
+        check("OG player's GUI has no unlocked skin", bob.top.getItem(0) == null && bob.top.getItem(22) != null);
+
+        // Existing installations may still list OG. Do not rewrite their file,
+        // but OG alone must no longer grant either skin, even with mixed casing.
+        String legacyConfig = defaults.replace("ranks: \"\"", "ranks: \"oG\"");
+        Files.writeString(cfg, legacyConfig); service.reload();
+        check("legacy config remains unchanged", Files.readString(cfg).equals(legacyConfig));
+        check("legacy OG entries do not unlock skins", service.availableTo(bob.id).isEmpty()
+                && service.entitlement(bob.id, service.catalog().find("theo_trident")) == SkinService.Result.NOT_OWNED
+                && service.entitlement(bob.id, service.catalog().find("shard_trident")) == SkinService.Result.NOT_OWNED);
+        Files.writeString(cfg, defaults.replace("ranks: \"\"", "ranks: \"OG,MODERATOR\"")); service.reload();
+        ranks.set(bob.id, Rank.MODERATOR, RankStore.PERMANENT);
+        check("another configured rank can still grant skins to an OG", service.availableTo(bob.id).size() == 2);
+        ranks.remove(bob.id, "OG");
+        eq("another rank cannot bypass Theo's OG restriction", service.entitlement(bob.id, service.catalog().find("theo_trident")), SkinService.Result.OG_ONLY);
+        eq("another rank still grants a normal skin", service.entitlement(bob.id, service.catalog().find("shard_trident")), SkinService.Result.APPLIED);
+        ranks.remove(bob.id, "MODERATOR");
+        Files.writeString(cfg, defaults); service.reload();
+
         eq("unowned shard skin rejected", service.apply(alice.player, "shard_trident"), SkinService.Result.NOT_OWNED);
         eq("Theo restricted before OG even without a grant", service.apply(alice.player, "theo_trident"), SkinService.Result.OG_ONLY);
         run(command, alice, "skin", "give", "Alice", "shard_trident");
@@ -78,7 +104,10 @@ public final class SkinTest {
         ranks.set(alice.id, Rank.CONTRIBUTOR, RankStore.PERMANENT);
         ranks.set(alice.id, Rank.MODERATOR, RankStore.PERMANENT);
         ranks.set(alice.id, Rank.OG, 2);
-        check("OG as third simultaneous rank grants Theo", service.availableTo(alice.id).stream().anyMatch(e -> e.id().equals("theo_trident")));
+        check("OG as third rank does not automatically grant Theo", service.availableTo(alice.id).stream().noneMatch(e -> e.id().equals("theo_trident")));
+        run(command, operator, "skin", "give", "Alice", "theo_trident");
+        check("OP can grant Theo to an OG", grants.owns(alice.id, "theo_trident")
+                && service.availableTo(alice.id).stream().anyMatch(e -> e.id().equals("theo_trident")));
         AtomicBoolean protectedWrite = new AtomicBoolean();
         alice.inv.beforeWrite = () -> protectedWrite.set(Thread.holdsLock(service)
                 && Thread.holdsLock(ranks) && Thread.holdsLock(grants));
@@ -99,6 +128,7 @@ public final class SkinTest {
         eq("expired OG removes entitlement independently", service.apply(alice.player, "theo_trident"), SkinService.Result.OG_ONLY);
         eq("already-applied skin persists after rank expiry", after.getItemMeta().getItemModel(), SkinCatalog.THEO_MODEL);
         check("other simultaneous ranks remain", ranks.hasRank(alice.id, "contributor") && ranks.hasRank(alice.id, "moderator"));
+        eq("remove earlier direct Theo grant", grants.revoke(alice.id, "theo_trident"), SkinOwnershipStore.Result.SAVED);
         eq("forced direct grant cannot bypass OG check", grants.grant(alice.id, "theo_trident"), SkinOwnershipStore.Result.SAVED);
         eq("direct grant still fails without OG", service.apply(alice.player, "theo_trident"), SkinService.Result.OG_ONLY);
         ranks.set(alice.id, Rank.OG, RankStore.PERMANENT);

@@ -26,8 +26,12 @@ public final class SkinService {
     }
     /** An invalid edit never replaces the last valid catalog. */
     public synchronized void reload() {
-        try { catalog = SkinCatalog.load(file); }
-        catch (java.io.IOException | org.bukkit.configuration.InvalidConfigurationException | IllegalArgumentException ex) {
+        try {
+            catalog = SkinCatalog.load(file);
+            if (catalog.entries().stream().anyMatch(entry -> entry.ranks().stream().anyMatch("OG"::equalsIgnoreCase))) {
+                logger.warning("OG entries in skins.yml no longer grant skins automatically; use a direct grant or another rank.");
+            }
+        } catch (java.io.IOException | org.bukkit.configuration.InvalidConfigurationException | IllegalArgumentException ex) {
             logger.log(Level.SEVERE, "Could not load skins.yml; keeping the previous skin definitions", ex);
         }
     }
@@ -39,7 +43,11 @@ public final class SkinService {
         if (entry == null) return Result.UNKNOWN;
         if (entry.ogOnly() && !hasOg(player)) return Result.OG_ONLY;
         if (ownership.owns(player, entry.id())) return Result.APPLIED;
-        for (String rank : entry.ranks()) if (ranks.hasRank(player, rank)) return Result.APPLIED;
+        // OG is an eligibility restriction, never an automatic skin grant.
+        // Ignore it even in existing configs without rewriting the owner's file.
+        for (String rank : entry.ranks()) {
+            if (!"OG".equalsIgnoreCase(rank) && ranks.hasRank(player, rank)) return Result.APPLIED;
+        }
         return Result.NOT_OWNED;
     }
     public List<SkinCatalog.Entry> availableTo(UUID player) {

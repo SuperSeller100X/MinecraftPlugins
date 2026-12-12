@@ -146,15 +146,19 @@ tools, and custom spawners.
   Use `ranks: ""` for direct-grant-only access. Add other skins by adding their
   model to the server resource pack and defining them here; existing files are
   copied only if absent, and invalid edits keep the last valid definitions.
-  A rank entitlement lasts while the player holds that rank. Already-applied
-  appearance stays on the item after a rank expires, a grant is revoked, or
-  the item is traded. These cosmetic ranks do not provide gameplay permissions.
-- **Theo Trident** (`theo_trident`) is automatically available to OGs and is
-  hard-restricted to players who currently have the **OG** rank, including if
-  directly granted or its model is given another skin ID. An operator cannot
-  grant it to a player who lacks OG. The separate Shard Trident skin has no
-  automatic rank grant by default; its appearance alone does not add shard
-  weapon abilities.
+  **OG never grants skins automatically**, including when an older `skins.yml`
+  lists `OG`; that file is not rewritten. Other configured ranks still grant
+  skins, including to players who also hold OG. A rank entitlement lasts while
+  the player holds that rank. Already-applied appearance stays on the item
+  after a rank expires, a grant is revoked, or the item is traded. These
+  cosmetic ranks do not provide gameplay permissions.
+- **Theo Trident** (`theo_trident`) is not automatically granted by OG. Its use
+  is hard-restricted to players who currently have **OG**, including if
+  directly granted or its model is given another skin ID. By default it must be
+  granted with `/skin give <player> theo_trident`; an operator cannot grant it
+  to a player who lacks OG. A separate configured rank may also grant it to an
+  OG player. Shard Trident likewise has no automatic rank grant by default; its
+  appearance alone does not add shard weapon abilities.
 - Host the combined [resource pack](resourcepack/README.md). Both trident
   projects contain their own embedded textures; the pack uses item models
   without changing ordinary vanilla tridents. Held and inventory models use
