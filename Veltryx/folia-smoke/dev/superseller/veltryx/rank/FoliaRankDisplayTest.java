@@ -61,8 +61,8 @@ public final class FoliaRankDisplayTest {
             display.start();
             check("global start queues only entity tasks", a.region.queue.size() == 1 && b.region.queue.size() == 1);
             drain(pool, a.region, b.region);
-            check("both viewers see both Player head tags", packets.client(a).teams.get(Rank.PLAYER).equals(Set.of("RegionA", "RegionB"))
-                    && packets.client(b).teams.get(Rank.PLAYER).equals(Set.of("RegionA", "RegionB")));
+            check("both viewers see both Player head tags", packets.client(a).teams.get(RankGroup.single(Rank.PLAYER)).equals(Set.of("RegionA", "RegionB"))
+                    && packets.client(b).teams.get(RankGroup.single(Rank.PLAYER)).equals(Set.of("RegionA", "RegionB")));
             eq("default tab on the other region", text(packets.client(a).tabs.get(b.id)), "[Player] ");
 
             CountDownLatch go = new CountDownLatch(1);
@@ -71,16 +71,16 @@ public final class FoliaRankDisplayTest {
             go.countDown(); first.get(10, TimeUnit.SECONDS); second.get(10, TimeUnit.SECONDS);
             drain(pool, a.region, b.region);
             for (Session viewer : List.of(a, b)) {
-                check("concurrent assignment updates both viewers", packets.client(viewer).teams.get(Rank.ADMIN).contains("RegionA")
-                        && packets.client(viewer).teams.get(Rank.CONTRIBUTOR).contains("RegionB"));
+                check("concurrent assignment updates both viewers", packets.client(viewer).teams.get(RankGroup.single(Rank.ADMIN)).contains("RegionA")
+                        && packets.client(viewer).teams.get(RankGroup.single(Rank.CONTRIBUTOR)).contains("RegionB"));
                 eq("concurrent admin tab", text(packets.client(viewer).tabs.get(a.id)), "[Admin] ");
                 eq("concurrent contributor tab", text(packets.client(viewer).tabs.get(b.id)), "[Contributor] ");
             }
             clock.addAndGet(2_000L);
             global.timer.fire(); // on the global thread, not a player region
             drain(pool, a.region, b.region);
-            check("global expiry tick schedules both player regions", packets.client(a).teams.get(Rank.PLAYER).containsAll(Set.of("RegionA", "RegionB"))
-                    && packets.client(b).teams.get(Rank.PLAYER).containsAll(Set.of("RegionA", "RegionB")));
+            check("global expiry tick schedules both player regions", packets.client(a).teams.get(RankGroup.single(Rank.PLAYER)).containsAll(Set.of("RegionA", "RegionB"))
+                    && packets.client(b).teams.get(RankGroup.single(Rank.PLAYER)).containsAll(Set.of("RegionA", "RegionB")));
             eq("expired tab is Player", text(packets.client(b).tabs.get(a.id)), "[Player] ");
 
             display.rankChanged(a.id); // queue a task for the old session
@@ -90,8 +90,8 @@ public final class FoliaRankDisplayTest {
             Bukkit.testPlayers = List.of(replacement.player, b.player);
             display.onJoin(new PlayerJoinEvent() { @Override public Player getPlayer() { return replacement.player; } });
             drain(pool, a.region, b.region, replacement.region);
-            check("stale queued task did not resurrect the old session", packets.client(b).teams.get(Rank.PLAYER).contains("RegionA")
-                    && packets.client(replacement).teams.get(Rank.PLAYER).containsAll(Set.of("RegionA", "RegionB")));
+            check("stale queued task did not resurrect the old session", packets.client(b).teams.get(RankGroup.single(Rank.PLAYER)).contains("RegionA")
+                    && packets.client(replacement).teams.get(RankGroup.single(Rank.PLAYER)).containsAll(Set.of("RegionA", "RegionB")));
             check("all player and packet operations use viewer regions", a.wrongOwner == 0 && b.wrongOwner == 0
                     && replacement.wrongOwner == 0 && packets.wrongOwner == 0);
             packets.stopping = true;
@@ -196,7 +196,7 @@ public final class FoliaRankDisplayTest {
         void verifyOwner() { if (!id.equals(OWNER.get())) { wrongOwner++; throw new IllegalStateException("wrong region for " + name); } }
     }
     private static final class Client {
-        final Map<Rank, Set<String>> teams = new HashMap<>();
+        final Map<RankGroup, Set<String>> teams = new HashMap<>();
         final Map<UUID, Component> tabs = new HashMap<>();
     }
     private static final class Packets implements RankPackets {
@@ -209,14 +209,14 @@ public final class FoliaRankDisplayTest {
             if (!stopping && !player.getUniqueId().equals(OWNER.get())) { wrongOwner++; throw new IllegalStateException("packet off viewer region"); }
             count++;
         }
-        public void createTeam(Player viewer, Rank rank, Collection<String> entries) {
+        public void createTeam(Player viewer, RankGroup rank, Collection<String> entries) {
             verify(viewer); if (client(viewer).teams.putIfAbsent(rank, new HashSet<>(entries)) != null) throw new AssertionError("duplicate team");
         }
-        public void removeTeam(Player viewer, Rank rank) { verify(viewer); client(viewer).teams.remove(rank); }
-        public void addEntry(Player viewer, Rank rank, String entry) {
+        public void removeTeam(Player viewer, RankGroup rank) { verify(viewer); client(viewer).teams.remove(rank); }
+        public void addEntry(Player viewer, RankGroup rank, String entry) {
             verify(viewer); for (Set<String> team : client(viewer).teams.values()) team.remove(entry); client(viewer).teams.get(rank).add(entry);
         }
-        public void removeEntry(Player viewer, Rank rank, String entry) { verify(viewer); client(viewer).teams.get(rank).remove(entry); }
+        public void removeEntry(Player viewer, RankGroup rank, String entry) { verify(viewer); client(viewer).teams.get(rank).remove(entry); }
         public void tabName(Player viewer, UUID id, Component name) { verify(viewer); client(viewer).tabs.put(id, name); }
     }
 }

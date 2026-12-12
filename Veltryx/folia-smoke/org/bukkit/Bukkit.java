@@ -17,6 +17,10 @@ public final class Bukkit {
     public static java.util.function.BiPredicate<Integer, Integer> testChunkOwnership;
     public static BukkitScheduler testFallback;
     public static Collection<? extends Player> testPlayers = List.of();
+    public static java.util.function.BiFunction<org.bukkit.inventory.InventoryHolder, Integer, org.bukkit.inventory.Inventory> testInventoryFactory;
+    public static org.bukkit.inventory.Inventory createInventory(org.bukkit.inventory.InventoryHolder holder, int size, net.kyori.adventure.text.Component title) {
+        return testInventoryFactory == null ? null : testInventoryFactory.apply(holder, size);
+    }
     public static List<World> testWorlds = List.of();
     public static Predicate<Entity> testOwnership;
     public static GlobalRegionScheduler getGlobalRegionScheduler() { return testGlobal; }

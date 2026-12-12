@@ -121,9 +121,9 @@ public final class RankDisplayService implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onChat(AsyncChatEvent event) {
         if (!active || event.isCancelled()) return;
-        RankStore.View view = ranks.view(event.getPlayer().getUniqueId());
-        if (view == null) return;
-        Component prefix = prefix(view.rank());
+        List<RankStore.View> views = ranks.views(event.getPlayer().getUniqueId());
+        if (views == null) return;
+        Component prefix = RankGroup.fromViews(views).prefix();
         ChatRenderer previous = event.renderer();
         // Prefix the rendered message rather than changing displayName: legacy
         // format renderers may ignore the supplied sourceDisplayName entirely.
@@ -168,11 +168,11 @@ public final class RankDisplayService implements Listener {
         boolean changed;
         synchronized (viewer) {
             if (!isCurrent(viewer) || !viewer.player.isOnline()) return;
-            RankStore.View view = ranks.view(viewer.id);
+            List<RankStore.View> views = ranks.views(viewer.id);
             Component listName = viewer.player.playerListName();
             String name = viewer.player.getName();
             if (listName == null) listName = Component.text(name);
-            Target next = new Target(viewer.id, name, viewer.player, view == null ? null : view.rank(), listName);
+            Target next = new Target(viewer.id, name, viewer.player, views == null ? null : RankGroup.fromViews(views), listName);
             Target old = targets.put(viewer.id, next);
             changed = !next.equals(old);
         }
@@ -217,50 +217,52 @@ public final class RankDisplayService implements Listener {
             if (!isCurrent(viewer)) return;
             try {
                 List<Rank> definitions = ranks.definitions();
-                Set<Rank> defined = new HashSet<>(definitions);
+                Set<Rank> configured = new HashSet<>(definitions);
+                Set<RankGroup> defined = new HashSet<>();
+                for (Rank rank : definitions) defined.add(RankGroup.single(rank));
+                // A player can only be on one client team; make one team for
+                // each active combination, not one team per assigned rank.
+                for (Target target : targets.values()) {
+                    if (target.group != null && configured.containsAll(target.group.ranks())) defined.add(target.group);
+                }
                 Map<UUID, Target> desired = new HashMap<>();
                 for (Target target : targets.values()) {
-                    if (target.rank != null && defined.contains(target.rank)
-                            && viewer.player.canSee((Entity) target.player)) {
-                        desired.put(target.id, target);
-                    }
+                    if (target.group != null && defined.contains(target.group)
+                            && viewer.player.canSee((Entity) target.player)) desired.put(target.id, target);
                 }
-                // Remove obsolete or relabelled teams before recreating their IDs.
-                for (Rank old : new ArrayList<>(viewer.created)) {
+                for (RankGroup old : new ArrayList<>(viewer.created)) {
                     if (!defined.contains(old)) {
                         packets.removeTeam(viewer.player, old);
                         viewer.created.remove(old);
-                        viewer.members.entrySet().removeIf(entry -> entry.getValue().rank.equals(old));
+                        viewer.members.entrySet().removeIf(entry -> entry.getValue().group.equals(old));
                     }
                 }
-                // Create each configured team once per connection, including its initial entries.
-                for (Rank rank : definitions) {
-                    if (viewer.created.contains(rank)) continue;
+                for (RankGroup group : defined) {
+                    if (viewer.created.contains(group)) continue;
                     List<String> entries = new ArrayList<>();
-                    for (Target target : desired.values()) if (rank.equals(target.rank)) entries.add(target.name);
-                    packets.createTeam(viewer.player, rank, entries);
-                    viewer.created.add(rank);
+                    for (Target target : desired.values()) if (group.equals(target.group)) entries.add(target.name);
+                    packets.createTeam(viewer.player, group, entries);
+                    viewer.created.add(group);
                     for (Target target : desired.values()) {
-                        if (rank.equals(target.rank)) viewer.members.put(target.id, new Member(target.name, rank));
+                        if (group.equals(target.group)) viewer.members.put(target.id, new Member(target.name, group));
                     }
                 }
                 for (var old : new ArrayList<>(viewer.members.entrySet())) {
                     Target target = desired.get(old.getKey());
-                    Member expected = target == null ? null : new Member(target.name, target.rank);
+                    Member expected = target == null ? null : new Member(target.name, target.group);
                     if (!old.getValue().equals(expected)) {
-                        // Adding an entry to its new team automatically removes it
-                        // from the old one on the client. Avoid a stale REMOVE on
-                        // rank changes if another plugin has moved the entry.
+                        // A new team automatically moves an entry; do not send a
+                        // stale removal after another plugin changes membership.
                         if (target == null || !old.getValue().name.equals(target.name)) {
-                            packets.removeEntry(viewer.player, old.getValue().rank, old.getValue().name);
+                            packets.removeEntry(viewer.player, old.getValue().group, old.getValue().name);
                         }
                         viewer.members.remove(old.getKey());
                     }
                 }
                 for (Target target : desired.values()) {
                     if (!viewer.members.containsKey(target.id)) {
-                        packets.addEntry(viewer.player, target.rank, target.name);
-                        viewer.members.put(target.id, new Member(target.name, target.rank));
+                        packets.addEntry(viewer.player, target.group, target.name);
+                        viewer.members.put(target.id, new Member(target.name, target.group));
                     }
                 }
                 // A hidden or disconnected player is removed from Tab by the server.
@@ -276,9 +278,9 @@ public final class RankDisplayService implements Listener {
                     viewer.tabs.remove(entry.getKey());
                 }
                 for (Target target : desired.values()) {
-                    Tab tab = new Tab(target.name, target.rank, target.listName);
+                    Tab tab = new Tab(target.name, target.group, target.listName);
                     if (!tab.equals(viewer.tabs.get(target.id))) {
-                        packets.tabName(viewer.player, target.id, prefix(target.rank).append(target.listName));
+                        packets.tabName(viewer.player, target.id, target.group.prefix().append(target.listName));
                         viewer.tabs.put(target.id, tab);
                     }
                 }
@@ -308,8 +310,8 @@ public final class RankDisplayService implements Listener {
                         try { packets.tabName(viewer.player, entry.getKey(), original); }
                         catch (RuntimeException ignored) { /* disconnect during shutdown */ }
                     }
-                    for (Rank rank : viewer.created) {
-                        try { packets.removeTeam(viewer.player, rank); }
+                    for (RankGroup group : viewer.created) {
+                        try { packets.removeTeam(viewer.player, group); }
                         catch (RuntimeException ignored) { /* disconnect during shutdown */ }
                     }
                     viewer.tabs.clear(); viewer.members.clear(); viewer.created.clear();
@@ -320,17 +322,13 @@ public final class RankDisplayService implements Listener {
         targets.clear();
     }
 
-    private static Component prefix(Rank rank) {
-        return Component.text("[" + rank.displayName() + "] ");
-    }
-
-    private record Target(UUID id, String name, Player player, Rank rank, Component listName) { }
-    private record Member(String name, Rank rank) { }
-    private record Tab(String name, Rank rank, Component listName) { }
+    private record Target(UUID id, String name, Player player, RankGroup group, Component listName) { }
+    private record Member(String name, RankGroup group) { }
+    private record Tab(String name, RankGroup group, Component listName) { }
     private static final class Viewer {
         final UUID id;
         final Player player;
-        final Set<Rank> created = new HashSet<>();
+        final Set<RankGroup> created = new HashSet<>();
         final Map<UUID, Member> members = new HashMap<>();
         final Map<UUID, Tab> tabs = new HashMap<>();
         Viewer(UUID id, Player player) { this.id = id; this.player = player; }

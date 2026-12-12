@@ -1,0 +1,257 @@
+package dev.superseller.veltryx.smoke;
+
+import dev.superseller.veltryx.config.Messages;
+import dev.superseller.veltryx.rank.Rank;
+import dev.superseller.veltryx.rank.RankStore;
+import dev.superseller.veltryx.shards.ShardCatalog;
+import dev.superseller.veltryx.shards.ShardItems;
+import dev.superseller.veltryx.skins.*;
+import dev.superseller.veltryx.util.PlatformScheduler;
+import java.lang.reflect.Proxy;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.logging.*;
+import net.kyori.adventure.text.Component;
+import org.bukkit.*;
+import org.bukkit.entity.Player;
+import org.bukkit.enchantments.Enchantment;
+import org.bukkit.event.inventory.*;
+import org.bukkit.inventory.*;
+import org.bukkit.inventory.meta.Damageable;
+import org.bukkit.persistence.PersistentDataType;
+import org.bukkit.plugin.Plugin;
+import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.scheduler.*;
+
+/** Skin ownership, held-item mutation and GUI tests using offline API doubles. */
+public final class SkinTest {
+    private static int checks;
+    public static void main(String[] args) throws Exception {
+        Path root = Files.createTempDirectory("veltryx-skins-");
+        try { run(root); }
+        finally {
+            Bukkit.testScheduler = null; Bukkit.testInventoryFactory = null; Bukkit.testOnlinePlayers = List.of();
+            try (var files = Files.walk(root)) { files.sorted(Comparator.reverseOrder()).forEach(p -> { try { Files.deleteIfExists(p); } catch (Exception ignored) { } }); }
+        }
+        System.out.println("Skins, ownership and GUI doubles: " + checks + " passed.");
+    }
+    private static void run(Path root) throws Exception {
+        TestPlugin plugin = new TestPlugin(root); Scheduler scheduler = new Scheduler();
+        Bukkit.testScheduler = scheduler; Bukkit.testInventoryFactory = Inv::new; PlatformScheduler.init(plugin);
+        Messages messages = new Messages(plugin); messages.reload();
+        Path cfg = root.resolve("skins.yml"); Files.copy(Path.of("src/main/resources/skins.yml"), cfg);
+        AtomicLong clock = new AtomicLong(1_000_000L);
+        RankStore ranks = new RankStore(root.resolve("ranks.properties"), plugin.log, clock::get); ranks.load();
+        SkinOwnershipStore grants = new SkinOwnershipStore(root.resolve("skins.properties"), plugin.log); grants.load();
+        SkinService service = new SkinService(cfg, grants, ranks, plugin.log); service.reload();
+        SkinCommands command = new SkinCommands(service, messages);
+        Viewer alice = new Viewer("Alice", false), operator = new Viewer("Operator", true), bob = new Viewer("Bob", false);
+        Bukkit.testOnlinePlayers = List.of(alice.player, operator.player, bob.player);
+        check("bundled definitions and display-name lookup", service.catalog().entries().size() == 2
+                && service.catalog().find("Theo Trident").id().equals("theo_trident")
+                && service.catalog().find("SHARD_TRIDENT").id().equals("shard_trident"));
+        eq("unowned shard skin rejected", service.apply(alice.player, "shard_trident"), SkinService.Result.NOT_OWNED);
+        eq("Theo restricted before OG even without a grant", service.apply(alice.player, "theo_trident"), SkinService.Result.OG_ONLY);
+        run(command, alice, "skin", "give", "Alice", "shard_trident");
+        check("non-op with permission cannot grant", !grants.owns(alice.id, "shard_trident"));
+        run(command, operator, "skin", "give", "Alice", "theo_trident");
+        check("OP cannot give OG-only skin to non-OG", !grants.owns(alice.id, "theo_trident"));
+        run(command, operator, "skin", "give", "Alice", "Shard", "Trident");
+        check("OP can grant by display name", grants.owns(alice.id, "shard_trident"));
+        SkinOwnershipStore restarted = new SkinOwnershipStore(root.resolve("skins.properties"), plugin.log); restarted.load();
+        check("direct grant survives restart", restarted.owns(alice.id, "shard_trident"));
+        eq("requires a matching held item", service.apply(alice.player, "shard_trident"), SkinService.Result.WRONG_ITEM);
+
+        ShardItems shard = new ShardItems(plugin);
+        ItemStack item = shard.create(new ShardCatalog().byId("shard_trident"), 0);
+        var meta = item.getItemMeta(); ((Damageable) meta).setDamage(57); meta.displayName(Component.text("My unique trident"));
+        meta.lore(List.of(Component.text("My original lore"))); meta.addEnchant(Enchantment.RIPTIDE, 3, true);
+        meta.getPersistentDataContainer().set(NamespacedKey.fromString("other:important"), PersistentDataType.STRING, "keep me");
+        item.setItemMeta(meta); shard.toggleAbility(item); shard.markWarned(item, 1);
+        ItemStack before = item.clone();
+        alice.inv.setItemInMainHand(item);
+        // Use another skin first so the resulting change is observable.
+        ranks.set(alice.id, Rank.CONTRIBUTOR, RankStore.PERMANENT);
+        ranks.set(alice.id, Rank.MODERATOR, RankStore.PERMANENT);
+        ranks.set(alice.id, Rank.OG, 2);
+        check("OG as third simultaneous rank grants Theo", service.availableTo(alice.id).stream().anyMatch(e -> e.id().equals("theo_trident")));
+        AtomicBoolean protectedWrite = new AtomicBoolean();
+        alice.inv.beforeWrite = () -> protectedWrite.set(Thread.holdsLock(service)
+                && Thread.holdsLock(ranks) && Thread.holdsLock(grants));
+        run(command, alice, "skin", "equip", "Theo", "Trident");
+        alice.inv.beforeWrite = null;
+        check("model write is serialized with catalog, rank and direct-grant changes", protectedWrite.get());
+        ItemStack after = alice.inv.getItemInMainHand();
+        var expectedMeta = before.getItemMeta(); expectedMeta.setItemModel(SkinCatalog.THEO_MODEL); before.setItemMeta(expectedMeta);
+        check("all properties except item model are unchanged", after.isSimilar(before) && after.getAmount() == before.getAmount());
+        check("shard identity, age, warning, toggles and enchants survive", "shard_trident".equals(shard.itemId(after))
+                && shard.created(after) != null && shard.lifetime(after) != null && shard.warnedBits(after) == 2
+                && !shard.abilityEnabled(after) && after.getEnchantmentLevel(Enchantment.RIPTIDE) == 3);
+        eq("already-customized shard trident is not overwritten by migration", shard.upgradeLegacy(after), after);
+        run(command, alice, "skin", "equip", "shard_trident");
+        eq("no cooldown and another owned model may be applied immediately", after.getItemMeta().getItemModel(), ShardItems.SHARD_TRIDENT_MODEL);
+        run(command, alice, "skin", "equip", "theo_trident");
+        clock.addAndGet(2_000L);
+        eq("expired OG removes entitlement independently", service.apply(alice.player, "theo_trident"), SkinService.Result.OG_ONLY);
+        eq("already-applied skin persists after rank expiry", after.getItemMeta().getItemModel(), SkinCatalog.THEO_MODEL);
+        check("other simultaneous ranks remain", ranks.hasRank(alice.id, "contributor") && ranks.hasRank(alice.id, "moderator"));
+        eq("forced direct grant cannot bypass OG check", grants.grant(alice.id, "theo_trident"), SkinOwnershipStore.Result.SAVED);
+        eq("direct grant still fails without OG", service.apply(alice.player, "theo_trident"), SkinService.Result.OG_ONLY);
+        ranks.set(alice.id, Rank.OG, RankStore.PERMANENT);
+        eq("regained OG immediately restores access", service.apply(alice.player, "theo_trident"), SkinService.Result.APPLIED);
+
+        ItemStack legacy = shard.create(new ShardCatalog().byId("shard_trident"), 0);
+        var oldMeta = legacy.getItemMeta(); oldMeta.setItemModel(null); ((Damageable) oldMeta).setDamage(37); legacy.setItemMeta(oldMeta);
+        ItemStack upgraded = shard.upgradeLegacy(legacy), expected = legacy.clone();
+        var em = expected.getItemMeta(); em.setItemModel(ShardItems.SHARD_TRIDENT_MODEL); expected.setItemMeta(em);
+        check("old shard trident migrates model only", upgraded != legacy && upgraded.isSimilar(expected));
+        check("new shop trident and icon have the new model", shard.create(new ShardCatalog().byId("shard_trident"), 0).getItemMeta().getItemModel().equals(ShardItems.SHARD_TRIDENT_MODEL)
+                && shard.displayIcon(new ShardCatalog().byId("shard_trident"), 400).getItemMeta().getItemModel().equals(ShardItems.SHARD_TRIDENT_MODEL));
+        var customMeta = legacy.getItemMeta(); customMeta.setCustomModelData(31); legacy.setItemMeta(customMeta);
+        check("migration preserves custom-model-data selectors", shard.upgradeLegacy(legacy) == legacy);
+
+        // Model-only previews stay in a completely read-only menu; click schedules
+        // a fresh entitlement/held-item check on the owning player's thread.
+        run(command, alice, "skins");
+        check("owned-only GUI displays both accessible skins", alice.top.getItem(0) != null && alice.top.getItem(1) != null);
+        int beforeCount = alice.inv.count();
+        Click stolen = new Click(alice, bob.player, 0, ClickType.LEFT); command.onClick(stolen);
+        check("another viewer cannot use menu", stolen.isCancelled() && scheduler.next.isEmpty());
+        Click shift = new Click(alice, alice.player, 0, ClickType.SHIFT_LEFT); command.onClick(shift);
+        check("shift-click cannot take preview", shift.isCancelled() && scheduler.next.isEmpty());
+        Click bottom = new Click(alice, alice.player, 54, ClickType.LEFT); command.onClick(bottom);
+        check("bottom inventory click cancelled", bottom.isCancelled() && scheduler.next.isEmpty());
+        Drag drag = new Drag(alice); command.onDrag(drag); check("dragging into or out of menu cancelled", drag.isCancelled());
+        Click click = new Click(alice, alice.player, 0, ClickType.LEFT); command.onClick(click);
+        check("GUI skin click deferred", click.isCancelled() && scheduler.next.size() == 1);
+        scheduler.next.remove(0).run();
+        check("GUI applies without delivering an item", alice.inv.count() == beforeCount && alice.inv.addCalls == 0
+                && alice.inv.getItemInMainHand().getItemMeta().getItemModel().equals(SkinCatalog.THEO_MODEL));
+        // Remove rank between click and scheduled application.
+        Click staleRank = new Click(alice, alice.player, 0, ClickType.RIGHT); command.onClick(staleRank);
+        ranks.remove(alice.id, "OG"); var mm = after.getItemMeta(); mm.setItemModel(ShardItems.SHARD_TRIDENT_MODEL); after.setItemMeta(mm);
+        scheduler.next.remove(0).run();
+        eq("stale GUI cannot bypass rank removal", after.getItemMeta().getItemModel(), ShardItems.SHARD_TRIDENT_MODEL);
+        ranks.set(alice.id, Rank.OG, RankStore.PERMANENT);
+        Click staleConfig = new Click(alice, alice.player, 0, ClickType.LEFT); command.onClick(staleConfig);
+        String original = Files.readString(cfg);
+        Files.writeString(cfg, original.replace("name: \"Theo Trident\"", "name: \"Renamed Theo\"")); service.reload();
+        scheduler.next.remove(0).run();
+        eq("old GUI cannot apply a redefined skin", after.getItemMeta().getItemModel(), ShardItems.SHARD_TRIDENT_MODEL);
+        Click staleGrant = new Click(alice, alice.player, 1, ClickType.LEFT); command.onClick(staleGrant);
+        eq("direct grant revoked before queued click", grants.revoke(alice.id, "shard_trident"), SkinOwnershipStore.Result.SAVED);
+        var beforeRevokedClick = after.getItemMeta(); beforeRevokedClick.setItemModel(SkinCatalog.THEO_MODEL); after.setItemMeta(beforeRevokedClick);
+        scheduler.next.remove(0).run();
+        eq("queued GUI cannot bypass grant revocation", after.getItemMeta().getItemModel(), SkinCatalog.THEO_MODEL);
+        eq("direct grant restored for subsequent checks", grants.grant(alice.id, "shard_trident"), SkinOwnershipStore.Result.SAVED);
+        Files.writeString(cfg, "skins:\n  bad:\n    material: STONE\n    model: 'bad model'\n"); service.reload();
+        check("invalid catalog keeps last valid snapshot", service.catalog().find("Renamed Theo") != null);
+        Files.writeString(cfg, original.replace("ranks: \"\"", "ranks: \"MODERATOR\"")); service.reload();
+        run(command, operator, "skin", "revoke", "Alice", "shard_trident");
+        check("rank-configured skin still available after direct revoke", !grants.owns(alice.id, "shard_trident")
+                && service.entitlement(alice.id, service.catalog().find("shard_trident")) == SkinService.Result.APPLIED);
+        ranks.remove(alice.id, "MODERATOR");
+        eq("rank skin stops being applicable immediately on removal", service.apply(alice.player, "shard_trident"), SkinService.Result.NOT_OWNED);
+        // An alias or deliberately permissive rank list cannot bypass Theo's hard restriction.
+        Files.writeString(cfg, "skins:\n  alias:\n    name: Alias\n    material: TRIDENT\n    model: 'veltryx:theo_trident'\n    ranks: 'CONTRIBUTOR'\n"); service.reload();
+        ranks.remove(alice.id, "OG");
+        eq("Theo model alias remains OG-only", service.apply(alice.player, "alias"), SkinService.Result.OG_ONLY);
+        Path invalid = root.resolve("invalid.yml");
+        for (String yaml : List.of("skins:\n  bad:\n    name: Bad\n    material: PAPER\n    model: 'veltryx:christmas_hat'\n",
+                "skins:\n  bad:\n    material: TRIDENT\n    model: 'invalid'\n",
+                "skins:\n  bad:\n    material: TRIDENT\n    model: 'veltryx:test'\n    ranks: 'BAD!,OG'\n")) {
+            Files.writeString(invalid, yaml); boolean rejected = false;
+            try { SkinCatalog.load(invalid); } catch (IllegalArgumentException | org.bukkit.configuration.InvalidConfigurationException ex) { rejected = true; }
+            check("unsafe definition rejected", rejected);
+        }
+        failureAndConcurrency(root, plugin.log);
+    }
+    private static void failureAndConcurrency(Path root, Logger log) throws Exception {
+        Path file = root.resolve("concurrent.properties"); SkinOwnershipStore store = new SkinOwnershipStore(file, log); store.load();
+        List<UUID> ids = java.util.stream.IntStream.range(0, 24).mapToObj(i -> UUID.randomUUID()).toList();
+        var pool = Executors.newFixedThreadPool(6); CountDownLatch start = new CountDownLatch(1);
+        try {
+            List<Future<SkinOwnershipStore.Result>> writes = new ArrayList<>();
+            for (UUID id : ids) writes.add(pool.submit(() -> { start.await(); return store.grant(id, "shard_trident"); }));
+            start.countDown(); for (var write : writes) eq("concurrent grant saved", write.get(30, TimeUnit.SECONDS), SkinOwnershipStore.Result.SAVED);
+        } finally { pool.shutdownNow(); }
+        SkinOwnershipStore read = new SkinOwnershipStore(file, log); read.load();
+        for (UUID id : ids) check("concurrent grant survives restart", read.owns(id, "shard_trident"));
+        UUID first = ids.get(0); Path backup = root.resolve("grants-backup"); Files.move(file, backup); Files.createDirectory(file);
+        eq("failed save reported", store.grant(first, "other"), SkinOwnershipStore.Result.UNAVAILABLE);
+        check("failed save did not publish grant", !store.owns(first, "other"));
+        Files.delete(file); Files.move(backup, file);
+        eq("retry works after repair", store.grant(first, "other"), SkinOwnershipStore.Result.SAVED);
+        store.close(); eq("closed storage rejects writes", store.grant(first, "x"), SkinOwnershipStore.Result.UNAVAILABLE);
+        for (String bad : List.of("not-uuid=theo_trident\n", first + "=bad!\n", first + "=x,x\n", first + "=x\n" + first + "=y\n")) {
+            Path corrupt = root.resolve("corrupt.properties"); Files.writeString(corrupt, bad, StandardCharsets.ISO_8859_1);
+            SkinOwnershipStore locked = new SkinOwnershipStore(corrupt, log); locked.load();
+            check("corrupt ownership fails closed", !locked.available() && locked.grant(first, "x") == SkinOwnershipStore.Result.UNAVAILABLE);
+            eq("corrupt file preserved", Files.readString(corrupt, StandardCharsets.ISO_8859_1), bad);
+        }
+    }
+    private static void run(SkinCommands c, Viewer v, String label, String... args) { check("command handled", c.onCommand(v.player, null, label, args)); }
+    private static void check(String name, boolean condition) { if (!condition) throw new AssertionError(name); checks++; }
+    private static void eq(String name, Object actual, Object expected) { check(name + " expected=" + expected + " actual=" + actual, Objects.equals(actual, expected)); }
+    private static final class TestPlugin extends JavaPlugin {
+        final Path dir; final Logger log = Logger.getLogger("skin-test");
+        TestPlugin(Path dir) { this.dir = dir; log.setLevel(Level.OFF); }
+        public java.io.File getDataFolder() { return dir.toFile(); } public Logger getLogger() { return log; }
+        public java.io.InputStream getResource(String name) { try { return Files.newInputStream(Path.of("src/main/resources").resolve(name)); } catch (Exception ex) { return null; } }
+    }
+    private static final class Scheduler implements BukkitScheduler {
+        final List<Runnable> next = new ArrayList<>(); final BukkitTask task = () -> { };
+        public BukkitTask runTask(Plugin p, Runnable r) { next.add(r); return task; }
+        public BukkitTask runTaskLater(Plugin p, Runnable r, long d) { next.add(r); return task; }
+        public BukkitTask runTaskAsynchronously(Plugin p, Runnable r) { return runTask(p,r); }
+        public BukkitTask runTaskTimer(Plugin p, Runnable r, long d, long every) { return task; }
+    }
+    private static class Inv implements Inventory {
+        final InventoryHolder holder; final ItemStack[] slots;
+        Inv(InventoryHolder holder, int size) { this.holder = holder; slots = new ItemStack[size]; }
+        public void setItem(int i, ItemStack item) { slots[i] = item; } public ItemStack getItem(int i) { return slots[i]; }
+        public int getSize() { return slots.length; } public ItemStack[] getContents() { return slots.clone(); } public InventoryHolder getHolder() { return holder; }
+    }
+    private static final class PlayerInv extends Inv implements PlayerInventory {
+        int addCalls; Runnable beforeWrite; PlayerInv() { super(null, 36); }
+        public ItemStack getChestplate() { return null; }
+        public java.util.HashMap<Integer,ItemStack> addItem(ItemStack... items) { addCalls++; return new java.util.HashMap<>(); }
+        public ItemStack getItemInMainHand() { return getItem(0); }
+        public void setItemInMainHand(ItemStack item) { if (beforeWrite != null) beforeWrite.run(); setItem(0,item); }
+        int count() { int total = 0; for (ItemStack stack : slots) if (stack != null) total += stack.getAmount(); return total; }
+    }
+    private static final class View implements InventoryView {
+        final Inventory top, bottom; ItemStack cursor; View(Inventory a, Inventory b) { top=a; bottom=b; }
+        public Inventory getTopInventory() { return top; } public Inventory getBottomInventory() { return bottom; }
+        public ItemStack getCursor() { return cursor; } public void setCursor(ItemStack item) { cursor=item; }
+    }
+    private static final class Viewer {
+        final UUID id = UUID.randomUUID(); final String name; final boolean op; final PlayerInv inv = new PlayerInv();
+        Inventory top = new Inv(null,5); View view = new View(top,inv); final Player player; final List<Component> messages = new ArrayList<>();
+        Viewer(String name, boolean op) {
+            this.name=name; this.op=op;
+            player=(Player)Proxy.newProxyInstance(Player.class.getClassLoader(),new Class<?>[]{Player.class},(p,m,a)->switch(m.getName()) {
+                case "getUniqueId" -> id; case "getName" -> name; case "isOp" -> op;
+                case "hasPermission", "isOnline", "hasPlayedBefore" -> true;
+                case "getInventory" -> inv; case "getOpenInventory" -> view;
+                case "openInventory" -> { top=(Inventory)a[0]; view=new View(top,inv); yield view; }
+                case "sendMessage" -> { if(a != null && a.length==1 && a[0] instanceof Component c) messages.add(c); yield null; }
+                case "hashCode" -> System.identityHashCode(p); case "equals" -> p == a[0]; default -> zero(m.getReturnType());
+            });
+        }
+    }
+    private static Object zero(Class<?> c) { if(!c.isPrimitive() || c==void.class)return null; if(c==boolean.class)return false; if(c==long.class)return 0L; if(c==double.class)return 0d; if(c==float.class)return 0f; return 0; }
+    private static final class Click extends InventoryClickEvent {
+        final Viewer viewer; final Player who; final int slot; final ClickType click;
+        Click(Viewer viewer,Player who,int slot,ClickType click) { this.viewer=viewer;this.who=who;this.slot=slot;this.click=click; }
+        public Inventory getInventory() { return viewer.top; } public org.bukkit.entity.HumanEntity getWhoClicked() { return who; }
+        public int getRawSlot() { return slot; } public ClickType getClick() { return click; } public InventoryView getView() { return viewer.view; }
+    }
+    private static final class Drag extends InventoryDragEvent {
+        final Viewer viewer; Drag(Viewer viewer) { this.viewer=viewer; } public InventoryView getView() { return viewer.view; }
+    }
+}

@@ -150,7 +150,8 @@ for key, sites in sorted(used_messages.items()):
 for key in sorted(message_keys):
     # Legacy templates are retained for existing customized messages.yml files.
     if key in {"prefix", "shop.search-prompt", "shop.quick-search-prompt", "countdown.usage",
-               "rank.invalid-rank", "tpa.received", "tpa.received-here", "tpa.pulled", "tpa.pulled-you"}:
+               "rank.invalid-rank", "rank.self", "rank.self-temporary", "rank.set-permanent",
+               "rank.set-temporary", "rank.usage", "tpa.received", "tpa.received-here", "tpa.pulled", "tpa.pulled-you"}:
         continue
     if key not in used_messages and not key.startswith("ban-screen"):
         warn(f"messages.yml key '{key}' is never referenced from Java")

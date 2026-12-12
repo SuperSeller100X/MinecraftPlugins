@@ -10,7 +10,7 @@ import org.bukkit.enchantments.Enchantment;
 /**
  * The shard shop catalog: the shard weapons and tools. Prices are balanced
  * against the passive income of 1 shard/minute (60/hour): a weapon or tool
- * costs 500 shards (~8 hours of play) and self-destructs 24 real-time hours
+ * costs 400 shards (~6 hours 40 minutes of play) and self-destructs 24 real-time hours
  * after purchase, exactly like the ShardTools plugin. The void totem is a
  * cheaper backup at 150 shards. Buy-with-money shard purchasing is
  * deliberately NOT part of this catalog - shards are earned by playing,
@@ -67,10 +67,10 @@ public final class ShardCatalog {
     private final Map<String, Entry> entries = new LinkedHashMap<>();
 
     public ShardCatalog() {
-        // The four weapons/tools cost 500 shards each (~8h of play at 1/min),
+        // The four weapons/tools cost 400 shards each (~6h 40m of play at 1/min),
         // the void totem 150. All tools self-destruct 24h after purchase.
         entries.put("shard_spear", new Entry("shard_spear", "NETHERITE_SPEAR",
-                "Shard Spear", 500, 24L * 60 * 60 * 1000,
+                "Shard Spear", 400, 24L * 60 * 60 * 1000,
                 Behavior.LUNGE_SPEAR,
                 List.of(new EnchantSpec(Enchantment.LUNGE, 3, "Lunge III"),
                         new EnchantSpec(Enchantment.SHARPNESS, 5, "Sharpness V"),
@@ -80,7 +80,7 @@ public final class ShardCatalog {
                 List.of("§7Jab with §bLunge III§7 to propel forward.",
                         "§7Lunge uses §b90% less exhaustion§7.")));
         entries.put("shard_trident", new Entry("shard_trident", "TRIDENT",
-                "Shard Trident", 500, 24L * 60 * 60 * 1000,
+                "Shard Trident", 400, 24L * 60 * 60 * 1000,
                 Behavior.RIPTIDE_TRIDENT,
                 List.of(new EnchantSpec(Enchantment.RIPTIDE, 3, "Riptide III"),
                         new EnchantSpec(Enchantment.UNBREAKING, 3, "Unbreaking III"),
@@ -90,7 +90,7 @@ public final class ShardCatalog {
                         "§7Hold to charge; release to launch.",
                         "§7Dry cooldown: §e5 seconds§7.")));
         entries.put("shard_axe", new Entry("shard_axe", "NETHERITE_AXE",
-                "Shard Axe", 500, 24L * 60 * 60 * 1000,
+                "Shard Axe", 400, 24L * 60 * 60 * 1000,
                 Behavior.TREE_AXE,
                 List.of(new EnchantSpec(Enchantment.EFFICIENCY, 5, "Efficiency V"),
                         new EnchantSpec(Enchantment.UNBREAKING, 3, "Unbreaking III"),
@@ -101,7 +101,7 @@ public final class ShardCatalog {
                         "§7Mines a §b3x3 §7area on other blocks.",
                         "§7Includes §bSilk Touch§7.")));
         entries.put("shard_pickaxe", new Entry("shard_pickaxe", "NETHERITE_PICKAXE",
-                "Shard Pickaxe", 500, 24L * 60 * 60 * 1000,
+                "Shard Pickaxe", 400, 24L * 60 * 60 * 1000,
                 Behavior.AREA_MINE,
                 List.of(new EnchantSpec(Enchantment.EFFICIENCY, 5, "Efficiency V"),
                         new EnchantSpec(Enchantment.UNBREAKING, 3, "Unbreaking III"),

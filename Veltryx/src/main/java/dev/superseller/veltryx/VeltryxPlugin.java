@@ -94,6 +94,9 @@ public final class VeltryxPlugin extends JavaPlugin {
     private RulesService rules;
     private RankStore ranks;
     private RankDisplayService rankDisplay;
+    private dev.superseller.veltryx.skins.SkinOwnershipStore skinOwnership;
+    private dev.superseller.veltryx.skins.SkinService skins;
+    private dev.superseller.veltryx.skins.SkinCommands skinCommands;
     private SusGui susGui;
     private OffendGui offendGui;
     private dev.superseller.veltryx.shop.SellPrices sellPrices;
@@ -162,6 +165,15 @@ public final class VeltryxPlugin extends JavaPlugin {
             ranks.load();
             reloadRankCatalog();
             rankDisplay = new RankDisplayService(ranks, getLogger());
+
+            stage = "skins";
+            skinOwnership = new dev.superseller.veltryx.skins.SkinOwnershipStore(
+                    getDataFolder().toPath().resolve("skin-ownership.properties"), getLogger());
+            skinOwnership.load();
+            skins = new dev.superseller.veltryx.skins.SkinService(
+                    getDataFolder().toPath().resolve("skins.yml"), skinOwnership, ranks, getLogger());
+            skins.reload();
+            skinCommands = new dev.superseller.veltryx.skins.SkinCommands(skins, messages);
 
             stage = "services";
             economy = new EconomyService(store, config);
@@ -310,6 +322,7 @@ public final class VeltryxPlugin extends JavaPlugin {
         mergeResource("sell-prices.yml");
         copyResourceIfMissing("ranks.yml");
         copyResourceIfMissing("links.yml");
+        copyResourceIfMissing("skins.yml");
     }
 
     // This is a user-editable catalog, not a set of defaults to merge: a
@@ -395,6 +408,7 @@ public final class VeltryxPlugin extends JavaPlugin {
     public void onDisable() {
         if (rules != null) rules.shutdown();
         if (rankDisplay != null) rankDisplay.shutdown();
+        if (skinOwnership != null) skinOwnership.close();
         if (ranks != null) ranks.close();
         if (countdowns != null) countdowns.shutdown();
         if (votes != null) votes.shutdown();
@@ -418,6 +432,7 @@ public final class VeltryxPlugin extends JavaPlugin {
         config.reload(getConfig());
         messages.reload();
         reloadRankCatalog();
+        if (skins != null) skins.reload();
         if (linksGui != null) linksGui.reload();
         anticheat.reload();
     }
@@ -438,6 +453,8 @@ public final class VeltryxPlugin extends JavaPlugin {
     private void registerCommands(ReportService reports) {
         RankCommand rankCommand = new RankCommand(ranks, messages, rankDisplay::rankChanged);
         bind("rank", rankCommand, rankCommand);
+        bind("skin", skinCommands, skinCommands);
+        bind("skins", skinCommands, skinCommands);
         RulesCommand rulesCommand = new RulesCommand(rules, messages);
         bind("rules", rulesCommand, rulesCommand);
         EcoCommand ecoCommand = new EcoCommand(economy, messages, config);
@@ -540,6 +557,7 @@ public final class VeltryxPlugin extends JavaPlugin {
         register(candyCane);
         register(adventCommand);
         register(collectiblesGui);
+        register(skinCommands);
         register(linksGui);
         register(sellGui);
         register(homesGui);

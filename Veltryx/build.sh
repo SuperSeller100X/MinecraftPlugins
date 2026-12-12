@@ -60,6 +60,7 @@ find smoke -name '*.java' >target/smoke-sources.txt
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.VoteTest
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.RulesTest
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.RankTest
+"$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.SkinTest
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.rank.RankDisplayTest
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.RtpGuiTest
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.rtp.RtpColumnSearchTest
@@ -92,6 +93,7 @@ find folia-smoke -name '*.java' ! -path '*/io/papermc/paper/threadedregions/Regi
 "$JAVA_BIN" -cp "$FOLIA_MARKER_OUT:$FOLIA_SMOKE_OUT:$OUT:src/main/resources" dev.superseller.veltryx.smoke.FoliaOreVisibilityTest
 "$JAVA_BIN" -cp "$FOLIA_MARKER_OUT:$FOLIA_SMOKE_OUT:$OUT:src/main/resources" dev.superseller.veltryx.smoke.FoliaRulesTest
 "$JAVA_BIN" -cp "$FOLIA_MARKER_OUT:$FOLIA_SMOKE_OUT:$OUT:src/main/resources" dev.superseller.veltryx.smoke.FoliaRankTest
+"$JAVA_BIN" -cp "$FOLIA_MARKER_OUT:$FOLIA_SMOKE_OUT:$OUT:src/main/resources" dev.superseller.veltryx.smoke.FoliaSkinTest
 "$JAVA_BIN" -cp "$FOLIA_MARKER_OUT:$FOLIA_SMOKE_OUT:$OUT:src/main/resources" dev.superseller.veltryx.rank.FoliaRankDisplayTest
 "$JAVA_BIN" -cp "$FOLIA_MARKER_OUT:$FOLIA_SMOKE_OUT:$OUT:src/main/resources" dev.superseller.veltryx.christmas.FoliaSnowTest
 "$JAVA_BIN" -cp "$FOLIA_MARKER_OUT:$FOLIA_SMOKE_OUT:$OUT:src/main/resources" dev.superseller.veltryx.christmas.FoliaCandyTest
@@ -129,6 +131,8 @@ if [[ -n "${PAPER_API_CLASSPATH:-}" ]]; then
   "$JAVA_BIN" -cp "$PAPER_API_CLASSPATH:$PAPER_API_OUT:$PAPER_SMOKE_OUT:src/main/resources" \
     dev.superseller.veltryx.smoke.PaperRankApiTest
   "$JAVA_BIN" -cp "$PAPER_API_CLASSPATH:$PAPER_API_OUT:$PAPER_SMOKE_OUT:src/main/resources" \
+    dev.superseller.veltryx.smoke.PaperSkinApiTest
+  "$JAVA_BIN" -cp "$PAPER_API_CLASSPATH:$PAPER_API_OUT:$PAPER_SMOKE_OUT:src/main/resources" \
     dev.superseller.veltryx.rank.PaperRankDisplayTest
   "$JAVA_BIN" -cp "$PAPER_API_CLASSPATH:$PAPER_API_OUT:$PAPER_SMOKE_OUT:src/main/resources" \
     dev.superseller.veltryx.smoke.PaperRtpGuiTest
@@ -147,6 +151,8 @@ if [[ -n "${NMS_SERVER_CLASSPATH:-}" ]]; then
     -cp "$NMS_SERVER_CLASSPATH:$PAPER_API_OUT" -d "$NMS_OUT" @target/nms-smoke-sources.txt
   "$JAVA_BIN" --enable-native-access=ALL-UNNAMED \
     -cp "$NMS_SERVER_CLASSPATH:$PAPER_API_OUT:$NMS_OUT" dev.superseller.veltryx.christmas.RealSnowNmsTest
+  "$JAVA_BIN" --enable-native-access=ALL-UNNAMED \
+    -cp "$NMS_SERVER_CLASSPATH:$PAPER_API_OUT:$NMS_OUT" dev.superseller.veltryx.rank.RealRankNmsTest
 fi
 
 VERSION="vx-0.8-beta"

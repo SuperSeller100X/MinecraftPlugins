@@ -52,7 +52,7 @@ public final class RankDisplayTest {
             for (Session viewer : List.of(alice, bob, carol)) {
                 Client client = packets.client(viewer);
                 check("configured teams per viewer", client.teams.size() == Rank.values().length);
-                check("default players are all on Player team", client.teams.get(Rank.PLAYER).equals(Set.of("Alice", "Bob", "Carol")));
+                check("default players are all on Player team", client.teams.get(RankGroup.single(Rank.PLAYER)).equals(Set.of("Alice", "Bob", "Carol")));
                 for (Session target : List.of(alice, bob, carol)) {
                     eq("default tab label", text(client.tabs.get(target.id)), "[Player] ");
                 }
@@ -76,15 +76,15 @@ public final class RankDisplayTest {
             eq("rank changes transfer teams without stale removal packets", packets.removes, removesBeforeChange);
             for (Session viewer : List.of(alice, bob, carol)) {
                 Client client = packets.client(viewer);
-                check("old team no longer contains target", !client.teams.get(Rank.PLAYER).contains("Bob"));
-                check("all viewers see moderator team", client.teams.get(Rank.MODERATOR).contains("Bob"));
+                check("old team no longer contains target", !client.teams.get(RankGroup.single(Rank.PLAYER)).contains("Bob"));
+                check("all viewers see moderator team", client.teams.get(RankGroup.single(Rank.MODERATOR)).contains("Bob"));
                 eq("all viewers see moderator tab", text(client.tabs.get(bob.id)), "[Moderator] ");
             }
             clock.addAndGet(1_999L); service.tick(); scheduler.drain();
             eq("temporary label remains before deadline", text(packets.client(alice).tabs.get(bob.id)), "[Moderator] ");
             clock.incrementAndGet(); service.tick(); scheduler.drain();
             for (Session viewer : List.of(alice, bob, carol)) {
-                check("expiry returns head label to Player", packets.client(viewer).teams.get(Rank.PLAYER).contains("Bob"));
+                check("expiry returns head label to Player", packets.client(viewer).teams.get(RankGroup.single(Rank.PLAYER)).contains("Bob"));
                 eq("expiry returns tab label to Player", text(packets.client(viewer).tabs.get(bob.id)), "[Player] ");
             }
 
@@ -92,6 +92,17 @@ public final class RankDisplayTest {
             service.rankChanged(carol.id); scheduler.drain();
             check("owner is a label, not an op change", !carol.op && carol.privilegeMutations == 0);
             eq("owner appears on another viewer's tab", text(packets.client(bob).tabs.get(carol.id)), "[Owner] ");
+            store.set(carol.id, Rank.MODERATOR, RankStore.PERMANENT);
+            store.set(carol.id, Rank.OG, RankStore.PERMANENT);
+            service.rankChanged(carol.id); scheduler.drain();
+            RankGroup three = new RankGroup(List.of(Rank.OWNER, Rank.MODERATOR, Rank.OG));
+            check("three labels share one composite head team", packets.client(alice).teams.get(three).contains("Carol")
+                    && !packets.client(alice).teams.get(RankGroup.single(Rank.OWNER)).contains("Carol"));
+            eq("all three labels are included in Tab", text(packets.client(bob).tabs.get(carol.id)), "[Owner] [Moderator] [OG] ");
+            store.remove(carol.id, "MODERATOR"); store.remove(carol.id, "OG");
+            service.rankChanged(carol.id); scheduler.drain();
+            check("removing ranks restores single team and removes unused composite", packets.client(alice).teams.get(RankGroup.single(Rank.OWNER)).contains("Carol")
+                    && !packets.client(alice).teams.containsKey(three));
             carol.listName = Component.text("Custom Carol");
             int beforeRename = packets.count;
             service.tick(); scheduler.drain();
@@ -104,26 +115,26 @@ public final class RankDisplayTest {
                 @Override public Entity getEntity() { return bob.player; }
             });
             scheduler.drain();
-            check("hidden target removed only for that viewer", !packets.client(alice).teams.get(Rank.PLAYER).contains("Bob")
-                    && packets.client(carol).teams.get(Rank.PLAYER).contains("Bob"));
+            check("hidden target removed only for that viewer", !packets.client(alice).teams.get(RankGroup.single(Rank.PLAYER)).contains("Bob")
+                    && packets.client(carol).teams.get(RankGroup.single(Rank.PLAYER)).contains("Bob"));
             alice.hidden.remove(bob.id);
             service.onShow(new PlayerShowEntityEvent() {
                 @Override public Player getPlayer() { return alice.player; }
                 @Override public Entity getEntity() { return bob.player; }
             });
             scheduler.drain();
-            check("shown target returns to viewer team", packets.client(alice).teams.get(Rank.PLAYER).contains("Bob"));
+            check("shown target returns to viewer team", packets.client(alice).teams.get(RankGroup.single(Rank.PLAYER)).contains("Bob"));
             eq("shown target receives a fresh tab update", text(packets.client(alice).tabs.get(bob.id)), "[Player] ");
 
             bob.online = false;
             quit(service, bob); scheduler.drain();
-            check("quit removes member from other clients", !packets.client(alice).teams.get(Rank.PLAYER).contains("Bob")
-                    && !packets.client(carol).teams.get(Rank.PLAYER).contains("Bob"));
+            check("quit removes member from other clients", !packets.client(alice).teams.get(RankGroup.single(Rank.PLAYER)).contains("Bob")
+                    && !packets.client(carol).teams.get(RankGroup.single(Rank.PLAYER)).contains("Bob"));
             Session rejoined = new Session("Bob", bob.id);
             packets.forget(bob);
             join(service, rejoined); scheduler.drain();
             check("rejoined viewer receives all teams", packets.client(rejoined).teams.size() == Rank.values().length);
-            check("existing viewers see rejoined target", packets.client(alice).teams.get(Rank.PLAYER).contains("Bob"));
+            check("existing viewers see rejoined target", packets.client(alice).teams.get(RankGroup.single(Rank.PLAYER)).contains("Bob"));
             eq("rejoined viewer sees persisted owner", text(packets.client(rejoined).tabs.get(carol.id)), "[Owner] ");
 
             packets.shutdown = true;
@@ -146,7 +157,7 @@ public final class RankDisplayTest {
             ClientPackets afterRestart = new ClientPackets();
             RankDisplayService restartedDisplay = new RankDisplayService(restarted, afterRestart, scheduler, LOG);
             join(restartedDisplay, alice); join(restartedDisplay, carol); scheduler.drain();
-            check("restarted display restores persisted head label", afterRestart.client(alice).teams.get(Rank.OWNER).contains("Carol"));
+            check("restarted display restores persisted head label", afterRestart.client(alice).teams.get(RankGroup.single(Rank.OWNER)).contains("Carol"));
             eq("restarted display restores persisted tab label", text(afterRestart.client(alice).tabs.get(carol.id)), "[Owner] ");
             afterRestart.shutdown = true; restartedDisplay.shutdown();
 
@@ -169,17 +180,17 @@ public final class RankDisplayTest {
             ClientPackets dynamicPackets = new ClientPackets();
             RankDisplayService dynamic = new RankDisplayService(custom, dynamicPackets, scheduler, LOG);
             join(dynamic, alice); join(dynamic, carol); scheduler.drain();
-            check("custom rank has a client team", dynamicPackets.client(alice).teams.get(vip).contains("Carol"));
+            check("custom rank has a client team", dynamicPackets.client(alice).teams.get(RankGroup.single(vip)).contains("Carol"));
             eq("custom rank reaches Tab", text(dynamicPackets.client(alice).tabs.get(carol.id)), "[VIP] ");
             Files.writeString(definitions, "ranks:\n  player: Player\n  vip: 'VIP Plus'\n");
             custom.setCatalog(RankCatalog.load(definitions)); dynamic.refreshDefinitions(); scheduler.drain();
             Rank renamed = custom.findRank("vip");
-            check("changed label removes the old team before creating a replacement", !dynamicPackets.client(alice).teams.containsKey(vip)
-                    && dynamicPackets.client(alice).teams.get(renamed).contains("Carol"));
+            check("changed label removes the old team before creating a replacement", !dynamicPackets.client(alice).teams.containsKey(RankGroup.single(vip))
+                    && dynamicPackets.client(alice).teams.get(RankGroup.single(renamed)).contains("Carol"));
             eq("changed label reaches Tab", text(dynamicPackets.client(alice).tabs.get(carol.id)), "[VIP Plus] ");
             Files.writeString(definitions, "ranks:\n  player: Player\n");
             custom.setCatalog(RankCatalog.load(definitions)); dynamic.refreshDefinitions(); scheduler.drain();
-            check("removed rank returns to Player without erasing assignment", dynamicPackets.client(alice).teams.get(Rank.PLAYER).contains("Carol"));
+            check("removed rank returns to Player without erasing assignment", dynamicPackets.client(alice).teams.get(RankGroup.single(Rank.PLAYER)).contains("Carol"));
             eq("removed rank resets Tab", text(dynamicPackets.client(alice).tabs.get(carol.id)), "[Player] ");
             custom.close(); dynamic.refreshDefinitions(); scheduler.drain();
             eq("rank data becoming unavailable restores existing Tab label", text(dynamicPackets.client(alice).tabs.get(carol.id)), "Custom Carol");
@@ -278,7 +289,7 @@ public final class RankDisplayTest {
         }
     }
     private static final class Client {
-        final Map<Rank, Set<String>> teams = new HashMap<>();
+        final Map<RankGroup, Set<String>> teams = new HashMap<>();
         final Map<UUID, Component> tabs = new HashMap<>();
         final Set<UUID> restoredNull = new HashSet<>();
     }
@@ -294,18 +305,19 @@ public final class RankDisplayTest {
             if (!shutdown && !viewer.getUniqueId().equals(OWNER.get())) { wrongOwner++; throw new IllegalStateException("packet sent on wrong viewer region"); }
             count++;
         }
-        public void createTeam(Player viewer, Rank rank, Collection<String> names) {
+        public void createTeam(Player viewer, RankGroup rank, Collection<String> names) {
             checkOwner(viewer);
-            if (rank == failCreateOnce && !failedOnce) { failedOnce = true; throw new IllegalStateException("transient connection failure"); }
+            if (failCreateOnce != null && rank.equals(RankGroup.single(failCreateOnce)) && !failedOnce) { failedOnce = true; throw new IllegalStateException("transient connection failure"); }
+            for (Set<String> existing : client(viewer).teams.values()) existing.removeAll(names);
             if (client(viewer).teams.putIfAbsent(rank, new HashSet<>(names)) != null) throw new AssertionError("duplicate team creation");
         }
-        public void removeTeam(Player viewer, Rank rank) { checkOwner(viewer); client(viewer).teams.remove(rank); }
-        public void addEntry(Player viewer, Rank rank, String name) {
+        public void removeTeam(Player viewer, RankGroup rank) { checkOwner(viewer); client(viewer).teams.remove(rank); }
+        public void addEntry(Player viewer, RankGroup rank, String name) {
             checkOwner(viewer);
             for (Set<String> names : client(viewer).teams.values()) names.remove(name);
             client(viewer).teams.get(rank).add(name);
         }
-        public void removeEntry(Player viewer, Rank rank, String name) { checkOwner(viewer); removes++; client(viewer).teams.get(rank).remove(name); }
+        public void removeEntry(Player viewer, RankGroup rank, String name) { checkOwner(viewer); removes++; client(viewer).teams.get(rank).remove(name); }
         public void tabName(Player viewer, UUID target, Component value) {
             checkOwner(viewer);
             if (value == null) { client(viewer).restoredNull.add(target); client(viewer).tabs.remove(target); }

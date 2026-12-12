@@ -630,13 +630,13 @@ public final class SmokeTest {
         t("value loop safe", dev.superseller.veltryx.shop.ItemValue.valueCents(1000L, 1001L, 99, 1.0) < 1001L, true);
         t("value no base", Long.valueOf(dev.superseller.veltryx.shop.ItemValue.valueCents(0L, 2000L, 5, 1.0)), Long.valueOf(0L));
 
-        // Shard catalog: the four weapons/tools at 500 shards, void totem 150
+        // Shard catalog: the four weapons/tools at 400 shards, void totem 150
         dev.superseller.veltryx.shards.ShardCatalog cat = new dev.superseller.veltryx.shards.ShardCatalog();
         t("catalog size", Integer.valueOf(cat.all().size()), Integer.valueOf(5));
-        t("catalog spear", Long.valueOf(cat.byId("shard_spear").priceShards()), Long.valueOf(500L));
-        t("catalog trident", Long.valueOf(cat.byId("shard_trident").priceShards()), Long.valueOf(500L));
-        t("catalog axe", Long.valueOf(cat.byId("shard_axe").priceShards()), Long.valueOf(500L));
-        t("catalog pickaxe", Long.valueOf(cat.byId("shard_pickaxe").priceShards()), Long.valueOf(500L));
+        t("catalog spear", Long.valueOf(cat.byId("shard_spear").priceShards()), Long.valueOf(400L));
+        t("catalog trident", Long.valueOf(cat.byId("shard_trident").priceShards()), Long.valueOf(400L));
+        t("catalog axe", Long.valueOf(cat.byId("shard_axe").priceShards()), Long.valueOf(400L));
+        t("catalog pickaxe", Long.valueOf(cat.byId("shard_pickaxe").priceShards()), Long.valueOf(400L));
         t("catalog totem", Long.valueOf(cat.byId("void_totem").priceShards()), Long.valueOf(150L));
         t("catalog 24h", Long.valueOf(cat.byId("shard_spear").lifetimeMs()), Long.valueOf(24L * 60 * 60 * 1000));
         t("catalog totem permanent", cat.byId("void_totem").expires(), false);

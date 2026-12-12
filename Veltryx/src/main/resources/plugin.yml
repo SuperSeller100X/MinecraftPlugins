@@ -9,8 +9,15 @@ description: All-in-one server core — custom economy, anti-cheat with anti-xra
 
 commands:
   rank:
-    description: View your rank, or set a player's rank as an operator.
-    usage: /<command> [set <player> <rank> [time]]
+    description: View your ranks, or add/remove a player's rank as an operator.
+    usage: /<command> [set <player> <rank> [time]|remove <player> <rank>]
+  skin:
+    description: Apply an owned skin to a held item, or manage direct grants as an operator.
+    usage: /<command> [equip <skin>|give <player> <skin>|revoke <player> <skin>]
+  skins:
+    description: Open your owned item skins.
+    usage: /<command>
+    permission: veltryx.skins
   rules:
     description: Read the server rules in German or English and agree before playing.
     usage: /<command> [de|en|agree]
@@ -199,6 +206,7 @@ permissions:
       veltryx.sell: true
       veltryx.adventcalendar: true
       veltryx.collectibles: true
+      veltryx.skins: true
       veltryx.links: true
       veltryx.ah: true
       veltryx.bounty: true
@@ -243,6 +251,9 @@ permissions:
     default: true
   veltryx.collectibles:
     description: View and receive owned collectibles.
+    default: true
+  veltryx.skins:
+    description: View and apply owned item skins.
     default: true
   veltryx.links:
     description: View the configured links menu.
