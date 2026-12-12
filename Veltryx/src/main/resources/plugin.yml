@@ -187,8 +187,8 @@ commands:
     description: Configure personal spawning, night vision and auction confirmations.
     usage: /<command>
   rtp:
-    description: Random teleport — pick Overworld, Nether or End, find a safe block, teleport after 3 seconds.
-    usage: /<command> [overworld|nether|end]
+    description: Random teleport to the Overworld surface, caves, Nether or End.
+    usage: /<command> [overworld|caves|nether|end]
 
 permissions:
   veltryx.*:

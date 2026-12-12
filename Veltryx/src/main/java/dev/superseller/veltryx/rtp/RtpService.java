@@ -1,31 +1,38 @@
 package dev.superseller.veltryx.rtp;
 
-import java.util.Map;
-import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ThreadLocalRandom;
-
-import org.bukkit.Location;
-import org.bukkit.World;
-import org.bukkit.block.Block;
-import org.bukkit.entity.Player;
-
 import dev.superseller.veltryx.config.Messages;
 import dev.superseller.veltryx.config.VeltryxConfig;
 import dev.superseller.veltryx.util.PlatformScheduler;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+import org.bukkit.Bukkit;
+import org.bukkit.Chunk;
+import org.bukkit.Location;
+import org.bukkit.World;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerQuitEvent;
 
-/**
- * Random teleportation: picks a random spot in a 10 million block radius
- * (configurable), searches for a safe block column, counts down 3 seconds
- * and teleports. The search runs asynchronously; the countdown and the
- * teleport happen on the player's scheduler (Folia-safe).
- */
-public final class RtpService {
+/** Random teleport with asynchronous chunk loads and region-owned block reads. */
+public final class RtpService implements Listener {
+    private static final Logger LOG = Logger.getLogger(RtpService.class.getName());
+    private static final long WORLD_LIMIT = 29_999_984L;
+    private static final int MAX_ATTEMPTS = 256;
+    private static final long SEARCH_SECONDS = 90;
+    private static final long CHUNK_TIMEOUT_SECONDS = 15;
 
     private final VeltryxConfig config;
     private final Messages messages;
-    /** Next allowed /rtp moment per player. */
-    private final Map<UUID, Long> nextAllowed = new ConcurrentHashMap<>();
+    private final Map<UUID, Cooldown> nextAllowed = new ConcurrentHashMap<>();
+    private final Map<UUID, Search> active = new ConcurrentHashMap<>();
+    private volatile boolean closed;
 
     public RtpService(VeltryxConfig config, Messages messages) {
         this.config = config;
@@ -34,124 +41,232 @@ public final class RtpService {
 
     /** Whether the player is still in the cooldown, in seconds (0 = ready). */
     public long cooldownLeft(Player player) {
-        long readyAt = nextAllowed.getOrDefault(player.getUniqueId(), 0L);
-        return Math.max(0L, (readyAt - System.currentTimeMillis() + 999) / 1000L);
+        Cooldown cooldown = nextAllowed.get(player.getUniqueId());
+        if (cooldown == null) return 0;
+        long remaining = cooldown.readyAt - System.currentTimeMillis();
+        return remaining <= 0 ? 0 : remaining / 1000L + (remaining % 1000L == 0 ? 0 : 1);
     }
 
-    /**
-     * Starts an RTP run for the given world kind ("overworld", "nether",
-     * "end"). Starts the cooldown, searches asynchronously, then counts
-     * down and teleports.
-     */
-    public void start(Player player, String worldKind) {
+    /** Called on the player's owning thread by the command or GUI. */
+    public void start(Player player, String destination) {
+        if (closed) return;
+        UUID id = player.getUniqueId();
+        if (active.containsKey(id)) {
+            messages.send(player, "rtp.in-progress");
+            return;
+        }
         long now = System.currentTimeMillis();
-        if (now < nextAllowed.getOrDefault(player.getUniqueId(), 0L)) {
-            messages.send(player, "rtp.cooldown",
-                    Map.of("seconds", String.valueOf(cooldownLeft(player))));
+        Cooldown previous = nextAllowed.get(id);
+        if (previous != null && now < previous.readyAt) {
+            messages.send(player, "rtp.cooldown", Map.of("seconds", String.valueOf(cooldownLeft(player))));
             return;
         }
-        World world = pickWorld(worldKind);
+        RtpColumnSearch.Mode mode = switch (destination) {
+            case "overworld", "end" -> RtpColumnSearch.Mode.SURFACE;
+            case "nether" -> RtpColumnSearch.Mode.NETHER;
+            case "caves" -> RtpColumnSearch.Mode.CAVES;
+            default -> null;
+        };
+        World world = mode == null ? null : pickWorld(destination);
         if (world == null) {
-            messages.send(player, "rtp.world-missing", Map.of("world", worldKind));
+            String missing = "caves".equals(destination) ? "overworld" : destination;
+            messages.send(player, "rtp.world-missing", Map.of("world", missing));
             return;
         }
-        nextAllowed.put(player.getUniqueId(), now + config.rtpCooldownSeconds() * 1000L);
-        messages.send(player, "rtp.searching", Map.of("world", worldKind));
-        PlatformScheduler.runAsync(() -> {
-            Location spot = findSafeSpot(world);
-            if (spot == null) {
-                messages.send(player, "rtp.failed", Map.of());
+        long divisor = mode == RtpColumnSearch.Mode.NETHER ? config.rtpNetherDivisor() : 1L;
+        long radius = Math.max(1L, Math.min(WORLD_LIMIT, config.rtpRadius() / divisor));
+        long seconds = Math.min(config.rtpCooldownSeconds(), (Long.MAX_VALUE - now) / 1000L);
+        Cooldown cooldown = new Cooldown(now + seconds * 1000L);
+        Search search = new Search(id, player, world, mode, radius, config.rtpMinDistance(),
+                Math.min(MAX_ATTEMPTS, config.rtpMaxAttempts()), config.rtpCountdownSeconds(), cooldown);
+        if (active.putIfAbsent(id, search) != null) {
+            messages.send(player, "rtp.in-progress");
+            return;
+        }
+        nextAllowed.put(id, cooldown);
+        messages.send(player, "rtp.searching", Map.of("world", destination));
+        requestNext(search);
+    }
+
+    private World pickWorld(String destination) {
+        World.Environment wanted = switch (destination) {
+            case "overworld", "caves" -> World.Environment.NORMAL;
+            case "nether" -> World.Environment.NETHER;
+            case "end" -> World.Environment.THE_END;
+            default -> null;
+        };
+        for (World world : Bukkit.getWorlds()) {
+            if (world.getEnvironment() == wanted) return world;
+        }
+        return null;
+    }
+
+    /** Runs only on the player's scheduler; at most one chunk request is outstanding. */
+    private void requestNext(Search search) {
+        if (!isCurrent(search)) return;
+        ThreadLocalRandom random = ThreadLocalRandom.current();
+        while (search.attempts++ < search.maxAttempts && System.nanoTime() - search.deadline < 0) {
+            int x = (int) random.nextLong(-search.radius, search.radius + 1);
+            int z = (int) random.nextLong(-search.radius, search.radius + 1);
+            if (Math.abs((long) x) < search.minDistance && Math.abs((long) z) < search.minDistance) continue;
+            loadChunk(search, x, z, null);
+            return;
+        }
+        finish(search, false, null);
+    }
+
+    /** Load without blocking. A callback never reads blocks or touches a player. */
+    private void loadChunk(Search search, int x, int z, Location recheck) {
+        if (!isCurrent(search)) return;
+        try {
+            CompletableFuture<Chunk> loading = search.world.getChunkAtAsync(x >> 4, z >> 4, true);
+            if (loading == null) throw new IllegalStateException("Chunk request was not accepted");
+            loading.orTimeout(CHUNK_TIMEOUT_SECONDS, TimeUnit.SECONDS).whenComplete((chunk, error) -> {
+                if (!isCurrent(search)) return;
+                if (error != null || chunk == null) {
+                    retryOrFail(search, recheck);
+                    return;
+                }
+                Location anchor = recheck != null ? recheck : new Location(search.world, x + 0.5, 0, z + 0.5);
+                if (PlatformScheduler.tryRunForLocationCancellable(anchor,
+                        () -> inspectOnRegion(search, x, z, recheck)) == null) {
+                    finish(search, false, null);
+                }
+            });
+        } catch (RuntimeException | LinkageError ex) {
+            LOG.log(Level.WARNING, "Could not request an RTP chunk", ex);
+            retryOrFail(search, recheck);
+        }
+    }
+
+    /** All border/height/block access is confined to the destination region. */
+    private void inspectOnRegion(Search search, int x, int z, Location recheck) {
+        if (!isCurrent(search)) return;
+        try {
+            Location anchor = recheck != null ? recheck : new Location(search.world, x + 0.5, 0, z + 0.5);
+            if (!search.world.isChunkLoaded(x >> 4, z >> 4)
+                    || !search.world.getWorldBorder().isInside(anchor)) {
+                retryOrFail(search, recheck);
                 return;
             }
-            PlatformScheduler.runForPlayer(player, () -> countdown(player, spot));
-        });
-    }
-
-    /** The world for a kind, or {@code null} when it is not loaded. */
-    private World pickWorld(String worldKind) {
-        for (World world : org.bukkit.Bukkit.getWorlds()) {
-            World.Environment env = world.getEnvironment();
-            switch (worldKind) {
-                case "overworld" -> {
-                    if (env == World.Environment.NORMAL) {
-                        return world;
-                    }
+            if (recheck != null) {
+                if (!RtpColumnSearch.stillValid(recheck, search.mode)) {
+                    finish(search, false, null);
+                    return;
                 }
-                case "nether" -> {
-                    if (env == World.Environment.NETHER) {
-                        return world;
-                    }
-                }
-                case "end" -> {
-                    if (env == World.Environment.THE_END) {
-                        return world;
-                    }
-                }
-                default -> { }
+                onPlayer(search, () -> teleport(search, recheck));
+                return;
             }
+            Location spot = RtpColumnSearch.find(search.world, x, z, search.mode, ThreadLocalRandom.current());
+            if (spot == null) retryOrFail(search, null);
+            else onPlayer(search, () -> countdown(search, spot, search.countdownSeconds));
+        } catch (RuntimeException | LinkageError ex) {
+            LOG.log(Level.WARNING, "Could not inspect an RTP column", ex);
+            finish(search, false, null);
         }
-        return null;
     }
 
-    /** Finds a safe teleport spot in the world, or {@code null} after the attempts run out. */
-    Location findSafeSpot(World world) {
-        boolean nether = world.getEnvironment() == World.Environment.NETHER;
-        long radius = config.rtpRadius() / (nether ? Math.max(1L, config.rtpNetherDivisor()) : 1L);
-        long minDistance = config.rtpMinDistance();
-        int attempts = config.rtpMaxAttempts();
-        ThreadLocalRandom random = ThreadLocalRandom.current();
-        for (int attempt = 0; attempt < attempts; attempt++) {
-            long range = Math.max(1L, radius * 2);
-            long x = (random.nextLong(range)) - radius;
-            long z = (random.nextLong(range)) - radius;
-            if (Math.abs(x) < minDistance && Math.abs(z) < minDistance) {
-                continue;   // too close to spawn
-            }
-            Location found = scanColumn(world, (int) Math.max(Integer.MIN_VALUE + 2, Math.min(Integer.MAX_VALUE - 2, x)),
-                    (int) Math.max(Integer.MIN_VALUE + 2, Math.min(Integer.MAX_VALUE - 2, z)), nether);
-            if (found != null) {
-                return found;
-            }
-        }
-        return null;
+    private void retryOrFail(Search search, Location recheck) {
+        if (recheck != null) finish(search, false, null);
+        else onPlayer(search, () -> requestNext(search));
     }
 
-    /** Scans one column top-down for a safe standing spot. */
-    private Location scanColumn(World world, int x, int z, boolean nether) {
-        int top = world.getHighestBlockYAt(x, z);
-        int startY = Math.min(top + 1, world.getMaxHeight() - 2);
-        if (nether) {
-            // never start inside or above the bedrock roof
-            startY = Math.min(startY, 110);
+    /** Schedule player interaction without ever falling back to a Folia global thread. */
+    private void onPlayer(Search search, Runnable task) {
+        if (!isCurrent(search)) return;
+        if (PlatformScheduler.tryRunForPlayerCancellable(search.player, () -> {
+            if (isCurrent(search)) task.run();
+        }, () -> abandon(search)) == null) {
+            abandon(search);
         }
-        for (int y = startY; y > world.getMinHeight() + 1; y--) {
-            Block ground = world.getBlockAt(x, y - 1, z);
-            Block feet = world.getBlockAt(x, y, z);
-            Block head = world.getBlockAt(x, y + 1, z);
-            if (RtpSafety.isSafe(ground.getType().name(), ground.getType().isSolid(),
-                    feet.getType().name(), head.getType().name())) {
-                return new Location(world, x + 0.5, y, z + 0.5);
-            }
-        }
-        return null;
     }
 
-    /** 3 second countdown on the action bar, then the teleport. */
-    private void countdown(Player player, Location spot) {
-        countdownTick(player, spot, config.rtpCountdownSeconds());
-    }
-
-    private void countdownTick(Player player, Location spot, long seconds) {
+    private void countdown(Search search, Location spot, long seconds) {
+        if (!isCurrent(search)) return;
         if (seconds <= 0) {
-            player.teleportAsync(spot);
-            messages.send(player, "rtp.teleported", Map.of(
-                    "world", spot.getWorld() == null ? "world" : spot.getWorld().getName(),
-                    "x", String.valueOf((int) spot.getX()),
-                    "y", String.valueOf((int) spot.getY()),
-                    "z", String.valueOf((int) spot.getZ())));
+            // A player or another plugin may have changed the ground during the countdown.
+            loadChunk(search, spot.getBlockX(), spot.getBlockZ(), spot);
             return;
         }
-        player.sendActionBar(messages.render("rtp.countdown", Map.of("seconds", String.valueOf(seconds))));
-        PlatformScheduler.runLater(() -> countdownTick(player, spot, seconds - 1), 20L);
+        search.player.sendActionBar(messages.render("rtp.countdown", Map.of("seconds", String.valueOf(seconds))));
+        if (!PlatformScheduler.tryRunForPlayerLater(search.player,
+                () -> countdown(search, spot, seconds - 1), 20L)) {
+            finish(search, false, null);
+        }
+    }
+
+    private void teleport(Search search, Location spot) {
+        if (!isCurrent(search)) return;
+        try {
+            CompletableFuture<Boolean> result = search.player.teleportAsync(spot);
+            if (result == null) throw new IllegalStateException("Teleport was not accepted");
+            result.whenComplete((success, error) -> finish(search, error == null && Boolean.TRUE.equals(success), spot));
+        } catch (RuntimeException | LinkageError ex) {
+            LOG.log(Level.WARNING, "Could not start RTP teleport", ex);
+            finish(search, false, null);
+        }
+    }
+
+    /** The future may complete on any thread; deliver messages on the player owner. */
+    private void finish(Search search, boolean success, Location spot) {
+        if (!active.remove(search.id, search)) return;
+        if (!success) nextAllowed.remove(search.id, search.cooldown);
+        PlatformScheduler.tryRunForPlayerCancellable(search.player, () -> {
+            if (success && spot != null) {
+                messages.send(search.player, "rtp.teleported", Map.of(
+                        "world", search.world.getName(), "x", String.valueOf(spot.getBlockX()),
+                        "y", String.valueOf(spot.getBlockY()), "z", String.valueOf(spot.getBlockZ())));
+            } else messages.send(search.player, "rtp.failed");
+        }, null);
+    }
+
+    private boolean isCurrent(Search search) {
+        return !closed && active.get(search.id) == search;
+    }
+
+    private void abandon(Search search) {
+        if (active.remove(search.id, search)) nextAllowed.remove(search.id, search.cooldown);
+    }
+
+    @EventHandler
+    public void onQuit(PlayerQuitEvent event) {
+        Search search = active.get(event.getPlayer().getUniqueId());
+        if (search != null) abandon(search);
+    }
+
+    public void shutdown() {
+        closed = true;
+        active.clear();
+        nextAllowed.clear();
+    }
+
+    /** Identity matters when an old failed search and a new search finish concurrently. */
+    private static final class Cooldown {
+        final long readyAt;
+        Cooldown(long readyAt) { this.readyAt = readyAt; }
+    }
+
+    private static final class Search {
+        final UUID id;
+        final Player player;
+        final World world;
+        final RtpColumnSearch.Mode mode;
+        final long radius, minDistance, countdownSeconds, deadline;
+        final int maxAttempts;
+        final Cooldown cooldown;
+        int attempts;
+        Search(UUID id, Player player, World world, RtpColumnSearch.Mode mode, long radius,
+               long minDistance, int maxAttempts, long countdownSeconds, Cooldown cooldown) {
+            this.id = id;
+            this.player = player;
+            this.world = world;
+            this.mode = mode;
+            this.radius = radius;
+            this.minDistance = minDistance;
+            this.maxAttempts = maxAttempts;
+            this.countdownSeconds = countdownSeconds;
+            this.cooldown = cooldown;
+            this.deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(SEARCH_SECONDS);
+        }
     }
 }

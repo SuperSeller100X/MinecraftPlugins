@@ -2,6 +2,7 @@ package dev.superseller.veltryx.smoke;
 
 import dev.superseller.veltryx.config.Messages;
 import dev.superseller.veltryx.config.VeltryxConfig;
+import dev.superseller.veltryx.rtp.RtpCommand;
 import dev.superseller.veltryx.rtp.RtpGui;
 import dev.superseller.veltryx.rtp.RtpService;
 import dev.superseller.veltryx.util.PlatformScheduler;
@@ -71,8 +72,9 @@ public final class RtpGuiTest {
         RtpService service = new RtpService(new VeltryxConfig(new YamlConfiguration()), messages);
         RtpGui gui = new RtpGui(service);
         List<World.Environment> searched = new ArrayList<>();
-        Bukkit.testWorlds = List.of(world(World.Environment.NORMAL, searched),
-                world(World.Environment.NETHER, searched), world(World.Environment.THE_END, searched));
+        List<java.util.concurrent.CompletableFuture<org.bukkit.Chunk>> loads = new ArrayList<>();
+        Bukkit.testWorlds = List.of(world(World.Environment.NORMAL, searched, loads),
+                world(World.Environment.NETHER, searched, loads), world(World.Environment.THE_END, searched, loads));
 
         Viewer viewer = new Viewer(scheduler);
         gui.open(viewer.player);
@@ -86,6 +88,7 @@ public final class RtpGuiTest {
         eq("grass moves one slot right", menu.getItem(11).getType(), Material.GRASS_BLOCK);
         eq("nether stays centered", menu.getItem(13).getType(), Material.NETHERRACK);
         eq("end stays in its original slot", menu.getItem(15).getType(), Material.END_STONE);
+        eq("caves appear below the Overworld", menu.getItem(20).getType(), Material.DEEPSLATE);
         eq("info clock stays in place", menu.getItem(22).getType(), Material.CLOCK);
         eq("world icons are evenly spaced", 13 - 11, 15 - 13);
         check("menu respects earlier cancellation", RtpGui.class.getMethod("onClick", InventoryClickEvent.class)
@@ -112,31 +115,55 @@ public final class RtpGuiTest {
         scheduler.owned(() -> gui.onClick(unrelated));
         check("other inventories are untouched", !unrelated.isCancelled() && viewer.closes == 0 && searched.isEmpty());
 
-        verifyDestination(gui, scheduler, searched, 11, List.of(World.Environment.NORMAL), "Overworld");
-        verifyDestination(gui, scheduler, searched, 13, List.of(World.Environment.NORMAL, World.Environment.NETHER), "Nether");
-        verifyDestination(gui, scheduler, searched, 15, List.of(World.Environment.NORMAL, World.Environment.NETHER, World.Environment.THE_END), "End");
+        verifyDestination(gui, scheduler, searched, loads, 11, List.of(World.Environment.NORMAL), "Overworld");
+        verifyDestination(gui, scheduler, searched, loads, 13, List.of(World.Environment.NORMAL, World.Environment.NETHER), "Nether");
+        verifyDestination(gui, scheduler, searched, loads, 15, List.of(World.Environment.NORMAL, World.Environment.NETHER, World.Environment.THE_END), "End");
+        verifyDestination(gui, scheduler, searched, loads, 20, List.of(World.Environment.NORMAL), "Caves");
+
+        RtpCommand command = new RtpCommand(gui, service, messages);
+        org.bukkit.command.Command rtp = new org.bukkit.command.Command() { };
+        eq("tab completion lists caves", command.onTabComplete(viewer.player, rtp, "rtp", new String[]{"C"}), List.of("caves"));
+        eq("tab completion keeps the existing destinations", command.onTabComplete(viewer.player, rtp, "rtp", new String[]{""}),
+                List.of("overworld", "caves", "nether", "end"));
+        for (String word : List.of("caves", "cave", "CAVES")) {
+            Viewer direct = new Viewer(scheduler);
+            searched.clear();
+            int before = loads.size();
+            scheduler.owned(() -> command.onCommand(direct.player, rtp, "rtp", new String[]{word}));
+            eq("/rtp " + word + " uses the Overworld", searched, List.of(World.Environment.NORMAL));
+            eq("/rtp " + word + " requests a chunk", loads.size(), before + 1);
+            check("/rtp " + word + " does not open the picker", direct.open == null && direct.wrongOwner == 0);
+        }
+        service.shutdown();
     }
 
     private static void verifyDestination(RtpGui gui, Scheduler scheduler, List<World.Environment> searched,
+                                          List<java.util.concurrent.CompletableFuture<org.bukkit.Chunk>> loads,
                                           int slot, List<World.Environment> expected, String name) {
         Viewer player = new Viewer(scheduler);
         gui.open(player.player);
         scheduler.drain();
         searched.clear();
-        int asyncBefore = scheduler.async.size();
+        int before = loads.size();
         Click click = new Click(player.open, player.open, player.player, slot);
         scheduler.owned(() -> gui.onClick(click));
         check(name + " click is cancelled to protect inventory", click.isCancelled());
         eq(name + " closes the menu", player.closes, 1);
         eq(name + " routes to the correct world environment", searched, expected);
-        eq(name + " queues the search", scheduler.async.size(), asyncBefore + 1);
+        eq(name + " requests a chunk asynchronously", loads.size(), before + 1);
         eq(name + " player interactions use the owner", player.wrongOwner, 0);
     }
 
-    private static World world(World.Environment environment, List<World.Environment> searched) {
+    private static World world(World.Environment environment, List<World.Environment> searched,
+                               List<java.util.concurrent.CompletableFuture<org.bukkit.Chunk>> loads) {
         return (World) Proxy.newProxyInstance(World.class.getClassLoader(), new Class<?>[]{World.class},
                 (proxy, method, args) -> {
                     if (method.getName().equals("getEnvironment")) { searched.add(environment); return environment; }
+                    if (method.getName().equals("getChunkAtAsync")) {
+                        var future = new java.util.concurrent.CompletableFuture<org.bukkit.Chunk>();
+                        loads.add(future);
+                        return future;
+                    }
                     return defaultValue(method.getReturnType());
                 });
     }
@@ -205,7 +232,7 @@ public final class RtpGuiTest {
             return switch (method.getName()) {
                 case "getUniqueId" -> id;
                 case "getName" -> "RtpViewer";
-                case "isOnline" -> true;
+                case "isOnline", "hasPermission" -> true;
                 case "openInventory" -> { requireOwner(); open = (Inventory) args[0]; yield null; }
                 case "closeInventory" -> { requireOwner(); closes++; yield null; }
                 case "sendMessage" -> { requireOwner(); yield null; }

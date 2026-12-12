@@ -54,6 +54,7 @@ public final class PaperRtpGuiTest {
         assertDestination(gui, view, viewer, 11, "overworld");
         assertDestination(gui, view, viewer, 13, "nether");
         assertDestination(gui, view, viewer, 15, "end");
+        assertDestination(gui, view, viewer, 20, "overworld"); // caves use the Overworld
         int before = viewer.messages.size(), closes = viewer.closes;
         InventoryClickEvent bottomClick = click(view, 38); // raw 38 is local player-inventory slot 11
         gui.onClick(bottomClick);
