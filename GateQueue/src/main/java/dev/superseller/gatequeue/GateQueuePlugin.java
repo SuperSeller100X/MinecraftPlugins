@@ -114,6 +114,8 @@ public final class GateQueuePlugin {
     public void initial(PlayerChooseInitialServerEvent event) {
         GateRuntime current = service;
         if (current == null) {
+            String requested = event.getInitialServer().map(server -> server.getServerInfo().getName()).orElse("<none>");
+            logger.warn("GateQueue initial server: {} requested {}; denying because the gate did not initialize.", event.getPlayer().getUsername(), requested);
             event.setInitialServer(null);
             event.getPlayer().disconnect(UNAVAILABLE);
         } else current.initial(event);
@@ -122,8 +124,10 @@ public final class GateQueuePlugin {
     @Subscribe(priority = Short.MIN_VALUE)
     public void preConnect(ServerPreConnectEvent event) {
         GateRuntime current = service;
-        if (current == null) event.setResult(ServerPreConnectEvent.ServerResult.denied());
-        else current.preConnect(event);
+        if (current == null) {
+            logger.warn("GateQueue pre-connect: {} denied {}; the gate did not initialize.", event.getPlayer().getUsername(), event.getOriginalServer().getServerInfo().getName());
+            event.setResult(ServerPreConnectEvent.ServerResult.denied());
+        } else current.preConnect(event);
     }
 
     @Subscribe(priority = Short.MIN_VALUE)
@@ -138,6 +142,7 @@ public final class GateQueuePlugin {
     public EventTask kicked(KickedFromServerEvent event) {
         GateRuntime current = service;
         if (current == null || !current.kick(event)) {
+            if (current == null) logger.warn("GateQueue kick: {} denied the fallback for {}; the gate did not initialize.", event.getPlayer().getUsername(), event.getServer().getServerInfo().getName());
             event.setResult(KickedFromServerEvent.DisconnectPlayer.create(UNAVAILABLE));
             return null;
         }

@@ -104,7 +104,9 @@ final class GateService implements GateRuntime {
         Runtime old = runtimes.get(player.getUniqueId());
         if (old != null && old.player != player) remove(old.player);
         state.open(player.getUniqueId(), player.getUsername());
-        runtimes.putIfAbsent(player.getUniqueId(), new Runtime(player));
+        if (runtimes.putIfAbsent(player.getUniqueId(), new Runtime(player)) == null) {
+            logger.info("GateQueue login: {} registered for the virtual gate.", player.getUsername());
+        }
     }
 
     @Override public void spawn(Player player) {
@@ -127,10 +129,11 @@ final class GateService implements GateRuntime {
         }
         int generation = runtime.generation;
         try {
+            logger.info("GateQueue login: {} spawning virtual limbo '{}' (attempt {}).", runtime.player.getUsername(), config.limboName, generation);
             limbo.spawnPlayer(runtime.player, new Handler(runtime, generation));
         } catch (RuntimeException | LinkageError ex) {
             runtime.spawning = false;
-            logger.error("GateQueue could not spawn a virtual limbo; refusing backend access.", ex);
+            logger.error("GateQueue could not spawn a virtual limbo for {}; refusing backend access.", runtime.player.getUsername(), ex);
             runtime.player.disconnect(ui.message("gate-unavailable"));
             remove(runtime.player);
         }
@@ -148,6 +151,7 @@ final class GateService implements GateRuntime {
             runtime.spawned = true;
             runtime.limboPlayer = player;
             state.spawned(runtime.player.getUniqueId());
+            logger.info("GateQueue login: {} spawned in virtual limbo '{}' (attempt {}).", runtime.player.getUsername(), config.limboName, generation);
             try { player.disableFalling(); } catch (RuntimeException ignored) { /* optional safety */ }
             render(runtime, true);
             if (runtime.uiTask == null || runtime.uiTask.status() != TaskStatus.SCHEDULED) {
@@ -159,7 +163,8 @@ final class GateService implements GateRuntime {
                 runtime.kickTask = proxy.getScheduler().buildTask(plugin, () -> disconnectListed(runtime))
                         .delay(config.delaySeconds, TimeUnit.SECONDS).schedule();
             }
-            if (session != null && !session.listed()) maybeDispatch();
+            // Do not release a newly spawned player based on a stale startup/periodic ping.
+            if (session != null && !session.listed() && pingTask != null) pingAll();
         }
 
         @Override public void onChat(String chat) {
@@ -191,21 +196,33 @@ final class GateService implements GateRuntime {
 
     @Override public void initial(PlayerChooseInitialServerEvent event) {
         Player player = event.getPlayer();
+        String requested = event.getInitialServer().map(server -> server.getServerInfo().getName()).orElse("<none>");
         Runtime runtime = runtime(player);
-        if (runtime == null) { event.setInitialServer(null); player.disconnect(ui.message("gate-unavailable")); return; }
+        if (runtime == null) {
+            logger.warn("GateQueue initial server: {} requested {}; denying because no LimboAPI login session was registered.", player.getUsername(), requested);
+            event.setInitialServer(null); player.disconnect(ui.message("gate-unavailable")); return;
+        }
         GateState.Session session = state.get(player.getUniqueId());
-        if (session == null) { event.setInitialServer(null); player.disconnect(ui.message("gate-unavailable")); return; }
+        if (session == null) {
+            logger.warn("GateQueue initial server: {} requested {}; denying because the gate session is missing.", player.getUsername(), requested);
+            event.setInitialServer(null); player.disconnect(ui.message("gate-unavailable")); return;
+        }
         if (session.state == GateState.State.TRANSFERRING) {
             if (session.destination != null && config.allows(session.destination)
                     && state.matchesToken(player.getUniqueId(), session.destination)) {
                 RegisteredServer target = proxy.getServer(session.destination).orElse(null);
-                if (target != null) { event.setInitialServer(target); return; }
+                if (target != null) {
+                    logger.info("GateQueue initial server: {} requested {}; allowing only the authorized target {}.", player.getUsername(), requested, session.destination);
+                    event.setInitialServer(target); return;
+                }
             }
+            logger.warn("GateQueue initial server: {} requested {}; denying an invalid or expired handoff to {}.", player.getUsername(), requested, session.destination);
             event.setInitialServer(null);
             player.disconnect(ui.message("gate-unavailable"));
             return;
         }
         event.setInitialServer(null);
+        logger.info("GateQueue initial server: {} requested {}; cleared Velocity's selection (gate state: {}).", player.getUsername(), requested, session.state);
         // LimboAPI holds its login callback for gated entries; it is not a Velocity backend.
         if (session.state == GateState.State.ADMITTED || session.state == GateState.State.GONE) {
             player.disconnect(ui.message("gate-unavailable"));
@@ -215,23 +232,30 @@ final class GateService implements GateRuntime {
     @Override public void preConnect(ServerPreConnectEvent event) {
         Player player = event.getPlayer();
         Runtime runtime = runtime(player);
-        if (runtime == null) { event.setResult(ServerPreConnectEvent.ServerResult.denied()); return; }
+        if (runtime == null) {
+            logger.warn("GateQueue pre-connect: {} denied {}; no LimboAPI login session was registered.", player.getUsername(), event.getOriginalServer().getServerInfo().getName());
+            event.setResult(ServerPreConnectEvent.ServerResult.denied()); return;
+        }
         RegisteredServer original = event.getOriginalServer();
         String name = original.getServerInfo().getName();
         if (!config.allows(name) || !state.matchesToken(player.getUniqueId(), name)) {
+            logger.warn("GateQueue pre-connect: {} denied {}; no matching single-use handoff token.", player.getUsername(), name);
             event.setResult(ServerPreConnectEvent.ServerResult.denied());
             return;
         }
         RegisteredServer target = proxy.getServer(name).orElse(null);
         if (target == null || !config.allows(target.getServerInfo().getName())) {
+            logger.warn("GateQueue pre-connect: {} denied {}; target is no longer registered or allowed.", player.getUsername(), name);
             event.setResult(ServerPreConnectEvent.ServerResult.denied());
             failed(runtime, name);
             return;
         }
         if (!state.consumeToken(player.getUniqueId(), name)) {
+            logger.warn("GateQueue pre-connect: {} denied {}; the handoff token was consumed or expired.", player.getUsername(), name);
             event.setResult(ServerPreConnectEvent.ServerResult.denied());
             return;
         }
+        logger.info("GateQueue pre-connect: {} authorized to {}.", player.getUsername(), name);
         event.setResult(ServerPreConnectEvent.ServerResult.allowed(target));
     }
 
@@ -265,17 +289,18 @@ final class GateService implements GateRuntime {
     @Override public boolean kick(KickedFromServerEvent event) {
         Player player = event.getPlayer();
         Runtime runtime = runtime(player);
-        if (runtime == null) return false;
+        if (runtime == null) {
+            logger.warn("GateQueue kick: {} has no gate session for {}; not claiming Velocity's disconnect.", player.getUsername(), event.getServer().getServerInfo().getName());
+            return false;
+        }
         GateState.Session session = state.get(player.getUniqueId());
         if (session == null || session.state == GateState.State.GONE) return false;
         if (runtime.handledKick == event) return true;
         runtime.handledKick = event;
         if (session.listed()) return true;
         String target = event.getServer().getServerInfo().getName();
-        if (config.allows(target)) {
-            String key = GateConfig.canonical(target);
-            availability.put(key, Availability.restart(availability.getOrDefault(key, Availability.unknown())));
-        }
+        logger.info("GateQueue kick: {} handled a failure for {} (gate state: {}).", player.getUsername(), target, session.state);
+        if (config.allows(target)) recordAvailability(target, Availability.restart(availability.getOrDefault(GateConfig.canonical(target), Availability.unknown())));
         boolean changed = state.failed(player.getUniqueId(), target);
         cancel(runtime.transferTask);
         runtime.transferTask = null;
@@ -305,7 +330,7 @@ final class GateService implements GateRuntime {
         else if (result == GateState.Join.DISABLED) state.feedback(player.getUniqueId(), "queue-disabled", FEEDBACK_NANOS);
         if (result == GateState.Join.JOINED || result == GateState.Join.ALREADY) {
             runtime.manualRequested = true;
-            if (!maybeDispatch()) pingAll();
+            pingAll();
         }
         render(runtime, false);
     }
@@ -350,7 +375,7 @@ final class GateService implements GateRuntime {
             if (pinging.putIfAbsent(key, Boolean.TRUE) != null) continue;
             RegisteredServer server = proxy.getServer(name).orElse(null);
             if (server == null) {
-                availability.put(key, Availability.failed(availability.getOrDefault(key, Availability.unknown())));
+                recordAvailability(name, Availability.failed(availability.getOrDefault(key, Availability.unknown())));
                 pinging.remove(key);
                 continue;
             }
@@ -359,25 +384,31 @@ final class GateService implements GateRuntime {
                 CompletableFuture<ServerPing> future = server.ping(options);
                 future.orTimeout(config.connectTimeoutMillis, TimeUnit.MILLISECONDS).whenComplete((ping, error) -> {
                     if (error != null || ping == null) {
-                        availability.put(key, Availability.failed(availability.getOrDefault(key, Availability.unknown())));
+                        recordAvailability(name, Availability.failed(availability.getOrDefault(key, Availability.unknown())));
                     } else {
                         ServerPing.Players players = ping.getPlayers().orElse(null);
                         int online = players == null ? -1 : players.getOnline();
                         int max = players == null ? -1 : players.getMax();
                         try {
-                            availability.put(key, Availability.success(online, max, config.serverCapacity, server.getPlayersConnected().size()));
+                            recordAvailability(name, Availability.success(online, max, config.serverCapacity, server.getPlayersConnected().size()));
                         } catch (RuntimeException ex) {
-                            availability.put(key, Availability.failed(availability.getOrDefault(key, Availability.unknown())));
+                            recordAvailability(name, Availability.failed(availability.getOrDefault(key, Availability.unknown())));
                         }
                     }
                     pinging.remove(key);
                     maybeDispatch();
                 });
             } catch (RuntimeException ex) {
-                availability.put(key, Availability.failed(availability.getOrDefault(key, Availability.unknown())));
+                recordAvailability(name, Availability.failed(availability.getOrDefault(key, Availability.unknown())));
                 pinging.remove(key);
             }
         }
+    }
+
+    private void recordAvailability(String name, Availability next) {
+        String key = GateConfig.canonical(name);
+        Availability previous = availability.put(key, next);
+        if (previous == null || previous.kind != next.kind) logger.info("GateQueue backend {} is {}.", name, next.kind);
     }
 
     private boolean maybeDispatch() {
@@ -399,10 +430,11 @@ final class GateService implements GateRuntime {
             runtime.transferTask = proxy.getScheduler().buildTask(plugin, () -> timedOut(runtime, name))
                     .delay(config.connectTimeoutMillis, TimeUnit.MILLISECONDS).schedule();
             try {
+                logger.info("GateQueue handoff: {} authorized to {}.", runtime.player.getUsername(), name);
                 runtime.limboPlayer.disconnect(target);
                 return true;
             } catch (RuntimeException | LinkageError ex) {
-                logger.error("GateQueue could not hand a player to a configured server; keeping the gate closed.");
+                logger.error("GateQueue could not hand {} to {}; keeping the gate closed.", runtime.player.getUsername(), name, ex);
                 failed(runtime, name);
                 return false;
             }
@@ -420,10 +452,8 @@ final class GateService implements GateRuntime {
 
     private void failed(Runtime runtime, String target) {
         if (runtime.removed) return;
-        if (config.allows(target)) {
-            String key = GateConfig.canonical(target);
-            availability.put(key, Availability.restart(availability.getOrDefault(key, Availability.unknown())));
-        }
+        logger.warn("GateQueue handoff: {} could not reach {}; retaining the gate.", runtime.player.getUsername(), target);
+        if (config.allows(target)) recordAvailability(target, Availability.restart(availability.getOrDefault(GateConfig.canonical(target), Availability.unknown())));
         boolean changed = state.failed(runtime.player.getUniqueId(), target);
         cancel(runtime.transferTask);
         runtime.transferTask = null;

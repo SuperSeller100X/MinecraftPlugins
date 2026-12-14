@@ -78,6 +78,82 @@ class GateServiceTest {
         assertFalse(p.titles.isEmpty());
     }
 
+    @Test void offlineLobbyNeverBecomesTheInitialServerOrDispatches() {
+        Harness h = new Harness("");
+        h.server("lobby").online = false;
+        FakePlayer p = h.player("ordinary");
+        LoginLimboRegisterEvent registration = new LoginLimboRegisterEvent(p.api);
+        new GateLoginListener(h.service).login(registration);
+        registration.getOnJoinCallbacks().poll().run();
+        h.completeSpawn(p.api);
+        h.ping();
+        h.ping();
+        PlayerChooseInitialServerEvent initial = new PlayerChooseInitialServerEvent(p.api, h.server("lobby").api);
+        h.service.initial(initial);
+        assertTrue(initial.getInitialServer().isEmpty());
+        assertTrue(p.disconnects.isEmpty());
+        assertEquals(GateState.State.QUEUED, h.session(p.api).state);
+        assertTrue(h.service.inLimbo(p.api));
+        assertTrue(h.limboPlayers.get(p.id).targets.isEmpty());
+        assertTrue(h.infos.stream().anyMatch(message -> message.contains("ordinary registered")));
+        assertTrue(h.infos.stream().anyMatch(message -> message.contains("ordinary spawned in virtual limbo")));
+        assertTrue(h.infos.stream().anyMatch(message -> message.contains("lobby") && message.contains("cleared Velocity's selection")));
+        assertEquals(1, h.infos.stream().filter(message -> message.contains("backend lobby is OFFLINE")).count());
+    }
+
+    @Test void newlySpawnedPlayerRefreshesAStaleAvailableLobbyBeforeHandoff() {
+        Harness h = new Harness("");
+        h.ping();
+        assertEquals(1, h.server("lobby").pings.size());
+        h.server("lobby").online = false;
+        FakePlayer p = h.player("ordinary");
+        h.service.register(p.api);
+        h.service.spawn(p.api);
+        h.completeSpawn(p.api);
+        assertEquals(2, h.server("lobby").pings.size());
+        assertEquals(GateState.State.QUEUED, h.session(p.api).state);
+        assertTrue(h.limboPlayers.get(p.id).targets.isEmpty());
+        assertTrue(p.disconnects.isEmpty());
+        assertTrue(h.infos.stream().anyMatch(message -> message.contains("backend lobby is AVAILABLE")));
+        assertTrue(h.infos.stream().anyMatch(message -> message.contains("backend lobby is RESTARTING")));
+    }
+
+    @Test void failedInitialHandoffReturnsToVirtualLimboWithoutVelocityDisconnect() {
+        Harness h = new Harness("");
+        FakePlayer p = h.player("ordinary");
+        LoginLimboRegisterEvent registration = new LoginLimboRegisterEvent(p.api);
+        new GateLoginListener(h.service).login(registration);
+        registration.getOnJoinCallbacks().poll().run();
+        h.completeSpawn(p.api);
+        h.ping();
+        assertEquals(GateState.State.TRANSFERRING, h.session(p.api).state);
+        assertEquals(1, h.limboPlayers.get(p.id).targets.size());
+        PlayerChooseInitialServerEvent initial = new PlayerChooseInitialServerEvent(p.api, h.server("lobby").api);
+        h.service.initial(initial);
+        assertSame(h.server("lobby").api, initial.getInitialServer().orElseThrow());
+        ServerPreConnectEvent pre = new ServerPreConnectEvent(p.api, h.server("lobby").api, null);
+        h.service.preConnect(pre);
+        assertTrue(pre.getResult().isAllowed());
+        h.server("lobby").online = false;
+        KickedFromServerEvent kick = new KickedFromServerEvent(p.api, h.server("lobby").api, null, false,
+                KickedFromServerEvent.DisconnectPlayer.create(Component.text("Unable to connect you to lobby.")));
+        assertTrue(registration.getOnKickCallback().apply(kick));
+        assertTrue(registration.getOnKickCallback().apply(kick));
+        assertEquals(2, h.handlers.get(p.id).size());
+        assertEquals(GateState.State.QUEUED, h.session(p.api).state);
+        assertEquals(1, h.state().position(p.id));
+        assertTrue(p.disconnects.isEmpty());
+        h.completeSpawn(p.api);
+        h.ping();
+        assertTrue(h.limboPlayers.get(p.id).targets.isEmpty());
+        assertTrue(h.service.inLimbo(p.api));
+        assertTrue(h.infos.stream().anyMatch(message -> message.contains("handled a failure for lobby")));
+        h.server("lobby").online = true;
+        h.ping();
+        assertEquals(GateState.State.TRANSFERRING, h.session(p.api).state);
+        assertEquals(1, h.limboPlayers.get(p.id).targets.size());
+    }
+
     @Test void missingRuntimeAndInvalidHandoffFailClosed() {
         Harness h = new Harness("");
         FakePlayer p = h.player("ordinary");
@@ -85,6 +161,7 @@ class GateServiceTest {
         h.service.initial(missing);
         assertTrue(missing.getInitialServer().isEmpty());
         assertEquals(1, p.disconnects.size());
+        assertTrue(h.warnings.stream().anyMatch(message -> message.contains("no LimboAPI login session was registered")));
         h.service.register(p.api); h.service.spawn(p.api); h.completeSpawn(p.api);
         h.ping();
         assertEquals(GateState.State.TRANSFERRING, h.session(p.api).state);
@@ -275,6 +352,7 @@ class GateServiceTest {
 
     @Test void entrypointStartsOnceWithCompatibleFactory(@TempDir Path directory) {
         Harness h = new Harness("");
+        h.server("lobby").online = false;
         h.containerPresent = true;
         h.limboInstance = h.factory;
         GateQueuePlugin plugin = new GateQueuePlugin(h.proxy, h.logger, directory);
@@ -376,6 +454,7 @@ class GateServiceTest {
         final String name;
         final RegisteredServer api;
         final List<PingOptions> pings = new ArrayList<>();
+        boolean online = true;
         FakeServer(String name) {
             this.name = name;
             ServerInfo info = new ServerInfo(name, new InetSocketAddress("127.0.0.1", 25565));
@@ -383,7 +462,10 @@ class GateServiceTest {
             this.api = proxy(RegisteredServer.class, (self, method, args) -> switch (method.getName()) {
                 case "getServerInfo" -> info;
                 case "getPlayersConnected" -> List.of();
-                case "ping" -> { if (args != null && args.length > 0) pings.add((PingOptions) args[0]); yield CompletableFuture.completedFuture(ping); }
+                case "ping" -> {
+                    if (args != null && args.length > 0) pings.add((PingOptions) args[0]);
+                    yield online ? CompletableFuture.completedFuture(ping) : CompletableFuture.failedFuture(new java.io.IOException("offline"));
+                }
                 default -> fallback(method);
             });
         }
@@ -419,6 +501,7 @@ class GateServiceTest {
         final List<FakeTask> tasks = new ArrayList<>();
         final List<String> errors = new ArrayList<>();
         final List<String> infos = new ArrayList<>();
+        final List<String> warnings = new ArrayList<>();
         final List<Throwable> failures = new ArrayList<>();
         final List<Object> listeners = new ArrayList<>();
         final List<String> commandsRegistered = new ArrayList<>();
@@ -433,16 +516,24 @@ class GateServiceTest {
         boolean disposed;
         FakeTask pingTask;
         final Logger logger = proxy(Logger.class, (self, method, args) -> {
-            if (method.getName().equals("error") || method.getName().equals("info")) {
+            if (method.getName().equals("error") || method.getName().equals("warn") || method.getName().equals("info")) {
                 StringBuilder text = new StringBuilder(String.valueOf(args[0]));
                 for (int i = 1; i < args.length; i++) {
                     Object[] values = args[i] instanceof Object[] array ? array : new Object[] {args[i]};
                     for (Object value : values) {
                         if (value instanceof Throwable failure) failures.add(failure);
-                        else text.append(' ').append(value);
+                        else {
+                            int placeholder = text.indexOf("{}");
+                            if (placeholder >= 0) text.replace(placeholder, placeholder + 2, String.valueOf(value));
+                            else text.append(' ').append(value);
+                        }
                     }
                 }
-                (method.getName().equals("error") ? errors : infos).add(text.toString());
+                switch (method.getName()) {
+                    case "error" -> errors.add(text.toString());
+                    case "warn" -> warnings.add(text.toString());
+                    default -> infos.add(text.toString());
+                }
             }
             return fallback(method);
         });

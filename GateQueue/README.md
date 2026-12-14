@@ -57,6 +57,19 @@ Start or restart Velocity. GateQueue generates `plugins/gatequeue/config.toml` i
    Get-Content 'D:\Velocity\logs\latest.log' -Tail 120
    ```
 
+### If Velocity says “Unable to connect you to lobby”
+
+That message is Velocity's backend-connection failure, not GateQueue's configured `gate-unavailable` message. It means a backend connection was attempted; it does not, by itself, show that LimboAPI or GateQueue loaded, or that GateQueue released the player. With `lobby` offline, GateQueue should hold ordinary players in virtual limbo and never hand them to that backend. It refreshes backend status when a player spawns rather than relying on an older ping; if a handoff fails, it returns the player to limbo and keeps their position.
+
+To diagnose a join, restart Velocity, leave `lobby` off, join once and capture `logs/latest.log` from startup through that attempt. Look for these markers (the username and backend will vary):
+
+- `GateQueue found LimboAPI` and `GateQueue enabled`: startup completed and the login listener was installed.
+- `GateQueue login: <player> registered for the virtual gate`, `spawning virtual limbo` and `spawned in virtual limbo`: LimboAPI delivered the login event and GateQueue's spawn callback ran.
+- `GateQueue backend lobby is OFFLINE` or `RESTARTING`: the backend did not pass a status ping. A server previously observed online is reported as `RESTARTING` when it subsequently fails.
+- `GateQueue initial server`, `GateQueue pre-connect` and `GateQueue kick`: show whether Velocity selected a backend, whether GateQueue authorized it and whether GateQueue handled a failed handoff.
+
+If the startup markers are missing, check that the current GateQueue JAR and a compatible LimboAPI JAR are in the same `plugins/` directory and look for earlier plugin-loading errors. If startup is successful but the player never reaches `spawned in virtual limbo`, include the full log and list of other Velocity plugins; another login/queue plugin may be interfering. Also share the relevant `velocity.toml` sections (`[servers]`, its `try` list, and `[forced-hosts]` if used) and GateQueue's `[general]` / `[queue]` settings. Redact forwarding secrets, tokens and private addresses; do not post credentials.
+
 ## Quick start
 
 1. In Velocity's `velocity.toml`, define the real backend (the name must match `queue-servers`):
