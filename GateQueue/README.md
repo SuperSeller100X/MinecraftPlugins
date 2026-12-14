@@ -4,28 +4,85 @@ GateQueue is a standalone Velocity plugin that holds players in a virtual limbo,
 
 ## Requirements
 
-- Java **25** (JDK for building, JRE for running).
+- Java **25** (JDK for building, JRE for running), and Maven **3.6.3+** for building.
 - Velocity **4.4.0** (the API used by this project).
 - [LimboAPI **1.2.0**](https://github.com/Elytrium/LimboAPI/releases/tag/1.2.0), installed separately in Velocity's `plugins/` directory. The 1.2.0 tag supports Minecraft **26.3 / protocol 777**; it warns on **26.4 / protocol 778**. Use a matching LimboAPI release when upgrading Velocity or Minecraft.
 - The backend names in `general.queue-servers` must exist in Velocity's `velocity.toml`. The virtual limbo is not a registered backend and must not be listed there.
 
 ## Build and install
 
-```bash
+From Windows PowerShell:
+
+```powershell
+Set-Location 'D:\Downloads\MinecraftPlugins\GateQueue'
+java -version
+mvn -version
+mvn clean package
+```
+
+Both version commands should report Java **25**. If Maven reports a different Java version, set `JAVA_HOME` to your JDK 25 directory and restart PowerShell. The build output is `D:\Downloads\MinecraftPlugins\GateQueue\target\GateQueue-1.0.0.jar`.
+
+From the repository root on Linux/macOS or PowerShell, the equivalent is:
+
+```powershell
 mvn -f GateQueue/pom.xml clean package
 ```
 
-Copy `GateQueue/target/GateQueue-1.0.0.jar` and `limboapi-1.2.0.jar` to Velocity's `plugins/` directory and restart Velocity. GateQueue generates `plugins/gatequeue/config.toml` if absent. Restart after editing it; there is no live reload.
+### LimboAPI dependency (automatic)
 
-The Maven project uses Paper's and Elytrium's repositories. If the Elytrium API artifact is unavailable from your Maven mirror, the official release plugin jar also contains the public API and can be installed locally for compilation:
+The upstream Maven coordinate `net.elytrium.limboapi:api:1.2.0` is not published to Elytrium, PaperMC or Maven Central. The POM now downloads the **official LimboAPI 1.2.0 release JAR** from GitHub, verifies its SHA-256, and installs it under that coordinate in your local Maven repository before dependency resolution. The official JAR contains the public API; the generated POM has no extra dependencies. The download is cached in `GateQueue/.maven-deps/`, is ignored by Git, and survives `mvn clean`. No manual `mvn install:install-file` command is needed.
 
-```bash
-mvn install:install-file -Dfile=limboapi-1.2.0.jar \
-  -DgroupId=net.elytrium.limboapi -DartifactId=api -Dversion=1.2.0 \
-  -Dpackaging=jar -DgeneratePom=true
+If Maven cannot reach GitHub (for example, a corporate proxy), download [limboapi-1.2.0.jar](https://github.com/Elytrium/LimboAPI/releases/download/1.2.0/limboapi-1.2.0.jar) in a browser, then run from `GateQueue`:
+
+```powershell
+New-Item -ItemType Directory -Force .\.maven-deps | Out-Null
+Copy-Item 'D:\Downloads\limboapi-1.2.0.jar' '.\.maven-deps\limboapi-1.2.0.jar' -Force
+Get-FileHash -Algorithm SHA256 '.\.maven-deps\limboapi-1.2.0.jar'
+mvn clean package
 ```
 
-LimboAPI and Velocity are `provided` dependencies; GateQueue does not shade or replace them. The dependency is marked optional in the plugin descriptor only so GateQueue can still load and deny backend access if LimboAPI is missing; it is required for the gate to function.
+The expected SHA-256 is `25582ebf5567fec1c20a03ad2c6e01fa05911a76749c67e7b0192acf508f7d31`. The build verifies it even when the file already exists.
+
+### Install on Velocity
+
+Copy **both** JARs to Velocity's `plugins/` directory; replace `D:\Velocity` with your proxy directory:
+
+```powershell
+Copy-Item '.\target\GateQueue-1.0.0.jar' 'D:\Velocity\plugins\' -Force
+Copy-Item '.\.maven-deps\limboapi-1.2.0.jar' 'D:\Velocity\plugins\' -Force
+```
+
+Start or restart Velocity. GateQueue generates `plugins/gatequeue/config.toml` if absent. Edit it, then restart Velocity again; there is no live reload. LimboAPI and Velocity are `provided` dependencies; GateQueue does not shade or replace them. LimboAPI is marked optional in the plugin descriptor only so GateQueue can still load and deny backend access if it is missing; it is required for the gate to function.
+
+## Quick start
+
+1. In Velocity's `velocity.toml`, define the real backend (the name must match `queue-servers`):
+
+   ```toml
+   [servers]
+   lobby = "127.0.0.1:25565"
+   ```
+
+   Use your backend's actual address; keep its port private and configure Velocity forwarding as usual. Do not add `gatequeue` as a backend.
+2. Start Velocity once to generate `plugins/gatequeue/config.toml`. Edit the existing sections (do not add duplicate section headers), for example:
+
+   ```toml
+   [general]
+   queue-servers = ["lobby"]
+
+   [disconnect]
+   delay-seconds = 5
+
+   [disconnect.players]
+   player1 = "Unknown Error occurred."
+
+   [queue]
+   enabled = true
+   max-queue-size = 200
+   auto-connect = true
+   ```
+
+3. Restart Velocity and join through the proxy. Ordinary players enter virtual limbo and are queued automatically; `/leave` parks them without disconnecting, and `/queue` rejoins at the tail. A configured name is held for the delay and then disconnected with exactly its message; it never enters the queue.
 
 ## Configuration
 
@@ -78,8 +135,12 @@ Disabling it also disables BungeeCord plugin-message features; use it only if yo
 
 ## Tests
 
-```bash
-mvn -f GateQueue/pom.xml test
+From `GateQueue` in PowerShell:
+
+```powershell
+mvn test
 ```
+
+From the repository root: `mvn -f GateQueue/pom.xml test`.
 
 The tests cover configuration parsing, FIFO and token semantics, capacity and restart detection, command parsing, login and kick handling, and fail-closed behavior. They use test doubles for Velocity and LimboAPI; a real proxy/client smoke test is still recommended for protocol upgrades.

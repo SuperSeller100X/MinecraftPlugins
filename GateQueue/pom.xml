@@ -17,16 +17,16 @@
         <maven.compiler.release>25</maven.compiler.release>
         <velocity.version>4.4.0</velocity.version>
         <limboapi.version>1.2.0</limboapi.version>
+        <limboapi.release.url>https://github.com/Elytrium/LimboAPI/releases/download/${limboapi.version}/limboapi-${limboapi.version}.jar</limboapi.release.url>
+        <limboapi.sha256>25582ebf5567fec1c20a03ad2c6e01fa05911a76749c67e7b0192acf508f7d31</limboapi.sha256>
+        <limboapi.cache.directory>${project.basedir}/.maven-deps</limboapi.cache.directory>
+        <limboapi.jar>${limboapi.cache.directory}/limboapi-${limboapi.version}.jar</limboapi.jar>
     </properties>
 
     <repositories>
         <repository>
             <id>papermc</id>
             <url>https://repo.papermc.io/repository/maven-public/</url>
-        </repository>
-        <repository>
-            <id>elytrium</id>
-            <url>https://maven.elytrium.net/repo/</url>
         </repository>
     </repositories>
 
@@ -37,7 +37,7 @@
             <version>${velocity.version}</version>
             <scope>provided</scope>
         </dependency>
-        <!-- Compile against the public API; install the LimboAPI plugin separately at runtime. -->
+        <!-- The official release JAR contains the API. The lifecycle installs it locally before resolution. -->
         <dependency>
             <groupId>net.elytrium.limboapi</groupId>
             <artifactId>api</artifactId>
@@ -61,6 +61,50 @@
     <build>
         <finalName>GateQueue-${project.version}</finalName>
         <plugins>
+            <!-- Elytrium does not publish 1.2.0 at its Maven coordinate. These two goals do not
+                 resolve project dependencies, so they can populate the local repository first. -->
+            <plugin>
+                <groupId>com.googlecode.maven-download-plugin</groupId>
+                <artifactId>download-maven-plugin</artifactId>
+                <version>1.13.0</version>
+                <executions>
+                    <execution>
+                        <id>download-limboapi</id>
+                        <phase>validate</phase>
+                        <goals><goal>wget</goal></goals>
+                        <configuration>
+                            <url>${limboapi.release.url}</url>
+                            <outputDirectory>${limboapi.cache.directory}</outputDirectory>
+                            <outputFileName>limboapi-${limboapi.version}.jar</outputFileName>
+                            <sha256>${limboapi.sha256}</sha256>
+                            <alwaysVerifyChecksum>true</alwaysVerifyChecksum>
+                            <followRedirects>true</followRedirects>
+                            <readTimeOut>30000</readTimeOut>
+                            <retries>3</retries>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-install-plugin</artifactId>
+                <version>3.1.4</version>
+                <executions>
+                    <execution>
+                        <id>install-limboapi</id>
+                        <phase>initialize</phase>
+                        <goals><goal>install-file</goal></goals>
+                        <configuration>
+                            <file>${limboapi.jar}</file>
+                            <groupId>net.elytrium.limboapi</groupId>
+                            <artifactId>api</artifactId>
+                            <version>${limboapi.version}</version>
+                            <packaging>jar</packaging>
+                            <generatePom>true</generatePom>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-compiler-plugin</artifactId>
