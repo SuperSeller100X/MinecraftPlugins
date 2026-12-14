@@ -188,7 +188,7 @@ class GateServiceTest {
         plugin.initialize(new ProxyInitializeEvent());
         assertEntrypointClosed(h, plugin);
         assertTrue(h.errors.stream().anyMatch(message -> message.contains("Velocity did not register plugin ID 'limboapi'")
-                && message.contains(directory.toString())));
+                && message.contains("compatible LimboAPI 1.2.0 JAR") && message.contains(directory.toString())));
         assertTrue(h.failures.isEmpty());
         assertTrue(h.listeners.isEmpty());
     }

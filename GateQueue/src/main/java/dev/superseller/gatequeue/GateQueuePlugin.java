@@ -67,7 +67,7 @@ public final class GateQueuePlugin {
             if (container == null) {
                 Path plugins = directory.toAbsolutePath().getParent();
                 logger.error("GateQueue requires LimboAPI 1.2.0, but Velocity did not register plugin ID 'limboapi'; "
-                        + "all backend access is denied. Install the official limboapi-1.2.0.jar in {} and check earlier startup errors for limboapi.",
+                        + "all backend access is denied. Ensure a compatible LimboAPI 1.2.0 JAR is in {} and check earlier startup errors for limboapi.",
                         plugins == null ? "the proxy's plugins/ directory" : plugins.toString());
                 return;
             }

@@ -6,7 +6,7 @@ GateQueue is a standalone Velocity plugin that holds players in a virtual limbo,
 
 - Java **25** (JDK for building, JRE for running), and Maven **3.6.3+** for building.
 - Velocity **4.4.0** (the API used by this project).
-- [LimboAPI **1.2.0**](https://github.com/Elytrium/LimboAPI/releases/tag/1.2.0), installed separately in Velocity's `plugins/` directory. The 1.2.0 tag supports Minecraft **26.3 / protocol 777**; it warns on **26.4 / protocol 778**. Use a matching LimboAPI release when upgrading Velocity or Minecraft.
+- LimboAPI **1.2.0**, installed separately in Velocity's `plugins/` directory. For Velocity **4.4.0**, use the upstream [1.2.0 dev-build prerelease](https://github.com/Elytrium/LimboAPI/releases/tag/dev-build): it supports Minecraft **26.4 / protocol 778** and fixes a startup crash in the stable 1.2.0 tag. The dev-build JAR still reports plugin version `1.2.0`.
 - The backend names in `general.queue-servers` must exist in Velocity's `velocity.toml`. The virtual limbo is not a registered backend and must not be listed there.
 
 ## Build and install
@@ -34,22 +34,23 @@ The upstream Maven coordinate `net.elytrium.limboapi:api:1.2.0` is not published
 
 ### Install on Velocity
 
-Download [the official limboapi-1.2.0.jar](https://github.com/Elytrium/LimboAPI/releases/download/1.2.0/limboapi-1.2.0.jar) for **runtime**. Copy it and the GateQueue JAR to Velocity's `plugins/` directory; replace `D:\Velocity` with your proxy directory:
+Download [the upstream LimboAPI dev-build JAR](https://github.com/Elytrium/LimboAPI/releases/download/dev-build/limboapi-1.2.0.jar) for **runtime on Velocity 4.4.0**. Stop Velocity, replace the stable `limboapi-1.2.0.jar` if present, and keep only one LimboAPI JAR. Both releases use the same filename; do not keep both copies (even under different filenames) in `plugins/`. Replace `D:\Velocity` with your proxy directory:
 
 ```powershell
 Copy-Item '.\target\GateQueue-1.0.0.jar' 'D:\Velocity\plugins\' -Force
 Copy-Item 'D:\Downloads\limboapi-1.2.0.jar' 'D:\Velocity\plugins\' -Force
 ```
 
-The official JAR's SHA-256 is `25582ebf5567fec1c20a03ad2c6e01fa05911a76749c67e7b0192acf508f7d31` (optional: `Get-FileHash -Algorithm SHA256 'D:\Downloads\limboapi-1.2.0.jar'`). If you already copied it to `.maven-deps` while following the older instructions, you can use that copy instead; it is not required for building.
+The upstream dev-build asset referenced here is **3,640,613 bytes**, with published SHA-256 `826c75b61788475bbfa545de327cdc9f2873bc5825727b2ee8e6ca306efe06b9` (optional: `Get-FileHash -Algorithm SHA256 'D:\Downloads\limboapi-1.2.0.jar'`). The stable tag JAR is **3,341,235 bytes**, SHA-256 `25582ebf5567fec1c20a03ad2c6e01fa05911a76749c67e7b0192acf508f7d31`; it crashes on Velocity 4.4.0 and is not the correct runtime JAR for this setup. The dev-build tag is rolling; if a future download has a different checksum, check the upstream release notes before using it. No LimboAPI JAR is required for building GateQueue.
 
 Start or restart Velocity. GateQueue generates `plugins/gatequeue/config.toml` if absent. Edit it, then restart Velocity again; there is no live reload. LimboAPI and Velocity are provided at runtime; GateQueue does not shade or replace them. LimboAPI is marked optional in the plugin descriptor only so GateQueue can still load and deny backend access if it is missing; it is required for the gate to function.
 
 ### If GateQueue still says it needs LimboAPI
 
-1. Make sure both JARs are directly in the `plugins/` directory of the **same Velocity instance** you start; use the official plugin JAR, not a sources/API-only JAR. Remove duplicate LimboAPI JARs (including an older copy or a dev build with the same filename), then fully restart Velocity.
-2. Look for `Loaded plugin limboapi 1.2.0` in the startup log. GateQueue now reports whether Velocity did not register `limboapi`, registered it without an instance, found an incompatible instance, or failed to initialize the virtual gate. It logs the detected version/JAR when available and includes the exception stack trace for initialization failures. If the plugin did not load, check earlier messages such as `Unable to load plugin` or `Can't create plugin limboapi`.
-3. If it still fails, share the Velocity startup/version line and the exact LimboAPI/GateQueue errors (including `Caused by` lines) from `logs/latest.log`. On Windows, these commands show the plugin filenames and recent log:
+1. Make sure both JARs are directly in the `plugins/` directory of the **same Velocity instance** you start; use the upstream plugin JAR, not a sources/API-only JAR. For Velocity 4.4.0, use the dev-build above and remove any stable or duplicate LimboAPI JARs, then fully restart Velocity.
+2. Look for `Loaded plugin limboapi 1.2.0` in the startup log. GateQueue reports whether Velocity did not register `limboapi`, registered it without an instance, found an incompatible instance, or failed to initialize the virtual gate. It logs the detected version/JAR when available and includes the exception stack trace for initialization failures. If the plugin did not load, check earlier messages such as `Unable to load plugin` or `Can't create plugin limboapi`.
+3. The stable 1.2.0 tag fails on Velocity 4.4.0 with `ClassCastException: java.util.LinkedHashMap cannot be cast to com.google.gson.internal.LinkedTreeMap` in `SimpleItemComponentManager`. Velocity 4.4.0 supplies Gson 2.15; the upstream dev-build replaces those casts with `LinkedHashMap`. The separate Guice `Unsupported class file major version 69` warning is from its stack-trace formatter; Java 25 is expected and that warning is not the root cause.
+4. If it still fails, share the Velocity startup/version line and the exact LimboAPI/GateQueue errors (including `Caused by` lines) from `logs/latest.log`. On Windows, these commands show the plugin filenames and recent log:
 
    ```powershell
    Get-ChildItem 'D:\Velocity\plugins\*.jar' | Select-Object Name

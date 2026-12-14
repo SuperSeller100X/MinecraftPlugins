@@ -8,8 +8,9 @@ commit `cd34c9c3b2951f040c840de00dd9215b37138655`. The 35 files are the dependen
 closure of the API types used by GateQueue; standalone utilities not referenced by
 those types are omitted. The source is unchanged apart from normalizing one trailing
 blank line in `Dimension.java`. The files live under `src/main/java/net/elytrium/limboapi/api`
-and are excluded from the GateQueue JAR. The official LimboAPI plugin must still be
-installed separately at runtime.
+and are excluded from the GateQueue JAR. The upstream LimboAPI plugin must still be
+installed separately at runtime; see the README for the compatible 1.2.0 dev-build
+required on Velocity 4.4.0. The vendored compile-time API remains from the stable tag.
 
 The API is licensed under the MIT License; see
 [`src/main/java/net/elytrium/limboapi/api/LICENSE`](src/main/java/net/elytrium/limboapi/api/LICENSE).
