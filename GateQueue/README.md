@@ -60,7 +60,7 @@ Start or restart Velocity. GateQueue generates `plugins/gatequeue/config.toml` i
 
    ```toml
    [servers]
-   lobby = "127.0.0.1:25565"
+   lobby = "127.0.0.1:25566"
    ```
 
    Use your backend's actual address; keep its port private and configure Velocity forwarding as usual. Do not add `gatequeue` as a backend.
