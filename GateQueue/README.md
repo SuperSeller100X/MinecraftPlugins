@@ -28,31 +28,22 @@ From the repository root on Linux/macOS or PowerShell, the equivalent is:
 mvn -f GateQueue/pom.xml clean package
 ```
 
-### LimboAPI dependency (automatic)
+### LimboAPI dependency
 
-The upstream Maven coordinate `net.elytrium.limboapi:api:1.2.0` is not published to Elytrium, PaperMC or Maven Central. The POM now downloads the **official LimboAPI 1.2.0 release JAR** from GitHub, verifies its SHA-256, and installs it under that coordinate in your local Maven repository before dependency resolution. The official JAR contains the public API; the generated POM has no extra dependencies. The download is cached in `GateQueue/.maven-deps/`, is ignored by Git, and survives `mvn clean`. No manual `mvn install:install-file` command is needed.
-
-If Maven cannot reach GitHub (for example, a corporate proxy), download [limboapi-1.2.0.jar](https://github.com/Elytrium/LimboAPI/releases/download/1.2.0/limboapi-1.2.0.jar) in a browser, then run from `GateQueue`:
-
-```powershell
-New-Item -ItemType Directory -Force .\.maven-deps | Out-Null
-Copy-Item 'D:\Downloads\limboapi-1.2.0.jar' '.\.maven-deps\limboapi-1.2.0.jar' -Force
-Get-FileHash -Algorithm SHA256 '.\.maven-deps\limboapi-1.2.0.jar'
-mvn clean package
-```
-
-The expected SHA-256 is `25582ebf5567fec1c20a03ad2c6e01fa05911a76749c67e7b0192acf508f7d31`. The build verifies it even when the file already exists.
+The upstream Maven coordinate `net.elytrium.limboapi:api:1.2.0` is not published to Elytrium, PaperMC or Maven Central. GateQueue therefore compiles against the public API source subset from the official 1.2.0 tag, checked into `src/main/java/net/elytrium/limboapi/api`. Maven does **not** resolve the missing coordinate or download anything from GitHub during the build. The source is MIT-licensed and is excluded from the output JAR; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). No `.maven-deps` directory or manual `mvn install:install-file` command is needed.
 
 ### Install on Velocity
 
-Copy **both** JARs to Velocity's `plugins/` directory; replace `D:\Velocity` with your proxy directory:
+Download [the official limboapi-1.2.0.jar](https://github.com/Elytrium/LimboAPI/releases/download/1.2.0/limboapi-1.2.0.jar) for **runtime**. Copy it and the GateQueue JAR to Velocity's `plugins/` directory; replace `D:\Velocity` with your proxy directory:
 
 ```powershell
 Copy-Item '.\target\GateQueue-1.0.0.jar' 'D:\Velocity\plugins\' -Force
-Copy-Item '.\.maven-deps\limboapi-1.2.0.jar' 'D:\Velocity\plugins\' -Force
+Copy-Item 'D:\Downloads\limboapi-1.2.0.jar' 'D:\Velocity\plugins\' -Force
 ```
 
-Start or restart Velocity. GateQueue generates `plugins/gatequeue/config.toml` if absent. Edit it, then restart Velocity again; there is no live reload. LimboAPI and Velocity are `provided` dependencies; GateQueue does not shade or replace them. LimboAPI is marked optional in the plugin descriptor only so GateQueue can still load and deny backend access if it is missing; it is required for the gate to function.
+The official JAR's SHA-256 is `25582ebf5567fec1c20a03ad2c6e01fa05911a76749c67e7b0192acf508f7d31` (optional: `Get-FileHash -Algorithm SHA256 'D:\Downloads\limboapi-1.2.0.jar'`). If you already copied it to `.maven-deps` while following the older instructions, you can use that copy instead; it is not required for building.
+
+Start or restart Velocity. GateQueue generates `plugins/gatequeue/config.toml` if absent. Edit it, then restart Velocity again; there is no live reload. LimboAPI and Velocity are provided at runtime; GateQueue does not shade or replace them. LimboAPI is marked optional in the plugin descriptor only so GateQueue can still load and deny backend access if it is missing; it is required for the gate to function.
 
 ## Quick start
 

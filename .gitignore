@@ -68,5 +68,5 @@ HourGlass/data/
 HourGlass/exports/
 HourGlass/*.csv
 
-# GateQueue's downloaded build dependency
+# Legacy GateQueue download cache (older build instructions)
 GateQueue/.maven-deps/
