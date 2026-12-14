@@ -49,33 +49,64 @@ public final class GateQueuePlugin {
         this.directory = directory;
     }
 
-    @Subscribe(priority = Short.MIN_VALUE)
+    // Velocity runs higher priorities first. This runs after LimboAPI's normal and LAST startup hooks.
+    @Subscribe(priority = Short.MIN_VALUE, async = false)
     public void initialize(ProxyInitializeEvent event) {
+        if (service != null) return;
         GateConfig config;
         try {
             config = GateConfig.load(directory);
         } catch (IOException | IllegalArgumentException ex) {
-            logger.error("GateQueue config.toml is invalid or unreadable; all backend access is denied.");
+            logger.error("GateQueue config.toml is invalid or unreadable; all backend access is denied.", ex);
             return;
         }
-        Object instance = proxy.getPluginManager().getPlugin("limboapi")
-                .flatMap(PluginContainer::getInstance).orElse(null);
-        if (instance == null) {
-            logger.error("GateQueue requires LimboAPI 1.2.0; all backend access is denied.");
-            return;
-        }
+
+        PluginContainer container;
         try {
-            GateRuntime created = GateBootstrap.create(this, proxy, logger, config, instance);
+            container = proxy.getPluginManager().getPlugin("limboapi").orElse(null);
+            if (container == null) {
+                Path plugins = directory.toAbsolutePath().getParent();
+                logger.error("GateQueue requires LimboAPI 1.2.0, but Velocity did not register plugin ID 'limboapi'; "
+                        + "all backend access is denied. Install the official limboapi-1.2.0.jar in {} and check earlier startup errors for limboapi.",
+                        plugins == null ? "the proxy's plugins/ directory" : plugins.toString());
+                return;
+            }
+        } catch (RuntimeException | LinkageError ex) {
+            logger.error("GateQueue could not look up plugin ID 'limboapi' in Velocity; all backend access is denied.", ex);
+            return;
+        }
+
+        GateRuntime created = null;
+        try {
+            String version = container.getDescription().getVersion().orElse("unknown");
+            String source = container.getDescription().getSource().map(Path::toString).orElse("unknown");
+            Object instance = container.getInstance().orElse(null);
+            if (instance == null) {
+                logger.error("GateQueue requires LimboAPI 1.2.0, but Velocity registered plugin ID 'limboapi' without an instance; "
+                        + "all backend access is denied. Check earlier startup errors for limboapi (version: {}, JAR: {}).", version, source);
+                return;
+            }
+            logger.info("GateQueue found LimboAPI (version: {}, JAR: {}); initializing the virtual gate.", version, source);
+            created = GateBootstrap.create(this, proxy, logger, config, instance);
             if (created == null) {
-                logger.error("GateQueue requires LimboAPI 1.2.0; all backend access is denied.");
+                logger.error("GateQueue requires LimboAPI 1.2.0, but plugin ID 'limboapi' returned {} instead of a compatible LimboFactory; "
+                        + "all backend access is denied. Check for a wrong or duplicate plugin JAR (version: {}, JAR: {}).",
+                        instance.getClass().getName(), version, source);
                 return;
             }
             registerCommands(created);
-            service = created;
             created.start();
+            GateBootstrap.registerLoginListener(this, proxy, created);
+            service = created;
             logger.info("GateQueue enabled; backend access is gated by its configured allowlist.");
         } catch (RuntimeException | LinkageError ex) {
-            logger.error("GateQueue could not initialize LimboAPI 1.2.0; all backend access is denied.");
+            service = null;
+            logger.error("GateQueue could not initialize the virtual gate with LimboAPI 1.2.0; all backend access is denied. "
+                    + "Check the cause below and any earlier LimboAPI startup errors.", ex);
+            if (created != null) {
+                try { created.stop(); }
+                catch (RuntimeException | LinkageError cleanup) { logger.warn("GateQueue could not clean up after failed startup.", cleanup); }
+            }
         }
     }
 

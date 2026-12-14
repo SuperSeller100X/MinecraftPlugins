@@ -5,17 +5,24 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.velocitypowered.api.command.CommandManager;
 import com.velocitypowered.api.command.CommandMeta;
 import com.velocitypowered.api.event.Continuation;
+import com.velocitypowered.api.event.EventManager;
 import com.velocitypowered.api.event.EventTask;
+import com.velocitypowered.api.event.Subscribe;
 import com.velocitypowered.api.event.connection.DisconnectEvent;
 import com.velocitypowered.api.event.player.KickedFromServerEvent;
 import com.velocitypowered.api.event.player.PlayerChooseInitialServerEvent;
 import com.velocitypowered.api.event.player.ServerConnectedEvent;
 import com.velocitypowered.api.event.player.ServerPreConnectEvent;
+import com.velocitypowered.api.event.proxy.ProxyInitializeEvent;
+import com.velocitypowered.api.plugin.PluginContainer;
+import com.velocitypowered.api.plugin.PluginDescription;
+import com.velocitypowered.api.plugin.PluginManager;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.proxy.server.PingOptions;
@@ -25,6 +32,7 @@ import com.velocitypowered.api.proxy.server.ServerPing;
 import com.velocitypowered.api.scheduler.ScheduledTask;
 import com.velocitypowered.api.scheduler.Scheduler;
 import com.velocitypowered.api.scheduler.TaskStatus;
+import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
@@ -175,7 +183,162 @@ class GateServiceTest {
 
     @Test void entrypointWithoutLimboDeniesBackendAccess(@TempDir Path directory) {
         Harness h = new Harness("");
+        GateQueuePlugin plugin = new GateQueuePlugin(h.proxy, h.logger, directory.resolve("gatequeue"));
+        assertEntrypointClosed(h, plugin);
+        plugin.initialize(new ProxyInitializeEvent());
+        assertEntrypointClosed(h, plugin);
+        assertTrue(h.errors.stream().anyMatch(message -> message.contains("Velocity did not register plugin ID 'limboapi'")
+                && message.contains(directory.toString())));
+        assertTrue(h.failures.isEmpty());
+        assertTrue(h.listeners.isEmpty());
+    }
+
+    @Test void entrypointReportsRegisteredPluginWithoutInstance(@TempDir Path directory) {
+        Harness h = new Harness("");
+        h.containerPresent = true;
         GateQueuePlugin plugin = new GateQueuePlugin(h.proxy, h.logger, directory);
+        plugin.initialize(new ProxyInitializeEvent());
+        assertEntrypointClosed(h, plugin);
+        assertTrue(h.errors.stream().anyMatch(message -> message.contains("without an instance")
+                && message.contains("1.2.0") && message.contains("limboapi-1.2.0.jar")));
+        assertTrue(h.listeners.isEmpty());
+    }
+
+    @Test void entrypointReportsIncompatibleInstanceSeparately(@TempDir Path directory) {
+        Harness h = new Harness("");
+        h.containerPresent = true;
+        h.limboInstance = new Object();
+        h.version = "0.9";
+        h.source = Path.of("plugins", "wrong.jar");
+        GateQueuePlugin plugin = new GateQueuePlugin(h.proxy, h.logger, directory);
+        plugin.initialize(new ProxyInitializeEvent());
+        assertEntrypointClosed(h, plugin);
+        assertTrue(h.errors.stream().anyMatch(message -> message.contains("java.lang.Object")
+                && message.contains("compatible LimboFactory") && message.contains("0.9") && message.contains("wrong.jar")));
+        assertTrue(h.listeners.isEmpty());
+    }
+
+    @Test void entrypointPreservesFactoryExceptionsAndLinkageErrors(@TempDir Path directory) {
+        for (Throwable failure : List.of(new IllegalStateException("factory failed"), new NoClassDefFoundError("missing API class"))) {
+            Harness h = new Harness("");
+            h.containerPresent = true;
+            h.limboInstance = h.factory;
+            h.factoryFailure = failure;
+            GateQueuePlugin plugin = new GateQueuePlugin(h.proxy, h.logger, directory);
+            plugin.initialize(new ProxyInitializeEvent());
+            assertEntrypointClosed(h, plugin);
+            assertTrue(h.errors.stream().anyMatch(message -> message.contains("could not initialize") && message.contains("cause below")));
+            assertSame(failure, h.failures.getFirst());
+            assertTrue(h.listeners.isEmpty());
+        }
+    }
+
+    @Test void entrypointDisposesPartiallyConfiguredLimbo(@TempDir Path directory) {
+        Harness h = new Harness("");
+        h.containerPresent = true;
+        h.limboInstance = h.factory;
+        h.setupFailure = new IllegalStateException("setName failed");
+        GateQueuePlugin plugin = new GateQueuePlugin(h.proxy, h.logger, directory);
+        plugin.initialize(new ProxyInitializeEvent());
+        assertEntrypointClosed(h, plugin);
+        assertTrue(h.disposed);
+        assertSame(h.setupFailure, h.failures.getFirst());
+        assertTrue(h.listeners.isEmpty());
+    }
+
+    @Test void entrypointDoesNotPublishServiceIfSchedulingFails(@TempDir Path directory) {
+        Harness h = new Harness("");
+        h.containerPresent = true;
+        h.limboInstance = h.factory;
+        h.schedulingFailure = new IllegalStateException("scheduler failed");
+        GateQueuePlugin plugin = new GateQueuePlugin(h.proxy, h.logger, directory);
+        plugin.initialize(new ProxyInitializeEvent());
+        assertEntrypointClosed(h, plugin);
+        assertTrue(h.disposed);
+        assertSame(h.schedulingFailure, h.failures.getFirst());
+        assertTrue(h.listeners.isEmpty());
+    }
+
+    @Test void entrypointCleansUpIfLoginListenerRegistrationFails(@TempDir Path directory) {
+        Harness h = new Harness("");
+        h.containerPresent = true;
+        h.limboInstance = h.factory;
+        h.listenerFailure = new IllegalStateException("listener failed");
+        GateQueuePlugin plugin = new GateQueuePlugin(h.proxy, h.logger, directory);
+        plugin.initialize(new ProxyInitializeEvent());
+        assertEntrypointClosed(h, plugin);
+        assertTrue(h.disposed);
+        assertSame(h.listenerFailure, h.failures.getFirst());
+        assertTrue(h.listeners.isEmpty());
+        assertEquals(TaskStatus.CANCELLED, h.tasks.getFirst().status);
+    }
+
+    @Test void entrypointStartsOnceWithCompatibleFactory(@TempDir Path directory) {
+        Harness h = new Harness("");
+        h.containerPresent = true;
+        h.limboInstance = h.factory;
+        GateQueuePlugin plugin = new GateQueuePlugin(h.proxy, h.logger, directory);
+        plugin.initialize(new ProxyInitializeEvent());
+        plugin.initialize(new ProxyInitializeEvent());
+        assertTrue(h.errors.isEmpty());
+        assertEquals(2, h.commandsRegistered.size());
+        assertEquals(1, h.tasks.size());
+        assertEquals(1, h.listeners.size());
+        assertTrue(h.listeners.getFirst() instanceof GateLoginListener);
+        assertEquals(1, h.infos.stream().filter(message -> message.contains("found LimboAPI")).count());
+        FakePlayer p = h.player("ordinary");
+        LoginLimboRegisterEvent registration = new LoginLimboRegisterEvent(p.api);
+        ((GateLoginListener) h.listeners.getFirst()).login(registration);
+        registration.getOnJoinCallbacks().poll().run();
+        h.completeSpawn(p.api);
+        PlayerChooseInitialServerEvent initial = new PlayerChooseInitialServerEvent(p.api, h.server("lobby").api);
+        plugin.initial(initial);
+        assertTrue(initial.getInitialServer().isEmpty());
+        assertTrue(p.disconnects.isEmpty());
+        assertFalse(p.titles.isEmpty());
+    }
+
+    @Test void entrypointStartupPriorityFollowsLimboApiHooks() throws Exception {
+        Subscribe subscription = GateQueuePlugin.class.getMethod("initialize", ProxyInitializeEvent.class).getAnnotation(Subscribe.class);
+        assertEquals(Short.MIN_VALUE, subscription.priority());
+        assertFalse(subscription.async());
+    }
+
+    @Test void entrypointCanLoadWhenLimboApiClassesAreAbsent(@TempDir Path directory) throws Exception {
+        Harness h = new Harness("");
+        ClassLoader parent = GateQueuePlugin.class.getClassLoader();
+        ClassLoader isolated = new ClassLoader(parent) {
+            @Override protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+                if (name.startsWith("net.elytrium.limboapi.")) throw new ClassNotFoundException(name);
+                if (!name.startsWith("dev.superseller.gatequeue.")) return super.loadClass(name, resolve);
+                synchronized (getClassLoadingLock(name)) {
+                    Class<?> loaded = findLoadedClass(name);
+                    if (loaded == null) {
+                        String path = name.replace('.', '/') + ".class";
+                        try (InputStream input = parent.getResourceAsStream(path)) {
+                            if (input == null) throw new ClassNotFoundException(name);
+                            byte[] bytes = input.readAllBytes();
+                            loaded = defineClass(name, bytes, 0, bytes.length);
+                        } catch (java.io.IOException ex) { throw new ClassNotFoundException(name, ex); }
+                    }
+                    if (resolve) resolveClass(loaded);
+                    return loaded;
+                }
+            }
+        };
+        assertThrows(ClassNotFoundException.class, () -> isolated.loadClass("net.elytrium.limboapi.api.LimboFactory"));
+        Class<?> entrypoint = isolated.loadClass(GateQueuePlugin.class.getName());
+        Object plugin = entrypoint.getConstructor(ProxyServer.class, Logger.class, Path.class).newInstance(h.proxy, h.logger, directory);
+        entrypoint.getMethod("initialize", ProxyInitializeEvent.class).invoke(plugin, new ProxyInitializeEvent());
+        FakePlayer p = h.player("ordinary");
+        PlayerChooseInitialServerEvent event = new PlayerChooseInitialServerEvent(p.api, h.server("lobby").api);
+        entrypoint.getMethod("initial", PlayerChooseInitialServerEvent.class).invoke(plugin, event);
+        assertTrue(event.getInitialServer().isEmpty());
+        assertEquals(1, p.disconnects.size());
+        assertTrue(h.errors.stream().anyMatch(message -> message.contains("Velocity did not register plugin ID 'limboapi'")));
+    }
+
+    private static void assertEntrypointClosed(Harness h, GateQueuePlugin plugin) {
         FakePlayer p = h.player("ordinary");
         PlayerChooseInitialServerEvent initial = new PlayerChooseInitialServerEvent(p.api, h.server("lobby").api);
         plugin.initial(initial);
@@ -254,22 +417,78 @@ class GateServiceTest {
         final Map<UUID, List<LimboSessionHandler>> handlers = new LinkedHashMap<>();
         final Map<UUID, FakeLimboPlayer> limboPlayers = new LinkedHashMap<>();
         final List<FakeTask> tasks = new ArrayList<>();
+        final List<String> errors = new ArrayList<>();
+        final List<String> infos = new ArrayList<>();
+        final List<Throwable> failures = new ArrayList<>();
+        final List<Object> listeners = new ArrayList<>();
+        final List<String> commandsRegistered = new ArrayList<>();
+        boolean containerPresent;
+        Object limboInstance;
+        String version = "1.2.0";
+        Path source = Path.of("plugins", "limboapi-1.2.0.jar");
+        Throwable factoryFailure;
+        Throwable setupFailure;
+        Throwable schedulingFailure;
+        Throwable listenerFailure;
+        boolean disposed;
         FakeTask pingTask;
-        final Logger logger = proxy(Logger.class, (self, method, args) -> fallback(method));
+        final Logger logger = proxy(Logger.class, (self, method, args) -> {
+            if (method.getName().equals("error") || method.getName().equals("info")) {
+                StringBuilder text = new StringBuilder(String.valueOf(args[0]));
+                for (int i = 1; i < args.length; i++) {
+                    Object[] values = args[i] instanceof Object[] array ? array : new Object[] {args[i]};
+                    for (Object value : values) {
+                        if (value instanceof Throwable failure) failures.add(failure);
+                        else text.append(' ').append(value);
+                    }
+                }
+                (method.getName().equals("error") ? errors : infos).add(text.toString());
+            }
+            return fallback(method);
+        });
+        final PluginDescription description = proxy(PluginDescription.class, (self, method, args) -> switch (method.getName()) {
+            case "getVersion" -> Optional.ofNullable(version);
+            case "getSource" -> Optional.ofNullable(source);
+            default -> fallback(method);
+        });
+        final PluginContainer container = proxy(PluginContainer.class, (self, method, args) -> switch (method.getName()) {
+            case "getDescription" -> description;
+            case "getInstance" -> Optional.ofNullable(limboInstance);
+            default -> fallback(method);
+        });
+        final PluginManager plugins = proxy(PluginManager.class, (self, method, args) -> {
+            if (method.getName().equals("getPlugin") && "limboapi".equals(args[0]) && containerPresent) return Optional.of(container);
+            return fallback(method);
+        });
+        final EventManager events = proxy(EventManager.class, (self, method, args) -> {
+            if (method.getName().equals("register")) {
+                listeners.add(args[1]);
+                if (listenerFailure instanceof RuntimeException runtime) throw runtime;
+                if (listenerFailure instanceof LinkageError linkage) throw linkage;
+            } else if (method.getName().equals("unregisterListener")) listeners.remove(args[1]);
+            return fallback(method);
+        });
         final CommandMeta meta = proxy(CommandMeta.class, (self, method, args) -> fallback(method));
         final CommandManager commands = proxy(CommandManager.class, (self, method, args) -> {
-            if (method.getName().equals("metaBuilder")) return proxy(CommandMeta.Builder.class, (builder, call, values) -> {
-                if (call.getName().equals("build")) return meta;
-                if (call.getReturnType() == CommandMeta.Builder.class) return builder;
-                return fallback(call);
-            });
+            if (method.getName().equals("metaBuilder")) {
+                return proxy(CommandMeta.Builder.class, (builder, call, values) -> {
+                    if (call.getName().equals("build")) return meta;
+                    if (call.getReturnType() == CommandMeta.Builder.class) return builder;
+                    return fallback(call);
+                });
+            }
+            if (method.getName().equals("register")) commandsRegistered.add("registered");
             return fallback(method);
         });
         final Scheduler scheduler = proxy(Scheduler.class, (self, method, args) -> {
             if (!method.getName().equals("buildTask")) return fallback(method);
             Runnable action = (Runnable) args[1];
             return proxy(Scheduler.TaskBuilder.class, (builder, call, values) -> {
-                if (call.getName().equals("schedule")) { FakeTask task = new FakeTask(action); tasks.add(task); return task.api; }
+                if (call.getName().equals("schedule")) {
+                    if (schedulingFailure instanceof RuntimeException runtime) throw runtime;
+                    if (schedulingFailure instanceof LinkageError linkage) throw linkage;
+                    FakeTask task = new FakeTask(action); tasks.add(task); return task.api;
+                }
                 if (call.getReturnType() == Scheduler.TaskBuilder.class) return builder;
                 return fallback(call);
             });
@@ -277,6 +496,8 @@ class GateServiceTest {
         final ProxyServer proxy = proxy(ProxyServer.class, (self, method, args) -> switch (method.getName()) {
             case "getCommandManager" -> commands;
             case "getScheduler" -> scheduler;
+            case "getPluginManager" -> plugins;
+            case "getEventManager" -> events;
             case "getServer" -> Optional.ofNullable(servers.get(((String) args[0]).toLowerCase(Locale.ROOT))).map(server -> server.api);
             default -> fallback(method);
         });
@@ -286,13 +507,22 @@ class GateServiceTest {
                 handlers.computeIfAbsent(player.getUniqueId(), ignored -> new ArrayList<>()).add((LimboSessionHandler) args[1]);
                 return null;
             }
+            if (method.getName().equals("setName") && setupFailure != null) {
+                if (setupFailure instanceof RuntimeException runtime) throw runtime;
+                if (setupFailure instanceof LinkageError linkage) throw linkage;
+            }
+            if (method.getName().equals("dispose")) disposed = true;
             if (method.getReturnType() == Limbo.class) return self;
             return fallback(method);
         });
         final VirtualWorld world = proxy(VirtualWorld.class, (self, method, args) -> fallback(method));
         final LimboFactory factory = proxy(LimboFactory.class, (self, method, args) -> switch (method.getName()) {
             case "createVirtualWorld" -> world;
-            case "createLimbo" -> limbo;
+            case "createLimbo" -> {
+                if (factoryFailure instanceof RuntimeException runtime) throw runtime;
+                if (factoryFailure instanceof LinkageError linkage) throw linkage;
+                yield limbo;
+            }
             default -> fallback(method);
         });
         final GateQueuePlugin plugin;

@@ -45,6 +45,17 @@ The official JAR's SHA-256 is `25582ebf5567fec1c20a03ad2c6e01fa05911a76749c67e7b
 
 Start or restart Velocity. GateQueue generates `plugins/gatequeue/config.toml` if absent. Edit it, then restart Velocity again; there is no live reload. LimboAPI and Velocity are provided at runtime; GateQueue does not shade or replace them. LimboAPI is marked optional in the plugin descriptor only so GateQueue can still load and deny backend access if it is missing; it is required for the gate to function.
 
+### If GateQueue still says it needs LimboAPI
+
+1. Make sure both JARs are directly in the `plugins/` directory of the **same Velocity instance** you start; use the official plugin JAR, not a sources/API-only JAR. Remove duplicate LimboAPI JARs (including an older copy or a dev build with the same filename), then fully restart Velocity.
+2. Look for `Loaded plugin limboapi 1.2.0` in the startup log. GateQueue now reports whether Velocity did not register `limboapi`, registered it without an instance, found an incompatible instance, or failed to initialize the virtual gate. It logs the detected version/JAR when available and includes the exception stack trace for initialization failures. If the plugin did not load, check earlier messages such as `Unable to load plugin` or `Can't create plugin limboapi`.
+3. If it still fails, share the Velocity startup/version line and the exact LimboAPI/GateQueue errors (including `Caused by` lines) from `logs/latest.log`. On Windows, these commands show the plugin filenames and recent log:
+
+   ```powershell
+   Get-ChildItem 'D:\Velocity\plugins\*.jar' | Select-Object Name
+   Get-Content 'D:\Velocity\logs\latest.log' -Tail 120
+   ```
+
 ## Quick start
 
 1. In Velocity's `velocity.toml`, define the real backend (the name must match `queue-servers`):

@@ -10,8 +10,17 @@ final class GateBootstrap {
 
     static GateRuntime create(GateQueuePlugin plugin, ProxyServer proxy, Logger logger, GateConfig config, Object instance) {
         if (!(instance instanceof LimboFactory factory)) return null;
-        GateService service = new GateService(plugin, proxy, logger, config, factory);
-        proxy.getEventManager().register(plugin, new GateLoginListener(service));
-        return service;
+        return new GateService(plugin, proxy, logger, config, factory);
+    }
+
+    static void registerLoginListener(GateQueuePlugin plugin, ProxyServer proxy, GateRuntime service) {
+        GateLoginListener listener = new GateLoginListener(service);
+        try {
+            proxy.getEventManager().register(plugin, listener);
+        } catch (RuntimeException | LinkageError ex) {
+            try { proxy.getEventManager().unregisterListener(plugin, listener); }
+            catch (RuntimeException | LinkageError cleanup) { if (cleanup != ex) ex.addSuppressed(cleanup); }
+            throw ex;
+        }
     }
 }

@@ -13,6 +13,7 @@ import com.velocitypowered.api.scheduler.ScheduledTask;
 import com.velocitypowered.api.scheduler.TaskStatus;
 import java.time.Duration;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -68,16 +69,23 @@ final class GateService implements GateRuntime {
         this.config = config;
         this.state = new GateState(config, System::nanoTime);
         this.ui = new GateUi(config);
-        VirtualWorld world = factory.createVirtualWorld(Dimension.THE_END, 0.5, 64.0, 0.5, 0.0f, 0.0f);
-        this.limbo = factory.createLimbo(world)
-                .setName(config.limboName)
-                .setGameMode(GameMode.ADVENTURE)
-                .setShouldRespawn(true)
-                .setShouldRejoin(true)
-                .setReducedDebugInfo(true)
-                .setViewDistance(2)
-                .setSimulationDistance(2);
-        registerLimboCommands();
+        VirtualWorld world = Objects.requireNonNull(factory.createVirtualWorld(Dimension.THE_END, 0.5, 64.0, 0.5, 0.0f, 0.0f),
+                "LimboAPI returned no virtual world");
+        this.limbo = Objects.requireNonNull(factory.createLimbo(world), "LimboAPI returned no limbo");
+        try {
+            limbo.setName(config.limboName)
+                    .setGameMode(GameMode.ADVENTURE)
+                    .setShouldRespawn(true)
+                    .setShouldRejoin(true)
+                    .setReducedDebugInfo(true)
+                    .setViewDistance(2)
+                    .setSimulationDistance(2);
+            registerLimboCommands();
+        } catch (RuntimeException | LinkageError ex) {
+            try { limbo.dispose(); }
+            catch (RuntimeException | LinkageError cleanup) { if (cleanup != ex) ex.addSuppressed(cleanup); }
+            throw ex;
+        }
     }
 
     @Override public void start() {
@@ -89,7 +97,7 @@ final class GateService implements GateRuntime {
         running.set(false);
         cancel(pingTask);
         for (Runtime runtime : new java.util.ArrayList<>(runtimes.values())) remove(runtime.player);
-        try { limbo.dispose(); } catch (RuntimeException ignored) { /* proxy is stopping */ }
+        try { limbo.dispose(); } catch (RuntimeException | LinkageError ignored) { /* proxy is stopping */ }
     }
 
     @Override public void register(Player player) {
@@ -122,7 +130,7 @@ final class GateService implements GateRuntime {
             limbo.spawnPlayer(runtime.player, new Handler(runtime, generation));
         } catch (RuntimeException | LinkageError ex) {
             runtime.spawning = false;
-            logger.error("GateQueue could not spawn a virtual limbo; refusing backend access.");
+            logger.error("GateQueue could not spawn a virtual limbo; refusing backend access.", ex);
             runtime.player.disconnect(ui.message("gate-unavailable"));
             remove(runtime.player);
         }
