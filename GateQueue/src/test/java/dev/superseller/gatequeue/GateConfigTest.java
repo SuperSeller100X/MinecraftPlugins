@@ -76,4 +76,12 @@ class GateConfigTest {
         assertTrue(config.servers.isEmpty());
         assertFalse(config.allows("lobby"));
     }
+
+    @Test void serverFeedbackDefaultsAndOverridesAreAvailable() {
+        GateConfig config = GateConfig.parse("[messages]\nserver-denied = \"Blocked {server}\"");
+        assertEquals("Blocked {server}", config.message("server-denied"));
+        assertTrue(config.message("server-list").contains("{servers}"));
+        assertTrue(config.message("server-unavailable").contains("{server}"));
+        assertTrue(config.message("server-gated").contains("/queue"));
+    }
 }

@@ -26,6 +26,7 @@ final class GateState {
         volatile String destination;
         volatile String admittedDestination;
         boolean tokenConsumed;
+        boolean manualSwitch;
         String feedback;
         long feedbackUntil = -1;
         long lastNotify = -1;
@@ -40,7 +41,7 @@ final class GateState {
             this.state = disconnectMessage != null ? State.DISCONNECTING : State.WAITING;
         }
 
-        boolean inLimbo() { return state != State.ADMITTED && state != State.GONE; }
+        boolean inLimbo() { return state != State.ADMITTED && state != State.GONE && !(state == State.TRANSFERRING && manualSwitch); }
         boolean listed() { return disconnectMessage != null; }
     }
 
@@ -133,7 +134,20 @@ final class GateState {
         head.destination = destination;
         head.transferStarted = clock.getAsLong();
         head.tokenConsumed = false;
+        head.manualSwitch = false;
         return head;
+    }
+
+    synchronized Session authorizeSwitch(UUID id, String destination) {
+        Session session = sessions.get(id);
+        if (session == null || session.state != State.ADMITTED || session.admittedDestination == null || !config.allows(destination)
+                || destination.equalsIgnoreCase(session.admittedDestination)) return null;
+        session.state = State.TRANSFERRING;
+        session.destination = destination;
+        session.transferStarted = clock.getAsLong();
+        session.tokenConsumed = false;
+        session.manualSwitch = true;
+        return session;
     }
 
     synchronized boolean matchesToken(UUID id, String target) {
@@ -159,6 +173,7 @@ final class GateState {
         session.destination = null;
         session.transferStarted = -1;
         session.tokenConsumed = false;
+        session.manualSwitch = false;
         session.feedback = null;
         return true;
     }
@@ -166,20 +181,37 @@ final class GateState {
     synchronized boolean failed(UUID id, String target) {
         Session session = sessions.get(id);
         if (session == null || session.state == State.GONE || session.listed()) return false;
+        if (session.state == State.TRANSFERRING && session.manualSwitch && target != null
+                && target.equalsIgnoreCase(session.admittedDestination)) {
+            session.state = State.ADMITTED;
+            session.destination = null;
+            session.transferStarted = -1;
+            session.tokenConsumed = false;
+            session.manualSwitch = false;
+        }
         if (session.state == State.TRANSFERRING && (target == null || session.destination == null || session.destination.equalsIgnoreCase(target))) {
+            if (session.manualSwitch) {
+                session.state = State.ADMITTED;
+                session.destination = null;
+                session.transferStarted = -1;
+                session.tokenConsumed = false;
+                session.manualSwitch = false;
+                return false;
+            }
             session.state = State.QUEUED;
             session.destination = null;
             session.transferStarted = -1;
             session.tokenConsumed = false;
             return true;
         }
-        if (session.state == State.ADMITTED) {
+        if (session.state == State.ADMITTED && (target == null || session.admittedDestination == null || session.admittedDestination.equalsIgnoreCase(target))) {
             session.state = State.WAITING;
             session.admittedDestination = null;
             session.spawnedAt = -1;
             session.destination = null;
             session.transferStarted = -1;
             session.tokenConsumed = false;
+            session.manualSwitch = false;
             enqueue(session);
             return true;
         }

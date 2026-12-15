@@ -1,5 +1,6 @@
 package dev.superseller.gatequeue;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -10,7 +11,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class GateHelpersTest {
-    @Test void commandsOnlyAcceptExactQueueCommandsAndBlockServerAliases() {
+    @Test void commandsOnlyAcceptExactQueueCommandsAndRecognizeServerAliases() {
         assertEquals("queue", GateCommands.commandName(" /QUEUE "));
         assertEquals("leave", GateCommands.commandName("gatequeue:leave"));
         assertNull(GateCommands.commandName("queue now"));
@@ -19,6 +20,10 @@ class GateHelpersTest {
         assertTrue(GateCommands.isServerCommand("velocity:server lobby"));
         assertTrue(GateCommands.isServerCommand("minecraft:server"));
         assertTrue(GateCommands.isServerCommand("gatequeue:server"));
+        assertArrayEquals(new String[] {"Lobby"}, GateCommands.serverArguments(" /SERVER   Lobby "));
+        assertArrayEquals(new String[0], GateCommands.serverArguments("minecraft:server"));
+        assertArrayEquals(new String[] {"lobby", "extra"}, GateCommands.serverArguments("velocity:server lobby extra"));
+        assertNull(GateCommands.serverArguments("servers"));
         assertFalse(GateCommands.isServerCommand("servers"));
         assertFalse(GateCommands.isServerCommand("queue"));
     }

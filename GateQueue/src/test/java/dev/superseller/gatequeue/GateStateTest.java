@@ -110,4 +110,49 @@ class GateStateTest {
         assertTrue(state.failed(A, "lobby"));
         assertNotNull(state.get(A)); state.remove(A); assertNull(state.get(A)); assertEquals(0, state.size());
     }
+
+    @Test void admittedPlayersCanSwitchOnlyToAnotherAllowedServerWithASingleUseToken() {
+        GateState state = new GateState(GateConfig.parse("[general]\nqueue-servers = [\"lobby\", \"backup\"]"), () -> 0L);
+        state.open(A, "A"); state.authorize(A, "lobby"); state.consumeToken(A, "lobby"); state.connected(A, "lobby");
+        assertNull(state.authorizeSwitch(A, "lobby"));
+        assertNull(state.authorizeSwitch(A, "rogue"));
+        assertNotNull(state.authorizeSwitch(A, "backup"));
+        assertTrue(state.get(A).manualSwitch);
+        assertTrue(state.matchesToken(A, "BACKUP"));
+        assertFalse(state.matchesToken(A, "lobby"));
+        assertTrue(state.consumeToken(A, "backup"));
+        assertFalse(state.consumeToken(A, "backup"));
+        assertTrue(state.connected(A, "backup"));
+        assertEquals(GateState.State.ADMITTED, state.get(A).state);
+        assertEquals("backup", state.get(A).admittedDestination);
+        assertFalse(state.get(A).manualSwitch);
+        assertFalse(state.get(A).inLimbo());
+        assertEquals(0, state.size());
+    }
+
+    @Test void failedVoluntarySwitchRestoresCurrentServerAndDoesNotRequeue() {
+        GateState state = new GateState(GateConfig.parse("[general]\nqueue-servers = [\"lobby\", \"backup\"]"), () -> 0L);
+        state.open(A, "A"); state.authorize(A, "lobby"); state.consumeToken(A, "lobby"); state.connected(A, "lobby");
+        state.authorizeSwitch(A, "backup"); state.consumeToken(A, "backup");
+        assertFalse(state.get(A).inLimbo());
+        assertFalse(state.failed(A, "backup"));
+        assertEquals(GateState.State.ADMITTED, state.get(A).state);
+        assertEquals("lobby", state.get(A).admittedDestination);
+        assertFalse(state.matchesToken(A, "backup"));
+        assertFalse(state.failed(A, "backup"));
+        assertEquals(0, state.size());
+        assertTrue(state.failed(A, "lobby"));
+        assertEquals(1, state.position(A));
+    }
+
+    @Test void currentBackendFailureDuringManualSwitchRequeuesThePlayer() {
+        GateState state = new GateState(GateConfig.parse("[general]\nqueue-servers = [\"lobby\", \"backup\"]"), () -> 0L);
+        state.open(A, "A"); state.authorize(A, "lobby"); state.consumeToken(A, "lobby"); state.connected(A, "lobby");
+        state.authorizeSwitch(A, "backup"); state.consumeToken(A, "backup");
+        assertTrue(state.failed(A, "lobby"));
+        assertEquals(GateState.State.QUEUED, state.get(A).state);
+        assertEquals(1, state.position(A));
+        assertNull(state.get(A).admittedDestination);
+        assertFalse(state.get(A).manualSwitch);
+    }
 }

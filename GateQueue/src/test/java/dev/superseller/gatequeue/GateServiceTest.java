@@ -14,6 +14,7 @@ import com.velocitypowered.api.event.Continuation;
 import com.velocitypowered.api.event.EventManager;
 import com.velocitypowered.api.event.EventTask;
 import com.velocitypowered.api.event.Subscribe;
+import com.velocitypowered.api.event.command.CommandExecuteEvent;
 import com.velocitypowered.api.event.connection.DisconnectEvent;
 import com.velocitypowered.api.event.player.KickedFromServerEvent;
 import com.velocitypowered.api.event.player.PlayerChooseInitialServerEvent;
@@ -25,6 +26,7 @@ import com.velocitypowered.api.plugin.PluginDescription;
 import com.velocitypowered.api.plugin.PluginManager;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
+import com.velocitypowered.api.proxy.ServerConnection;
 import com.velocitypowered.api.proxy.server.PingOptions;
 import com.velocitypowered.api.proxy.server.RegisteredServer;
 import com.velocitypowered.api.proxy.server.ServerInfo;
@@ -152,6 +154,126 @@ class GateServiceTest {
         h.ping();
         assertEquals(GateState.State.TRANSFERRING, h.session(p.api).state);
         assertEquals(1, h.limboPlayers.get(p.id).targets.size());
+    }
+
+    @Test void serverCommandFromAdmittedLobbyAllowsConfiguredTargetsAndExplainsDenials() throws Exception {
+        Harness h = new Harness("[general]\nqueue-servers = [\"lobby\", \"backup\"]");
+        h.server("backup");
+        FakePlayer p = h.player("ordinary");
+        admit(h, p);
+        Field serviceField = GateQueuePlugin.class.getDeclaredField("service"); serviceField.setAccessible(true);
+        serviceField.set(h.plugin, h.service);
+
+        CommandExecuteEvent allowed = new CommandExecuteEvent(p.api, "server backup");
+        h.plugin.command(allowed);
+        assertTrue(allowed.getResult().isAllowed());
+        assertEquals("server backup", allowed.getResult().getCommand().orElseThrow());
+        CommandExecuteEvent alias = new CommandExecuteEvent(p.api, "minecraft:server backup");
+        h.plugin.command(alias);
+        assertTrue(alias.getResult().isAllowed());
+        assertEquals("server backup", alias.getResult().getCommand().orElseThrow());
+        assertTrue(p.messages.isEmpty());
+        ServerPreConnectEvent pre = new ServerPreConnectEvent(p.api, h.server("backup").api, h.server("lobby").api);
+        h.service.preConnect(pre);
+        assertTrue(pre.getResult().isAllowed());
+        assertTrue(h.session(p.api).manualSwitch);
+        assertTrue(h.session(p.api).tokenConsumed);
+        p.current = h.server("backup").api;
+        h.service.connected(new ServerConnectedEvent(p.api, h.server("backup").api, h.server("lobby").api));
+        assertEquals(GateState.State.ADMITTED, h.session(p.api).state);
+        assertEquals("backup", h.session(p.api).admittedDestination);
+
+        CommandExecuteEvent denied = new CommandExecuteEvent(p.api, "velocity:server rogue");
+        h.plugin.command(denied);
+        assertFalse(denied.getResult().isAllowed());
+        assertTrue(p.messages.stream().anyMatch(message -> PlainTextComponentSerializer.plainText().serialize(message).contains("does not allow server rogue")));
+        assertEquals(GateState.State.ADMITTED, h.session(p.api).state);
+        ServerPreConnectEvent rogue = new ServerPreConnectEvent(p.api, h.server("rogue").api, h.server("backup").api);
+        h.service.preConnect(rogue);
+        assertFalse(rogue.getResult().isAllowed());
+        h.service.connected(new ServerConnectedEvent(p.api, h.server("rogue").api, h.server("backup").api));
+        assertEquals(1, p.disconnects.size());
+        assertFalse(h.service.owns(p.api));
+    }
+
+    @Test void serverCommandListsAllowedServersAndDoesNotBypassTheQueue() throws Exception {
+        Harness h = new Harness("[general]\nqueue-servers = [\"lobby\", \"backup\"]");
+        h.server("backup");
+        FakePlayer p = h.player("ordinary");
+        h.service.register(p.api); h.service.spawn(p.api); h.completeSpawn(p.api);
+        Field serviceField = GateQueuePlugin.class.getDeclaredField("service"); serviceField.setAccessible(true);
+        serviceField.set(h.plugin, h.service);
+        CommandExecuteEvent list = new CommandExecuteEvent(p.api, "minecraft:server");
+        h.plugin.command(list);
+        assertFalse(list.getResult().isAllowed());
+        assertTrue(p.messages.stream().anyMatch(message -> PlainTextComponentSerializer.plainText().serialize(message).contains("lobby, backup")));
+        CommandExecuteEvent queued = new CommandExecuteEvent(p.api, "server lobby");
+        h.plugin.command(queued);
+        assertFalse(queued.getResult().isAllowed());
+        assertTrue(p.messages.stream().anyMatch(message -> PlainTextComponentSerializer.plainText().serialize(message).contains("Use /queue")));
+        ServerPreConnectEvent bypass = new ServerPreConnectEvent(p.api, h.server("backup").api, null);
+        h.service.preConnect(bypass);
+        assertFalse(bypass.getResult().isAllowed());
+        assertEquals(GateState.State.QUEUED, h.session(p.api).state);
+        assertTrue(h.limboPlayers.get(p.id).targets.isEmpty());
+    }
+
+    @Test void unregisteredConfiguredServerIsNotListedAndReportsUnavailable() throws Exception {
+        Harness h = new Harness("[general]\nqueue-servers = [\"lobby\", \"backup\"]");
+        FakePlayer p = h.player("ordinary");
+        admit(h, p);
+        Field serviceField = GateQueuePlugin.class.getDeclaredField("service"); serviceField.setAccessible(true);
+        serviceField.set(h.plugin, h.service);
+        CommandExecuteEvent list = new CommandExecuteEvent(p.api, "server");
+        h.plugin.command(list);
+        assertFalse(list.getResult().isAllowed());
+        assertTrue(p.messages.stream().anyMatch(message -> PlainTextComponentSerializer.plainText().serialize(message).equals("Available servers: lobby")));
+        CommandExecuteEvent missing = new CommandExecuteEvent(p.api, "server backup");
+        h.plugin.command(missing);
+        assertFalse(missing.getResult().isAllowed());
+        assertTrue(p.messages.stream().anyMatch(message -> PlainTextComponentSerializer.plainText().serialize(message).contains("Could not connect to backup")));
+        assertEquals(GateState.State.ADMITTED, h.session(p.api).state);
+    }
+
+    @Test void failedVoluntarySwitchKeepsPlayerOnLobbyAndReportsFailure() throws Exception {
+        Harness h = new Harness("[general]\nqueue-servers = [\"lobby\", \"backup\"]");
+        h.server("backup");
+        FakePlayer p = h.player("ordinary");
+        admit(h, p);
+        Field serviceField = GateQueuePlugin.class.getDeclaredField("service"); serviceField.setAccessible(true);
+        serviceField.set(h.plugin, h.service);
+        ServerPreConnectEvent pre = new ServerPreConnectEvent(p.api, h.server("backup").api, h.server("lobby").api);
+        h.service.preConnect(pre);
+        assertTrue(pre.getResult().isAllowed());
+        KickedFromServerEvent kick = new KickedFromServerEvent(p.api, h.server("backup").api, null, true,
+                KickedFromServerEvent.Notify.create(Component.text("fallback")));
+        assertFalse(h.service.kick(kick));
+        assertFalse(h.service.kick(kick));
+        assertTrue(h.service.notifiedKick(kick));
+        assertNull(h.plugin.kicked(kick));
+        assertTrue(kick.getResult() instanceof KickedFromServerEvent.Notify);
+        assertEquals("Could not connect to backup. Please try again later.",
+                PlainTextComponentSerializer.plainText().serialize(((KickedFromServerEvent.Notify) kick.getResult()).getMessageComponent()));
+        assertEquals(GateState.State.ADMITTED, h.session(p.api).state);
+        assertEquals("lobby", h.session(p.api).admittedDestination);
+        assertEquals(1, h.handlers.get(p.id).size());
+        assertTrue(p.disconnects.isEmpty());
+        assertTrue(p.messages.isEmpty());
+    }
+
+    @Test void currentBackendKickDuringSwitchRequeuesInsteadOfNotifying() {
+        Harness h = new Harness("[general]\nqueue-servers = [\"lobby\", \"backup\"]");
+        h.server("backup");
+        FakePlayer p = h.player("ordinary");
+        admit(h, p);
+        h.service.preConnect(new ServerPreConnectEvent(p.api, h.server("backup").api, h.server("lobby").api));
+        KickedFromServerEvent kick = new KickedFromServerEvent(p.api, h.server("lobby").api, null, false,
+                KickedFromServerEvent.DisconnectPlayer.create(Component.text("fallback")));
+        assertTrue(h.service.kick(kick));
+        assertFalse(h.service.notifiedKick(kick));
+        assertEquals(GateState.State.QUEUED, h.session(p.api).state);
+        assertEquals(1, h.state().position(p.id));
+        assertEquals(2, h.handlers.get(p.id).size());
     }
 
     @Test void missingRuntimeAndInvalidHandoffFailClosed() {
@@ -416,6 +538,13 @@ class GateServiceTest {
         assertTrue(h.errors.stream().anyMatch(message -> message.contains("Velocity did not register plugin ID 'limboapi'")));
     }
 
+    private static void admit(Harness h, FakePlayer player) {
+        h.service.register(player.api); h.service.spawn(player.api); h.completeSpawn(player.api); h.ping();
+        h.service.preConnect(new ServerPreConnectEvent(player.api, h.server("lobby").api, null));
+        player.current = h.server("lobby").api;
+        h.service.connected(new ServerConnectedEvent(player.api, h.server("lobby").api, null));
+    }
+
     private static void assertEntrypointClosed(Harness h, GateQueuePlugin plugin) {
         FakePlayer p = h.player("ordinary");
         PlayerChooseInitialServerEvent initial = new PlayerChooseInitialServerEvent(p.api, h.server("lobby").api);
@@ -423,6 +552,9 @@ class GateServiceTest {
         assertTrue(initial.getInitialServer().isEmpty()); assertEquals(1, p.disconnects.size());
         ServerPreConnectEvent pre = new ServerPreConnectEvent(p.api, h.servers.get("lobby").api, null);
         plugin.preConnect(pre); assertFalse(pre.getResult().isAllowed());
+        CommandExecuteEvent command = new CommandExecuteEvent(p.api, "server lobby");
+        plugin.command(command); assertFalse(command.getResult().isAllowed());
+        assertTrue(p.messages.stream().anyMatch(message -> PlainTextComponentSerializer.plainText().serialize(message).contains("gate is unavailable")));
         KickedFromServerEvent kick = new KickedFromServerEvent(p.api, h.servers.get("lobby").api,
                 null, false, KickedFromServerEvent.DisconnectPlayer.create(Component.text("fallback")));
         assertNull(plugin.kicked(kick));
@@ -435,16 +567,26 @@ class GateServiceTest {
         final List<Component> disconnects = new ArrayList<>();
         final List<Title> titles = new ArrayList<>();
         final List<Component> actions = new ArrayList<>();
+        final List<Component> messages = new ArrayList<>();
+        RegisteredServer current;
         final Player api;
         FakePlayer(String name) {
             this.name = name;
             this.api = proxy(Player.class, (self, method, args) -> switch (method.getName()) {
                 case "getUniqueId" -> id;
                 case "getUsername" -> name;
-                case "getCurrentServer" -> Optional.empty();
+                case "getCurrentServer" -> current == null ? Optional.empty() : Optional.of(connection(current));
                 case "disconnect" -> { disconnects.add((Component) args[0]); yield null; }
                 case "showTitle" -> { if (args[0] instanceof Title title) titles.add(title); yield null; }
                 case "sendActionBar" -> { actions.add((Component) args[0]); yield null; }
+                case "sendMessage" -> { if (args[0] instanceof Component message) messages.add(message); yield null; }
+                default -> fallback(method);
+            });
+        }
+        private static ServerConnection connection(RegisteredServer server) {
+            return proxy(ServerConnection.class, (self, method, args) -> switch (method.getName()) {
+                case "getServer" -> server;
+                case "getServerInfo" -> server.getServerInfo();
                 default -> fallback(method);
             });
         }

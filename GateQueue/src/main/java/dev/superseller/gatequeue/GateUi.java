@@ -7,11 +7,12 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import net.kyori.adventure.bossbar.BossBar;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.TextReplacementConfig;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.kyori.adventure.title.Title;
 
-/** Adventure-only UI: no dialog packets, no chat messages, no text box. */
+/** Adventure-only UI; the queue display uses no dialog packets or text box. */
 final class GateUi {
     private static final MiniMessage MINI = MiniMessage.miniMessage();
     private static final Title.Times TIMES = Title.Times.times(Duration.ZERO, Duration.ofSeconds(4), Duration.ZERO);
@@ -22,6 +23,10 @@ final class GateUi {
     GateUi(GateConfig config) { this.config = config; }
 
     Component message(String key) { return parse(config.message(key)); }
+
+    Component message(String key, String placeholder, String value) {
+        return message(key).replaceText(TextReplacementConfig.builder().matchLiteral(placeholder).replacement(Component.text(value)).build());
+    }
 
     Component listedTitle(String raw) { return listed.computeIfAbsent(raw, GateUi::parse); }
 

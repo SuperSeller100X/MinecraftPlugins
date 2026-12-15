@@ -106,7 +106,7 @@ The bundled [`config.toml`](src/main/resources/config.toml) contains comments an
 
 | Section/key | Default | Behavior |
 | --- | --- | --- |
-| `general.queue-servers` | `["lobby"]` | Only these backends are allowed. Order is dispatch preference. |
+| `general.queue-servers` | `["lobby"]` | Only these backends are allowed, including `/server` switches after admission. Order is dispatch preference. |
 | `general.limbo-name` | `"gatequeue"` | Internal LimboAPI name. |
 | `disconnect.delay-seconds` | `5` | How long a listed player is held before disconnecting. The countdown starts when the limbo has spawned. |
 | `disconnect.entry-timeout` | `60` | Disconnects an unqueued, undecided player after this many seconds; `0` disables it. Queued and explicitly parked players are exempt. |
@@ -134,7 +134,7 @@ player1 = "Unknown Error occurred."
 - Ordinary players enter the virtual limbo immediately. They are automatically queued when there is room and the queue is enabled.
 - Only the FIFO head can receive a single-use handoff token. The token is checked again at `ServerPreConnectEvent`; a failed handoff retains the head's position.
 - A player kicked from an admitted backend is requeued at the tail. `/leave` parks the player without disconnecting them; `/queue` rejoins at the tail when room is available.
-- `/queue` and `/leave` work while parked or in the queue. `/server` and its known Velocity/Minecraft namespace aliases are blocked; other commands and chat are not forwarded from limbo.
+- `/queue` and `/leave` work while parked or in the queue. Once admitted, `/server <name>` (including the Velocity/Minecraft namespace aliases) can switch to another registered backend in `general.queue-servers`; unlisted destinations are denied with a visible message. For example, add `"survival"` to `queue-servers = ["lobby", "survival"]` to permit switching to it after admission. A failed voluntary switch keeps the player on their current backend; a kick from that current backend requeues them. While still in limbo, `/server` lists registered allowed names or explains that the player must use `/queue`; it cannot bypass FIFO. Other commands and chat are not forwarded from limbo.
 - The UI uses native Adventure titles, subtitles, tab header/footer and action bar. No dialog, text box, or hand-written protocol packets are required.
 - An invalid/unreadable config or missing LimboAPI denies backend access and disconnects with a generic gate-unavailable message. An empty backend allowlist is valid but never admits anyone.
 

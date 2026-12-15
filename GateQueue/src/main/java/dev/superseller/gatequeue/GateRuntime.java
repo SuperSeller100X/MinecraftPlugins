@@ -18,6 +18,9 @@ interface GateRuntime {
     void preConnect(ServerPreConnectEvent event);
     void connected(ServerConnectedEvent event);
     boolean kick(KickedFromServerEvent event);
+    // A voluntary switch failure is notified by Velocity, not held by the limbo kick callback.
+    boolean notifiedKick(KickedFromServerEvent event);
+    boolean serverCommand(Player player, String[] arguments);
     void command(Player player, String command);
     void remove(Player player);
 }

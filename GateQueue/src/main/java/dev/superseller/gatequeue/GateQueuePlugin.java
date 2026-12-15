@@ -142,6 +142,7 @@ public final class GateQueuePlugin {
     public EventTask kicked(KickedFromServerEvent event) {
         GateRuntime current = service;
         if (current == null || !current.kick(event)) {
+            if (current != null && current.notifiedKick(event)) return null;
             if (current == null) logger.warn("GateQueue kick: {} denied the fallback for {}; the gate did not initialize.", event.getPlayer().getUsername(), event.getServer().getServerInfo().getName());
             event.setResult(KickedFromServerEvent.DisconnectPlayer.create(UNAVAILABLE));
             return null;
@@ -163,11 +164,20 @@ public final class GateQueuePlugin {
     @Subscribe(priority = Short.MIN_VALUE)
     public void command(CommandExecuteEvent event) {
         if (!(event.getCommandSource() instanceof Player player)) return;
-        if (GateCommands.isServerCommand(event.getCommand())) {
-            event.setResult(CommandExecuteEvent.CommandResult.denied());
+        GateRuntime current = service;
+        String[] serverArguments = GateCommands.serverArguments(event.getCommand());
+        if (serverArguments != null) {
+            if (current == null) {
+                player.sendMessage(UNAVAILABLE);
+                event.setResult(CommandExecuteEvent.CommandResult.denied());
+            } else if (!current.serverCommand(player, serverArguments)) {
+                event.setResult(CommandExecuteEvent.CommandResult.denied());
+            } else if (serverArguments.length == 1) {
+                // Normalize recognized aliases to Velocity's built-in command without bypassing its permission check.
+                event.setResult(CommandExecuteEvent.CommandResult.command("server " + serverArguments[0]));
+            }
             return;
         }
-        GateRuntime current = service;
         if (current == null) { event.setResult(CommandExecuteEvent.CommandResult.denied()); return; }
         if (current.inLimbo(player)) {
             String command = GateCommands.commandName(event.getCommand());
