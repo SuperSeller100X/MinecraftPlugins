@@ -30,7 +30,7 @@ class GateConfigTest {
         assertEquals("gatequeue", copy.limboName);
     }
 
-    @Test void aliasesAndCaseInsensitiveAllowlist() {
+    @Test void aliasesAndCaseInsensitiveQueueDestinations() {
         GateConfig config = GateConfig.parse("""
                 [general]
                 queue-servers = ["Lobby", "Backup"]
@@ -71,17 +71,18 @@ class GateConfigTest {
         assertThrows(IllegalArgumentException.class, () -> GateConfig.parse("[queue]\nenabled = true\nenabled = false"));
     }
 
-    @Test void emptyAllowlistIsValidButDoesNotAdmitAnything() {
+    @Test void emptyQueueDestinationsAreValidButDoNotAdmitAnything() {
         GateConfig config = GateConfig.parse("[general]\nqueue-servers = []");
         assertTrue(config.servers.isEmpty());
         assertFalse(config.allows("lobby"));
     }
 
     @Test void serverFeedbackDefaultsAndOverridesAreAvailable() {
-        GateConfig config = GateConfig.parse("[messages]\nserver-denied = \"Blocked {server}\"");
-        assertEquals("Blocked {server}", config.message("server-denied"));
+        GateConfig config = GateConfig.parse("[messages]\nserver-unavailable = \"Unavailable: {server}\"\nserver-denied = \"Legacy restriction\"");
+        assertEquals("Unavailable: {server}", config.message("server-unavailable"));
+        assertEquals("", config.message("server-denied"));
+        assertFalse(GateConfig.defaults().containsKey("server-denied"));
         assertTrue(config.message("server-list").contains("{servers}"));
-        assertTrue(config.message("server-unavailable").contains("{server}"));
         assertTrue(config.message("server-gated").contains("/queue"));
     }
 }

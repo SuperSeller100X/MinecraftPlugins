@@ -111,35 +111,45 @@ class GateStateTest {
         assertNotNull(state.get(A)); state.remove(A); assertNull(state.get(A)); assertEquals(0, state.size());
     }
 
-    @Test void admittedPlayersCanSwitchOnlyToAnotherAllowedServerWithASingleUseToken() {
+    @Test void admittedPlayersCanSwitchToAnyNonblankDestinationWithASingleUseToken() {
         GateState state = new GateState(GateConfig.parse("[general]\nqueue-servers = [\"lobby\", \"backup\"]"), () -> 0L);
-        state.open(A, "A"); state.authorize(A, "lobby"); state.consumeToken(A, "lobby"); state.connected(A, "lobby");
+        state.open(A, "A");
+        assertNull(state.authorizeSwitch(A, "survival"));
+        assertNull(state.authorize(A, "survival"));
+        state.authorize(A, "lobby"); state.consumeToken(A, "lobby"); state.connected(A, "lobby");
         assertNull(state.authorizeSwitch(A, "lobby"));
-        assertNull(state.authorizeSwitch(A, "rogue"));
-        assertNotNull(state.authorizeSwitch(A, "backup"));
+        assertNull(state.authorizeSwitch(A, "  "));
+        assertNull(state.authorizeSwitch(A, null));
+        assertNotNull(state.authorizeSwitch(A, "survival"));
         assertTrue(state.get(A).manualSwitch);
-        assertTrue(state.matchesToken(A, "BACKUP"));
+        assertTrue(state.matchesToken(A, "SURVIVAL"));
+        assertFalse(state.matchesToken(A, "backup"));
         assertFalse(state.matchesToken(A, "lobby"));
-        assertTrue(state.consumeToken(A, "backup"));
-        assertFalse(state.consumeToken(A, "backup"));
-        assertTrue(state.connected(A, "backup"));
+        assertTrue(state.consumeToken(A, "survival"));
+        assertFalse(state.consumeToken(A, "survival"));
+        assertFalse(state.connected(A, "backup"));
+        assertTrue(state.connected(A, "survival"));
         assertEquals(GateState.State.ADMITTED, state.get(A).state);
-        assertEquals("backup", state.get(A).admittedDestination);
+        assertEquals("survival", state.get(A).admittedDestination);
         assertFalse(state.get(A).manualSwitch);
         assertFalse(state.get(A).inLimbo());
         assertEquals(0, state.size());
+        assertNotNull(state.authorizeSwitch(A, "backup"));
+        assertTrue(state.consumeToken(A, "backup"));
+        assertTrue(state.connected(A, "backup"));
+        assertEquals("backup", state.get(A).admittedDestination);
     }
 
     @Test void failedVoluntarySwitchRestoresCurrentServerAndDoesNotRequeue() {
         GateState state = new GateState(GateConfig.parse("[general]\nqueue-servers = [\"lobby\", \"backup\"]"), () -> 0L);
         state.open(A, "A"); state.authorize(A, "lobby"); state.consumeToken(A, "lobby"); state.connected(A, "lobby");
-        state.authorizeSwitch(A, "backup"); state.consumeToken(A, "backup");
+        state.authorizeSwitch(A, "survival"); state.consumeToken(A, "survival");
         assertFalse(state.get(A).inLimbo());
-        assertFalse(state.failed(A, "backup"));
+        assertFalse(state.failed(A, "survival"));
         assertEquals(GateState.State.ADMITTED, state.get(A).state);
         assertEquals("lobby", state.get(A).admittedDestination);
-        assertFalse(state.matchesToken(A, "backup"));
-        assertFalse(state.failed(A, "backup"));
+        assertFalse(state.matchesToken(A, "survival"));
+        assertFalse(state.failed(A, "survival"));
         assertEquals(0, state.size());
         assertTrue(state.failed(A, "lobby"));
         assertEquals(1, state.position(A));
@@ -148,7 +158,7 @@ class GateStateTest {
     @Test void currentBackendFailureDuringManualSwitchRequeuesThePlayer() {
         GateState state = new GateState(GateConfig.parse("[general]\nqueue-servers = [\"lobby\", \"backup\"]"), () -> 0L);
         state.open(A, "A"); state.authorize(A, "lobby"); state.consumeToken(A, "lobby"); state.connected(A, "lobby");
-        state.authorizeSwitch(A, "backup"); state.consumeToken(A, "backup");
+        state.authorizeSwitch(A, "survival"); state.consumeToken(A, "survival");
         assertTrue(state.failed(A, "lobby"));
         assertEquals(GateState.State.QUEUED, state.get(A).state);
         assertEquals(1, state.position(A));

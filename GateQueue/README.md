@@ -7,7 +7,7 @@ GateQueue is a standalone Velocity plugin that holds players in a virtual limbo,
 - Java **25** (JDK for building, JRE for running), and Maven **3.6.3+** for building.
 - Velocity **4.4.0** (the API used by this project).
 - LimboAPI **1.2.0**, installed separately in Velocity's `plugins/` directory. For Velocity **4.4.0**, use the upstream [1.2.0 dev-build prerelease](https://github.com/Elytrium/LimboAPI/releases/tag/dev-build): it supports Minecraft **26.4 / protocol 778** and fixes a startup crash in the stable 1.2.0 tag. The dev-build JAR still reports plugin version `1.2.0`.
-- The backend names in `general.queue-servers` must exist in Velocity's `velocity.toml`. The virtual limbo is not a registered backend and must not be listed there.
+- The FIFO entry backend names in `general.queue-servers` must exist in Velocity's `velocity.toml`. Other backends can be registered there for normal `/server` switching after admission; they do not need to be added to GateQueue. The virtual limbo is not a registered backend and must not be listed there.
 
 ## Build and install
 
@@ -72,11 +72,12 @@ If the startup markers are missing, check that the current GateQueue JAR and a c
 
 ## Quick start
 
-1. In Velocity's `velocity.toml`, define the real backend (the name must match `queue-servers`):
+1. In Velocity's `velocity.toml`, define the real FIFO entry backend (its name must match `queue-servers`). You can also register other backends normally; they do not need to be in GateQueue's config:
 
    ```toml
    [servers]
    lobby = "127.0.0.1:25566"
+   survival = "127.0.0.1:25567"
    ```
 
    Use your backend's actual address; keep its port private and configure Velocity forwarding as usual. Do not add `gatequeue` as a backend.
@@ -98,7 +99,7 @@ If the startup markers are missing, check that the current GateQueue JAR and a c
    auto-connect = true
    ```
 
-3. Restart Velocity and join through the proxy. Ordinary players enter virtual limbo and are queued automatically; `/leave` parks them without disconnecting, and `/queue` rejoins at the tail. A configured name is held for the delay and then disconnected with exactly its message; it never enters the queue.
+3. Restart Velocity and join through the proxy. Ordinary players enter virtual limbo and are queued automatically; `/leave` parks them without disconnecting, and `/queue` rejoins at the tail. Once admitted, `/server survival` works without adding `survival` to GateQueue. A configured name in `disconnect.players` is held for the delay and then disconnected with exactly its message; it never enters the queue.
 
 ## Configuration
 
@@ -106,12 +107,12 @@ The bundled [`config.toml`](src/main/resources/config.toml) contains comments an
 
 | Section/key | Default | Behavior |
 | --- | --- | --- |
-| `general.queue-servers` | `["lobby"]` | Only these backends are allowed, including `/server` switches after admission. Order is dispatch preference. |
+| `general.queue-servers` | `["lobby"]` | FIFO entry destinations only; order is dispatch preference. After admission, `/server` can use any backend registered in Velocity, whether or not it is listed here. |
 | `general.limbo-name` | `"gatequeue"` | Internal LimboAPI name. |
 | `disconnect.delay-seconds` | `5` | How long a listed player is held before disconnecting. The countdown starts when the limbo has spawned. |
 | `disconnect.entry-timeout` | `60` | Disconnects an unqueued, undecided player after this many seconds; `0` disables it. Queued and explicitly parked players are exempt. |
 | `disconnect.players` | `player1 = "Unknown Error occurred."` | Names are case-insensitive. Each listed player is held, then disconnected with the exact configured message; listed players never enter the queue. Plain text and MiniMessage are supported. |
-| `queue.enabled` | `true` | Disables queueing when false; ordinary players are held rather than sent to an unapproved backend. |
+| `queue.enabled` | `true` | Disables queueing when false; ordinary players are held rather than sent to a backend. |
 | `queue.max-queue-size` | `200` | FIFO capacity; `0` means **no slots**, not unlimited. |
 | `queue.notify-interval-seconds` | `5` | Re-announces an unchanged position in the title; tab and action-bar updates are live. |
 | `queue.server-capacity` | `0` | Uses the backend's reported maximum when `0`; a positive value caps it further (the lower limit wins). |
@@ -134,9 +135,9 @@ player1 = "Unknown Error occurred."
 - Ordinary players enter the virtual limbo immediately. They are automatically queued when there is room and the queue is enabled.
 - Only the FIFO head can receive a single-use handoff token. The token is checked again at `ServerPreConnectEvent`; a failed handoff retains the head's position.
 - A player kicked from an admitted backend is requeued at the tail. `/leave` parks the player without disconnecting them; `/queue` rejoins at the tail when room is available.
-- `/queue` and `/leave` work while parked or in the queue. Once admitted, `/server <name>` (including the Velocity/Minecraft namespace aliases) can switch to another registered backend in `general.queue-servers`; unlisted destinations are denied with a visible message. For example, add `"survival"` to `queue-servers = ["lobby", "survival"]` to permit switching to it after admission. A failed voluntary switch keeps the player on their current backend; a kick from that current backend requeues them. While still in limbo, `/server` lists registered allowed names or explains that the player must use `/queue`; it cannot bypass FIFO. Other commands and chat are not forwarded from limbo.
+- `/queue` and `/leave` work while parked or in the queue. Once admitted, `/server <name>` (including the Velocity/Minecraft namespace aliases) can switch to **any backend registered in Velocity**, even if it is not in `general.queue-servers`. For example, with `queue-servers = ["lobby"]`, `/server survival` works when `survival` is registered in Velocity. `/server` without arguments uses Velocity's normal listing for admitted players. An unregistered target reports unavailable; Velocity's command permission still applies. A failed voluntary switch keeps the player on their current backend; a kick from that current backend requeues them. While still in limbo, `/server` lists registered FIFO entry destinations or explains that the player must use `/queue`; it cannot bypass FIFO. Other commands and chat are not forwarded from limbo.
 - The UI uses native Adventure titles, subtitles, tab header/footer and action bar. No dialog, text box, or hand-written protocol packets are required.
-- An invalid/unreadable config or missing LimboAPI denies backend access and disconnects with a generic gate-unavailable message. An empty backend allowlist is valid but never admits anyone.
+- An invalid/unreadable config or missing LimboAPI denies backend access and disconnects with a generic gate-unavailable message. An empty FIFO entry list is valid but never admits anyone.
 
 ## Security and proxy settings
 
@@ -147,7 +148,7 @@ Velocity's built-in Bungee plugin-message responder handles `KickPlayer` and `Ki
 bungee-plugin-message-channel = false
 ```
 
-Disabling it also disables BungeeCord plugin-message features; use it only if your setup does not require them, or trust every backend with that channel. GateQueue denies external Minecraft transfer requests and non-allowlisted backend connections. Keep backend ports private and use Velocity's player-info forwarding/security configuration as usual.
+Disabling it also disables BungeeCord plugin-message features; use it only if your setup does not require them, or trust every backend with that channel. GateQueue denies external Minecraft transfer requests and tokenless backend connections for players still in limbo. After admission, backend registration and Velocity's normal command permissions apply to manual switches. Keep backend ports private and use Velocity's player-info forwarding/security configuration as usual.
 
 ## Tests
 
@@ -159,4 +160,4 @@ mvn test
 
 From the repository root: `mvn -f GateQueue/pom.xml test`.
 
-The tests cover configuration parsing, FIFO and token semantics, capacity and restart detection, command parsing, login and kick handling, and fail-closed behavior. They use test doubles for Velocity and LimboAPI; a real proxy/client smoke test is still recommended for protocol upgrades.
+The tests cover configuration parsing, FIFO and token semantics, unrestricted registered switching after admission, queue bypass prevention, capacity and restart detection, command parsing, login and kick handling, and fail-closed behavior. They use test doubles for Velocity and LimboAPI; a real proxy/client smoke test is still recommended for protocol upgrades.

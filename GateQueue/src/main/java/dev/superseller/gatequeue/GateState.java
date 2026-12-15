@@ -140,8 +140,9 @@ final class GateState {
 
     synchronized Session authorizeSwitch(UUID id, String destination) {
         Session session = sessions.get(id);
-        if (session == null || session.state != State.ADMITTED || session.admittedDestination == null || !config.allows(destination)
-                || destination.equalsIgnoreCase(session.admittedDestination)) return null;
+        if (session == null || session.state != State.ADMITTED || session.admittedDestination == null
+                || destination == null || destination.isBlank() || destination.equalsIgnoreCase(session.admittedDestination)) return null;
+        // The service checks Velocity registration; the queue list is only for FIFO entry.
         session.state = State.TRANSFERRING;
         session.destination = destination;
         session.transferStarted = clock.getAsLong();
@@ -153,7 +154,7 @@ final class GateState {
     synchronized boolean matchesToken(UUID id, String target) {
         Session session = sessions.get(id);
         return session != null && session.state == State.TRANSFERRING && session.destination != null
-                && config.allows(target) && session.destination.equalsIgnoreCase(target)
+                && (session.manualSwitch || config.allows(target)) && session.destination.equalsIgnoreCase(target)
                 && !session.tokenConsumed && !transferExpired(session);
     }
 

@@ -1,6 +1,6 @@
 [general]
-# The only backends GateQueue may ever connect to, including /server switches after admission.
-# Order is the FIFO dispatch preference. The virtual limbo must not be added here.
+# FIFO entry destinations only. After admission, /server can use any backend registered in Velocity.
+# Order is the dispatch preference. The virtual limbo must not be added here.
 queue-servers = ["lobby"]
 limbo-name = "gatequeue"
 
@@ -48,10 +48,8 @@ parked = "<gray>You are parked. Use <white>/queue</white> to rejoin."
 disconnect-countdown = "<gray>Disconnecting in <white>{seconds}</white>…"
 entry-timeout = "<red>Gate entry timed out. Please reconnect."
 gate-unavailable = "<red>The gate is unavailable. Please reconnect."
-server-list = "<gray>Available servers: <white>{servers}</white>"
+server-list = "<gray>Queue destinations: <white>{servers}</white>"
 server-usage = "<gray>Usage: <white>/server [name]</white>"
-server-denied = "<red>GateQueue does not allow server <white>{server}</white>."
 server-unavailable = "<red>Could not connect to <white>{server}</white>. Please try again later."
-server-current = "<gray>You are already connected to <white>{server}</white>."
 server-gated = "<gray>You are in the gate. Use <white>/queue</white> to join the queue."
 server-busy = "<gray>A server transfer is already in progress."

@@ -126,16 +126,15 @@ final class GateConfig {
         values.put("disconnect-countdown", "<gray>Disconnecting in <white>{seconds}</white>…");
         values.put("entry-timeout", "<red>Gate entry timed out. Please reconnect.");
         values.put("gate-unavailable", "<red>The gate is unavailable. Please reconnect.");
-        values.put("server-list", "<gray>Available servers: <white>{servers}</white>");
+        values.put("server-list", "<gray>Queue destinations: <white>{servers}</white>");
         values.put("server-usage", "<gray>Usage: <white>/server [name]</white>");
-        values.put("server-denied", "<red>GateQueue does not allow server <white>{server}</white>.");
         values.put("server-unavailable", "<red>Could not connect to <white>{server}</white>. Please try again later.");
-        values.put("server-current", "<gray>You are already connected to <white>{server}</white>.");
         values.put("server-gated", "<gray>You are in the gate. Use <white>/queue</white> to join the queue.");
         values.put("server-busy", "<gray>A server transfer is already in progress.");
         return values;
     }
 
+    /** Whether this is a FIFO entry destination, not whether admitted players may switch to it. */
     boolean allows(String name) {
         if (name == null) return false;
         for (String server : servers) if (server.equalsIgnoreCase(name)) return true;

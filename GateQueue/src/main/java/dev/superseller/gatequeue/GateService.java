@@ -4,6 +4,7 @@ import com.velocitypowered.api.event.player.KickedFromServerEvent;
 import com.velocitypowered.api.event.player.PlayerChooseInitialServerEvent;
 import com.velocitypowered.api.event.player.ServerConnectedEvent;
 import com.velocitypowered.api.event.player.ServerPreConnectEvent;
+import com.velocitypowered.api.permission.Tristate;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.proxy.server.PingOptions;
@@ -202,6 +203,18 @@ final class GateService implements GateRuntime {
     @Override public boolean owns(Player player) { return runtime(player) != null; }
 
     @Override public boolean serverCommand(Player player, String[] arguments) {
+        Runtime runtime = runtime(player);
+        GateState.Session session = state.get(player.getUniqueId());
+        if (runtime != null && session != null && !session.listed()
+                && (session.state == GateState.State.ADMITTED || (session.state == GateState.State.TRANSFERRING && session.manualSwitch))) {
+            if (arguments.length == 1 && proxy.getServer(arguments[0]).isEmpty()
+                    && player.getPermissionValue("velocity.command.server") != Tristate.FALSE) {
+                player.sendMessage(ui.message("server-unavailable", "{server}", arguments[0]));
+                return false;
+            }
+            // Velocity handles listing, usage, permissions and already-connected feedback for admitted players.
+            return true;
+        }
         if (arguments.length > 1) {
             player.sendMessage(ui.message("server-usage"));
             return false;
@@ -212,35 +225,17 @@ final class GateService implements GateRuntime {
             player.sendMessage(ui.message("server-list", "{servers}", servers));
             return false;
         }
-        String name = arguments[0];
-        Runtime runtime = runtime(player);
-        GateState.Session session = state.get(player.getUniqueId());
         if (runtime == null || session == null || session.listed()) {
             player.sendMessage(ui.message("gate-unavailable"));
             return false;
         }
-        if (!config.allows(name)) {
-            player.sendMessage(ui.message("server-denied", "{server}", name));
+        if (proxy.getServer(arguments[0]).isEmpty()) {
+            player.sendMessage(ui.message("server-unavailable", "{server}", arguments[0]));
             return false;
         }
-        if (proxy.getServer(name).isEmpty()) {
-            player.sendMessage(ui.message("server-unavailable", "{server}", name));
-            return false;
-        }
-        if (session.state == GateState.State.TRANSFERRING) {
-            player.sendMessage(ui.message("server-busy"));
-            return false;
-        }
-        if (session.state != GateState.State.ADMITTED) {
-            player.sendMessage(ui.message("server-gated"));
-            return false;
-        }
-        if (name.equalsIgnoreCase(session.admittedDestination)) {
-            player.sendMessage(ui.message("server-current", "{server}", name));
-            return false;
-        }
-        // Velocity executes its native /server command; preConnect issues the single-use token.
-        return true;
+        if (session.state == GateState.State.TRANSFERRING) player.sendMessage(ui.message("server-busy"));
+        else player.sendMessage(ui.message("server-gated"));
+        return false;
     }
 
     @Override public void initial(PlayerChooseInitialServerEvent event) {
@@ -257,7 +252,7 @@ final class GateService implements GateRuntime {
             event.setInitialServer(null); player.disconnect(ui.message("gate-unavailable")); return;
         }
         if (session.state == GateState.State.TRANSFERRING) {
-            if (session.destination != null && config.allows(session.destination)
+            if (session.destination != null && (session.manualSwitch || config.allows(session.destination))
                     && state.matchesToken(player.getUniqueId(), session.destination)) {
                 RegisteredServer target = proxy.getServer(session.destination).orElse(null);
                 if (target != null) {
@@ -287,23 +282,27 @@ final class GateService implements GateRuntime {
         }
         RegisteredServer original = event.getOriginalServer();
         String name = original.getServerInfo().getName();
-        if (!config.allows(name)) {
-            logger.warn("GateQueue pre-connect: {} denied {}; target is not in the gate allowlist.", player.getUsername(), name);
-            event.setResult(ServerPreConnectEvent.ServerResult.denied());
-            return;
-        }
+        RegisteredServer target = proxy.getServer(name).orElse(null);
         boolean switchAuthorized = false;
         if (!state.matchesToken(player.getUniqueId(), name)) {
+            if (target == null) {
+                logger.warn("GateQueue pre-connect: {} denied {}; target is not registered in Velocity.", player.getUsername(), name);
+                GateState.Session session = state.get(player.getUniqueId());
+                if (session != null && session.state == GateState.State.ADMITTED) {
+                    player.sendMessage(ui.message("server-unavailable", "{server}", name));
+                }
+                event.setResult(ServerPreConnectEvent.ServerResult.denied());
+                return;
+            }
             switchAuthorized = state.authorizeSwitch(player.getUniqueId(), name) != null;
             if (!switchAuthorized) {
-                logger.warn("GateQueue pre-connect: {} denied {}; no matching single-use handoff token.", player.getUsername(), name);
+                logger.warn("GateQueue pre-connect: {} denied {}; no matching single-use gate token or eligible admission.", player.getUsername(), name);
                 event.setResult(ServerPreConnectEvent.ServerResult.denied());
                 return;
             }
         }
-        RegisteredServer target = proxy.getServer(name).orElse(null);
-        if (target == null || !config.allows(target.getServerInfo().getName())) {
-            logger.warn("GateQueue pre-connect: {} denied {}; target is no longer registered or allowed.", player.getUsername(), name);
+        if (target == null) {
+            logger.warn("GateQueue pre-connect: {} denied {}; target is no longer registered in Velocity.", player.getUsername(), name);
             event.setResult(ServerPreConnectEvent.ServerResult.denied());
             failed(runtime, name);
             return;
@@ -327,7 +326,7 @@ final class GateService implements GateRuntime {
         Runtime runtime = runtime(player);
         if (runtime == null) return;
         String target = event.getServer().getServerInfo().getName();
-        if (!config.allows(target)) {
+        if (proxy.getServer(target).isEmpty()) {
             player.disconnect(ui.message("gate-unavailable"));
             remove(player);
             return;
@@ -343,7 +342,14 @@ final class GateService implements GateRuntime {
         // A late or rogue backend event must not leave the player outside the gate.
         GateState.Session session = state.get(player.getUniqueId());
         if (session != null && session.state == GateState.State.ADMITTED && target.equalsIgnoreCase(session.admittedDestination)) return;
-        if (session != null && session.state == GateState.State.ADMITTED) {
+        if (session != null && session.state == GateState.State.TRANSFERRING && session.manualSwitch
+                && target.equalsIgnoreCase(session.admittedDestination)) {
+            cancel(runtime.transferTask);
+            runtime.transferTask = null;
+            state.failed(player.getUniqueId(), session.destination);
+            return;
+        }
+        if (session != null && (session.state == GateState.State.ADMITTED || session.manualSwitch)) {
             player.disconnect(ui.message("gate-unavailable"));
             remove(player);
         } else if (session != null) spawn(runtime, true);
@@ -366,7 +372,8 @@ final class GateService implements GateRuntime {
         boolean manualSwitch = session.manualSwitch && target.equalsIgnoreCase(session.destination) && event.kickedDuringServerConnect();
         boolean failedOther = session.state == GateState.State.ADMITTED && event.kickedDuringServerConnect()
                 && session.admittedDestination != null && !target.equalsIgnoreCase(session.admittedDestination);
-        boolean lostCurrentDuringSwitch = session.manualSwitch && !event.kickedDuringServerConnect();
+        boolean lostCurrentDuringSwitch = session.manualSwitch && !event.kickedDuringServerConnect()
+                && target.equalsIgnoreCase(session.admittedDestination);
         logger.info("GateQueue kick: {} handled a failure for {} (gate state: {}).", player.getUsername(), target, session.state);
         if (config.allows(target)) recordAvailability(target, Availability.restart(availability.getOrDefault(GateConfig.canonical(target), Availability.unknown())));
         String failedTarget = lostCurrentDuringSwitch && session.admittedDestination != null ? session.admittedDestination : target;
@@ -378,7 +385,7 @@ final class GateService implements GateRuntime {
             if (manualSwitch || !(event.getResult() instanceof KickedFromServerEvent.Notify)) {
                 event.setResult(KickedFromServerEvent.Notify.create(ui.message("server-unavailable", "{server}", target)));
             }
-            // LimboAPI must not hold this event: Velocity should notify the player and retain their current backend.
+            // Notify lets Velocity retain the current backend; LimboAPI must not hold this event.
             return false;
         }
         recover(runtime, changed);
@@ -536,7 +543,8 @@ final class GateService implements GateRuntime {
         if (runtime.removed) return;
         GateState.Session session = state.get(runtime.player.getUniqueId());
         boolean manualSwitch = session != null && session.manualSwitch && target.equalsIgnoreCase(session.destination);
-        logger.warn("GateQueue handoff: {} could not reach {}; retaining the gate.", runtime.player.getUsername(), target);
+        logger.warn("GateQueue handoff: {} could not reach {}; {}.", runtime.player.getUsername(), target,
+                manualSwitch ? "keeping the current backend" : "retaining the gate");
         if (config.allows(target)) recordAvailability(target, Availability.restart(availability.getOrDefault(GateConfig.canonical(target), Availability.unknown())));
         boolean changed = state.failed(runtime.player.getUniqueId(), target);
         cancel(runtime.transferTask);

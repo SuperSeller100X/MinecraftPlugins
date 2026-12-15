@@ -98,7 +98,7 @@ public final class GateQueuePlugin {
             created.start();
             GateBootstrap.registerLoginListener(this, proxy, created);
             service = created;
-            logger.info("GateQueue enabled; backend access is gated by its configured allowlist.");
+            logger.info("GateQueue enabled; initial backend access is gated by its configured queue destinations.");
         } catch (RuntimeException | LinkageError ex) {
             service = null;
             logger.error("GateQueue could not initialize the virtual gate with LimboAPI 1.2.0; all backend access is denied. "
@@ -172,9 +172,10 @@ public final class GateQueuePlugin {
                 event.setResult(CommandExecuteEvent.CommandResult.denied());
             } else if (!current.serverCommand(player, serverArguments)) {
                 event.setResult(CommandExecuteEvent.CommandResult.denied());
-            } else if (serverArguments.length == 1) {
+            } else {
                 // Normalize recognized aliases to Velocity's built-in command without bypassing its permission check.
-                event.setResult(CommandExecuteEvent.CommandResult.command("server " + serverArguments[0]));
+                String nativeCommand = serverArguments.length == 0 ? "server" : "server " + String.join(" ", serverArguments);
+                event.setResult(CommandExecuteEvent.CommandResult.command(nativeCommand));
             }
             return;
         }
