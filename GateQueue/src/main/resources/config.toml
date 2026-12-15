@@ -1,0 +1,55 @@
+[general]
+# FIFO entry destinations only. After admission, /server can use any backend registered in Velocity.
+# Order is the dispatch preference. The virtual limbo must not be added here.
+queue-servers = ["lobby"]
+limbo-name = "gatequeue"
+
+[disconnect]
+# A listed name is held for this many seconds, then kicked with exactly its configured message.
+delay-seconds = 5
+# Only applies to an unqueued, undecided entry. Queued and explicitly parked players are exempt.
+# 0 disables this timeout.
+entry-timeout = 60
+
+[disconnect.players]
+player1 = "Unknown Error occurred."
+# "BadBoy" = "<red>You are blacklisted.</red>"
+
+[queue]
+enabled = true
+# 0 means no queue slots; it does not mean unlimited.
+max-queue-size = 200
+# Re-announce an unchanged position in the title every N seconds; tab/action remain live.
+notify-interval-seconds = 5
+# 0 uses the backend's reported maximum; a positive value also caps it (the lower limit wins).
+server-capacity = 0
+auto-connect = true
+# Optional native Adventure boss bar; disabled by default.
+boss-bar = false
+connect-timeout-millis = 5000
+ping-interval-millis = 2000
+
+[messages]
+title = "<aqua><bold>MyNetwork"
+subtitle = "<gray>Welcome"
+queued = "<yellow>You are in the queue: <white>{position}</white> of <white>{total}"
+queue-full = "<red>The queue is full, try again later."
+lobby-offline = "<red>The lobby is offline. You are queued."
+lobby-restarting = "<red>The lobby is restarting. You are queued."
+disconnect-notice = "<red>{message}"
+leave-confirm = "<gray>You left the queue. Use <white>/queue</white> to rejoin."
+already-left = "<gray>You are not in the queue."
+queue-rejoin = "<yellow>Rejoining the queue…"
+# Extra defaults; safe to omit or translate.
+connecting = "<gray>Connecting you…"
+server-full = "<yellow>The lobby is full. You are queued."
+queue-disabled = "<red>The queue is disabled."
+parked = "<gray>You are parked. Use <white>/queue</white> to rejoin."
+disconnect-countdown = "<gray>Disconnecting in <white>{seconds}</white>…"
+entry-timeout = "<red>Gate entry timed out. Please reconnect."
+gate-unavailable = "<red>The gate is unavailable. Please reconnect."
+server-list = "<gray>Queue destinations: <white>{servers}</white>"
+server-usage = "<gray>Usage: <white>/server [name]</white>"
+server-unavailable = "<red>Could not connect to <white>{server}</white>. Please try again later."
+server-gated = "<gray>You are in the gate. Use <white>/queue</white> to join the queue."
+server-busy = "<gray>A server transfer is already in progress."
