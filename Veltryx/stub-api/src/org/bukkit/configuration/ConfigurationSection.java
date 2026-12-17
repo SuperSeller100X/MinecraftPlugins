@@ -6,6 +6,7 @@ import java.util.Set;
 public interface ConfigurationSection {
     Set<String> getKeys(boolean deep);
     ConfigurationSection getConfigurationSection(String path);
+    Object get(String path);
     String getString(String path, String def);
     long getLong(String path, long def);
     int getInt(String path, int def);

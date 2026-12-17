@@ -109,13 +109,18 @@ public class YamlConfiguration extends FileConfiguration {
         loadFromString(java.nio.file.Files.readString(file.toPath(), StandardCharsets.UTF_8));
     }
     public void save(File file) throws IOException {
+        java.nio.file.Files.writeString(file.toPath(), saveToString(), StandardCharsets.UTF_8);
+    }
+    public String saveToString() {
         Map<String,Object> tree = new LinkedHashMap<>();
         for (var e : values.entrySet()) {
             String[] parts=e.getKey().split("\\."); Map<String,Object> node=tree;
             for(int i=0;i<parts.length-1;i++) node=(Map<String,Object>)node.computeIfAbsent(parts[i], k -> new LinkedHashMap<String,Object>());
             node.put(parts[parts.length-1],e.getValue());
         }
-        try (Writer out = new OutputStreamWriter(new FileOutputStream(file), StandardCharsets.UTF_8)) { emit(out,tree,0); }
+        StringWriter out = new StringWriter();
+        try { emit(out,tree,0); } catch (IOException impossible) { throw new AssertionError(impossible); }
+        return out.toString();
     }
     @SuppressWarnings("unchecked")
     private static void emit(Writer out, Map<String,Object> map, int indent) throws IOException {
@@ -138,6 +143,10 @@ public class YamlConfiguration extends FileConfiguration {
         String child=path(key)+".";
         for(String full:values.keySet()) if(full.startsWith(child)) return new YamlConfiguration(values,child);
         return null;
+    }
+    @Override public Object get(String key) {
+        Object value=values.get(path(key));
+        return value != null ? value : getConfigurationSection(key);
     }
     @Override public String getString(String key, String def) { Object v=values.get(path(key)); return v==null ? def : v.toString(); }
     @Override public String getString(String key) { return getString(key, null); }

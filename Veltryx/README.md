@@ -8,12 +8,16 @@ DonutSMP-style one-hit ban), the **`/sus` investigation GUI** and a full
 **staff toolbox**, player markets, bounties, player settings, homes, shard
 tools, and custom spawners.
 
-- Version: **0.8.1** · targets Paper API 26.3 and Java 25 ·
+- Version: **0.8.2** · targets Paper API 26.3 and Java 25 ·
   `folia-supported: true`. The descriptor declares `api-version: 26.2`, but
   compatibility with older servers has not been verified; 26.3 items are
   filtered out when the server does not recognize them.
 - Storage: **YAML** (default) or **SQLite** — one config switch
 - No required dependencies. Vault bridge and PlaceholderAPI hooks are planned.
+
+**Upgrading from a damaged YAML economy?** Version 0.8.2 preserves the file and
+provides safer writes, but cannot reconstruct missing balances. Stop and back up
+before following the [economy recovery steps](#recovering-a-damaged-yaml-economy).
 
 ---
 
@@ -417,7 +421,7 @@ To adopt the new defaults on an existing server, back up
 file, adjusting the jar path to your installed filename:
 
 ```sh
-unzip -p plugins/vx-0.8.1.jar sell-prices.yml > sell-prices.rebalanced.yml
+unzip -p plugins/vx-0.8.2.jar sell-prices.yml > sell-prices.rebalanced.yml
 ```
 
 Compare the two files and deliberately copy in the prices you want, preserving
@@ -1069,13 +1073,68 @@ inject formatting).
   inspect the log and restore the complete backup. Large stacks can increase
   disk I/O and CPU use.
 
-Economy account and bounty updates write through: YAML uses an atomic file
-replacement where supported; SQLite uses transactions. Existing long-cent YAML/SQLite
-balances are migrated automatically to exact decimal strings. **Back up data
-before upgrading and do not downgrade after using the new market format or
-creating balances beyond the old 64-bit limit**: old versions cannot read full
-market prices/item payloads or exact SQLite balances. Other YAML subsystems also
-autosave.
+Economy account and bounty updates write through: YAML requires atomic file
+replacement; SQLite uses transactions. Existing long-cent YAML/SQLite balances
+are migrated automatically to exact decimal strings. **Back up data before
+upgrading and do not downgrade after using the new market format or creating
+balances beyond the old 64-bit limit**: old versions cannot read full market
+prices/item payloads or exact SQLite balances. Other YAML subsystems also autosave.
+
+### Recovering a damaged YAML economy
+
+If startup reports an invalid `economy.yml` (including a NUL/`0x0` byte),
+Veltryx **does not remove the byte, reset balances, or automatically restore a
+backup**. The file may have lost data, and even a valid-looking backup can be
+stale. A failed storage startup also prevents shutdown from overwriting the
+original. To recover:
+
+1. **Stop the server.** Make an independent, complete copy of `plugins/Veltryx/`
+   and related world/player data, including all temporary and backup files.
+   Keep the original corrupted file as evidence; do not delete it or strip NULs.
+2. Find a known-good server backup. Version 0.8.2 also maintains a local rolling
+   `economy.yml.vx-backup` when it can; 0.8.1 did **not**, so one may not exist.
+   Existing `economy.yml.bak`, `economy.yml.tmp` or
+   `economy.yml.vx-backup.tmp` files may be candidates, but temporary files may
+   be incomplete or contain **uncommitted** transactions. No candidate is
+   automatically trusted. Compare with other backups, market records,
+   inventories, and player data; a snapshot can roll back balances or bounties.
+3. While the server remains stopped, archive the damaged primary and **all**
+   candidates outside the live plugin folder. Only after review, copy the chosen
+   backup to `plugins/Veltryx/economy.yml`. Archive any leftover `economy.yml.tmp`
+   and `economy.yml.vx-backup.tmp` outside that folder too: Veltryx deliberately
+   refuses economy writes while either exists. If the rolling `.vx-backup`
+   itself is damaged, archive/move it outside the live folder as well; otherwise
+   it will fail validation on startup. Do not discard the archives.
+4. Start in maintenance mode, check the logs and reconcile balances, bounties
+   and related market/inventory state before allowing trades. If no trustworthy
+   backup exists, recovery is not guaranteed; retain the files for investigation.
+
+A zero-byte or comment-only economy file is also refused: it could be an old,
+legitimately empty economy **or** a truncated one. Only if you have independently
+confirmed there were no balances or bounties, you may deliberately replace it
+with an explicit `{}` after making the backups above. A missing primary with
+`economy.yml.*` candidates is refused rather than treated as a fresh economy.
+A missing primary **without** such candidates cannot always be distinguished
+from a brand-new installation.
+
+For future protection, 0.8.2 checks the account/bounty structure and rejects
+ambiguous duplicate, missing, malformed or unsupported fields. It accepts the
+block mappings written by Veltryx; unusual hand-edited YAML such as flow maps,
+anchors, aliases and multi-line scalars must be reviewed and converted manually
+while stopped. A previously created rolling backup is validated too. Economy
+writes stage and force the complete file, save the prior primary to the reserved
+rolling-backup path, and require an atomic rename. A valid existing economy is
+copied to the backup on upgrade when none exists, and a fresh economy's first
+committed snapshot is copied too. Unchanged saves do not rotate it. Existing
+staging files and unexpectedly changed primary or backup files are not
+clobbered. Only one local rolling snapshot is retained, and it can be stale;
+keep independent, consistent backups. File contents are forced, and directory
+sync is attempted where the platform supports it, but power-loss or hardware
+failure can still lose data. A syntactically valid truncated file can also evade
+validation. Do not edit these files or run multiple server processes against the
+same folder while Veltryx is running. On an unsupported filesystem or a storage
+error, writes fail rather than falling back to a non-atomic replacement; stop,
+back up and inspect the files.
 
 ## 🔌 Developer API
 
@@ -1100,7 +1159,7 @@ Canonical build (needs network for the Paper API):
 
 ```bash
 cd Veltryx
-mvn -B clean verify        # JDK 25 required — output: target/vx-0.8.1.jar
+mvn -B clean verify        # JDK 25 required — output: target/vx-0.8.2.jar
 ```
 
 Offline development fallback: the bundled Eclipse compiler and compile-only
@@ -1112,7 +1171,7 @@ stub-compiled jar. Use the Maven jar for deployment:
 
 ```bash
 cd Veltryx
-JAVA_BIN=/path/to/java25 ./build.sh   # output: target/vx-0.8.1.jar
+JAVA_BIN=/path/to/java25 ./build.sh   # output: target/vx-0.8.2.jar
 ```
 
 To run the additional real SQLite integration tests during the offline build,
@@ -1158,11 +1217,12 @@ python3 tools/check_consistency.py
 python3 tools/build_resourcepack.py --check
 ```
 
-The CI template at `Veltryx/.github/workflows/build.yml` runs consistency,
-resource-pack validation, offline regressions, SQLite integration and
-`mvn clean verify` on Temurin 25.
-Copy it to the repo root `.github/workflows/` to activate it; updating active
-workflows requires GitHub workflow permission.
+The CI template at `Veltryx/.github/workflows/build.yml` runs consistency and
+resource-pack checks, offline regressions, real Paper YAML recovery and SQLite
+integration tests, and `mvn clean verify` on Temurin 25. If activated, it uploads
+the Maven-built plugin jar when the job succeeds. Copy it to the repo root
+`.github/workflows/` to activate it; updating active workflows requires GitHub
+workflow permission.
 
 ## 🚑 Troubleshooting
 
@@ -1173,12 +1233,12 @@ A red name means the plugin did **not** enable. Check the console — the fix de
 | Console output | Cause | Fix |
 |---|---|---|
 | `Veltryx failed to enable during stage '...'` + stack | A bug during a specific startup stage | Send the whole error — the stage name pinpoints it |
-| `Could not load 'plugins/Veltryx...jar' ... plugin.yml` | Not a real built jar was dropped in | Build with `mvn -B clean package` and use `target/vx-0.8.1.jar` (NOT `original-...jar`, not `target/classes`) |
+| `Could not load 'plugins/Veltryx...jar' ... plugin.yml` | Not a real built jar was dropped in | Build with `mvn -B clean package` and use `target/vx-0.8.2.jar` (NOT `original-...jar`, not `target/classes`) |
 | `UnsupportedClassVersionError` | Server runs an old Java | Minecraft 26.x needs **Java 25** — update the server's Java |
 | `api-version` / "made for a newer version" | Server is older than the plugin expects | Veltryx declares `api-version: '26.2'` and targets 26.3; send the exact server version and error |
 | `config.yml is missing from the plugin jar!` | Incomplete/repacked jar | Rebuild with Maven; don't unzip/rezip the jar |
 
-After a successful enable the console shows `[Veltryx] Veltryx 0.8.1 enabled on ...` and `plugins/Veltryx/` is created with `config.yml` and `messages.yml`.
+After a successful enable the console shows `[Veltryx] Veltryx 0.8.2 enabled on ...` and `plugins/Veltryx/` is created with `config.yml` and `messages.yml`.
 
 ## 🗺️ Roadmap (next versions)
 

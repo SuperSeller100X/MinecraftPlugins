@@ -55,6 +55,7 @@ find smoke -name '*.java' >target/smoke-sources.txt
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.Round12Test
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.SpawnerTest
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.BigMoneyTest
+"$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.storage.EconomyRecoveryTest
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.PlayerCommandsTest
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.GameplayAdjustmentsTest
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.stats.StatsCommandTest
@@ -110,6 +111,7 @@ fi
 # must precede the offline stubs. This does not start or test a Paper server.
 if [[ -n "${PAPER_YAML_CLASSPATH:-}" ]]; then
   "$JAVA_BIN" -cp "$PAPER_YAML_CLASSPATH:$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.PaperYamlIntegrationTest
+  "$JAVA_BIN" -cp "$PAPER_YAML_CLASSPATH:$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.storage.EconomyRecoveryTest
   "$JAVA_BIN" -cp "$PAPER_YAML_CLASSPATH:$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.ChristmasStorageTest
   "$JAVA_BIN" -cp "$PAPER_YAML_CLASSPATH:$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.LinksCatalogTest empty
 fi
@@ -175,7 +177,7 @@ if [[ -n "${NMS_SERVER_CLASSPATH:-}" ]]; then
 fi
 
 # Keep the plugin's displayed version separate from the branded jar name.
-VERSION="0.8.1"
+VERSION="0.8.2"
 JAR_NAME="vx-${VERSION}"
 echo "==> assembling test-only target/${JAR_NAME}.jar"
 rm -rf target/jar

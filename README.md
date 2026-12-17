@@ -297,8 +297,9 @@ plus the unit tests and `mvn clean verify` on Temurin 25 is provided at
 The **all-in-one server core** for Minecraft **26.3** (Paper / Purpur / Folia), Java 25 —
 custom economy, anti-cheat with anti-xray, custom category bans (`/offend`, DonutSMP-style),
 the `/sus` investigation GUI and a full admin toolbox, all in one plugin. Version
-**0.8.1**. Includes the public `VeltryxEconomy` API, exact cent-based
-balances, and YAML **or** SQLite storage.
+**0.8.2**. Includes the public `VeltryxEconomy` API, exact cent-based
+balances, and YAML **or** SQLite storage. For a damaged YAML economy, stop and
+back up before following the [recovery instructions](Veltryx/README.md#recovering-a-damaged-yaml-economy).
 
 - **`/rules`** — virtual German/English rule book; all players must agree once
   before playing. See [Veltryx's rules and agreement documentation](Veltryx/README.md#-server-rules-and-agreement-rules)

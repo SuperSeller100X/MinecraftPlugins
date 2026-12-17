@@ -39,6 +39,7 @@ public final class YamlDataStore implements DataStore {
     private final File folder;
     private final Logger logger;
     private final Object economyLock = new Object();
+    private final EconomyFile economyFile;
     private final Object marketLock = new Object();
     private final Object homeLock = new Object();
     private final Object shardLock = new Object();
@@ -67,8 +68,13 @@ public final class YamlDataStore implements DataStore {
     private final ConcurrentMap<UUID, long[]> stats = new ConcurrentHashMap<>();   // [kills, deaths]
 
     public YamlDataStore(File folder, Logger logger) {
+        this(folder, logger, new EconomyFile(folder.toPath(), logger));
+    }
+
+    YamlDataStore(File folder, Logger logger, EconomyFile economyFile) {
         this.folder = folder;
         this.logger = logger;
+        this.economyFile = economyFile;
     }
 
     @Override
@@ -76,33 +82,10 @@ public final class YamlDataStore implements DataStore {
         loaded = false;
         folder.mkdirs();
         accounts.clear();
-        YamlConfiguration economy = readEconomy();
-        for (String key : economy.getKeys(false)) {
-            ConfigurationSection section = economy.getConfigurationSection(key);
-            if (section == null) {
-                continue;
-            }
-            UUID uuid = parseUuid(key);
-            if (uuid == null) {
-                continue;
-            }
-            accounts.put(uuid, new Account(uuid,
-                    section.getString("name", "?"),
-                    parseBalance(section.getString("balance", "0"))));
-        }
-
         bounties.clear();
-        ConfigurationSection bountySection = economy.getConfigurationSection("_bounties");
-        if (bountySection == null && economy.getKeys(false).contains("_bounties"))
-            throw new IllegalStateException("Invalid bounty section in economy.yml");
-        if (bountySection != null) for (String key : bountySection.getKeys(false)) {
-            UUID target = parseUuid(key);
-            ConfigurationSection entry = bountySection.getConfigurationSection(key);
-            if (target == null || entry == null) throw new IllegalStateException("Invalid bounty " + key);
-            BigInteger amount = parseBalance(entry.getString("amount", ""));
-            if (amount.signum() <= 0) throw new IllegalStateException("Invalid bounty amount " + key);
-            bounties.put(target, new Bounty(target, entry.getString("name", "?"), amount));
-        }
+        EconomyYamlCodec.Snapshot economy = economyFile.load();
+        accounts.putAll(economy.accounts());
+        bounties.putAll(economy.bounties());
 
         profiles.clear();
         YamlConfiguration prof = read("profiles.yml");
@@ -770,8 +753,11 @@ public final class YamlDataStore implements DataStore {
         return dev.superseller.veltryx.util.Money.legacyLong(getBalanceExact(uuid));
     }
     @Override public BigInteger getBalanceExact(UUID uuid) {
-        Account account = accounts.get(uuid);
-        return account == null ? BigInteger.ZERO : account.balanceExact();
+        synchronized (economyLock) {
+            requireEconomy();
+            Account account = accounts.get(uuid);
+            return account == null ? BigInteger.ZERO : account.balanceExact();
+        }
     }
     @Override public void setBalance(UUID uuid, String name, long cents) {
         setBalanceExact(uuid, name, BigInteger.valueOf(Math.max(0L, cents)));
@@ -780,11 +766,13 @@ public final class YamlDataStore implements DataStore {
         setBalancesExact(List.of(new Account(uuid, name, cents)));
     }
     @Override public void setBalancesExact(List<Account> updates) {
-        if (!loaded) throw new IllegalStateException("YAML storage has not loaded successfully");
         synchronized (economyLock) {
+            requireEconomy();
+            java.util.Objects.requireNonNull(updates, "updates");
+            for (Account account : updates) java.util.Objects.requireNonNull(account, "account");
             java.util.Map<UUID, Account> before = new java.util.HashMap<>();
             for (Account account : updates) {
-                before.putIfAbsent(account.uuid(), accounts.get(account.uuid()));
+                if (!before.containsKey(account.uuid())) before.put(account.uuid(), accounts.get(account.uuid()));
                 accounts.put(account.uuid(), account);
             }
             try { saveAccounts(); }
@@ -797,11 +785,17 @@ public final class YamlDataStore implements DataStore {
             }
         }
     }
-    @Override public Bounty bounty(UUID target) { return bounties.get(target); }
-    @Override public List<Bounty> allBounties() { return List.copyOf(bounties.values()); }
+    @Override public Bounty bounty(UUID target) {
+        synchronized (economyLock) { requireEconomy(); return bounties.get(target); }
+    }
+    @Override public List<Bounty> allBounties() {
+        synchronized (economyLock) { requireEconomy(); return List.copyOf(bounties.values()); }
+    }
     @Override public void setAccountAndBounty(Account account, Bounty bounty) {
-        if (!loaded) throw new IllegalStateException("YAML storage has not loaded successfully");
         synchronized (economyLock) {
+            requireEconomy();
+            java.util.Objects.requireNonNull(account, "account");
+            java.util.Objects.requireNonNull(bounty, "bounty");
             Account oldAccount = accounts.put(account.uuid(), account);
             Bounty oldBounty = bounties.get(bounty.target());
             if (bounty.amount().signum() == 0) bounties.remove(bounty.target());
@@ -815,45 +809,23 @@ public final class YamlDataStore implements DataStore {
         }
     }
     @Override public List<Account> top(int limit) {
-        List<Account> sorted = new ArrayList<>(accounts.values());
-        sorted.sort(Comparator.comparing(Account::balanceExact).reversed());
-        return sorted.subList(0, Math.min(Math.max(0, limit), sorted.size()));
-    }
-
-    private static BigInteger parseBalance(String raw) {
-        try {
-            BigInteger result = new BigInteger(raw);
-            if (result.signum() < 0) throw new NumberFormatException("negative balance");
-            return result;
-        } catch (RuntimeException ex) {
-            throw new IllegalStateException("Invalid stored economy balance; restore the account from backup", ex);
+        synchronized (economyLock) {
+            requireEconomy();
+            List<Account> sorted = new ArrayList<>(accounts.values());
+            sorted.sort(Comparator.comparing(Account::balanceExact).reversed());
+            return sorted.subList(0, Math.min(Math.max(0, limit), sorted.size()));
         }
     }
 
-    /** One atomic replacement for all accounts, including both sides of a transfer. */
+    private void requireEconomy() {
+        if (!loaded) throw new IllegalStateException("YAML storage has not loaded successfully");
+        economyFile.requireSafe();
+    }
+
+    /** One forced, atomic replacement for all accounts and bounty escrow. */
     private void saveAccounts() {
-        YamlConfiguration economy = new YamlConfiguration();
-        for (Account account : accounts.values()) {
-            String path = account.uuid().toString();
-            economy.set(path + ".name", account.name());
-            // A quoted decimal string remains exact even beyond YAML's integer range.
-            economy.set(path + ".balance", account.balanceExact().toString());
-        }
-        for (Bounty bounty : bounties.values()) {
-            String path = "_bounties." + bounty.target();
-            economy.set(path + ".name", bounty.targetName());
-            economy.set(path + ".amount", bounty.amount().toString());
-        }
-        try {
-            Files.createDirectories(folder.toPath());
-            java.nio.file.Path temp = folder.toPath().resolve("economy.yml.tmp");
-            java.nio.file.Path target = folder.toPath().resolve("economy.yml");
-            economy.save(temp.toFile());
-            try { Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING); }
-            catch (AtomicMoveNotSupportedException ex) { Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING); }
-        } catch (IOException | RuntimeException ex) {
-            throw new IllegalStateException("Could not persist economy accounts", ex);
-        }
+        requireEconomy();
+        economyFile.save(accounts, bounties);
     }
 
     // ------------------------------------------------------------- profile
@@ -1161,16 +1133,6 @@ public final class YamlDataStore implements DataStore {
             return yaml;
         } catch (IOException | org.bukkit.configuration.InvalidConfigurationException ex) {
             throw new IllegalStateException("Could not read shards.yml safely; restore from backup", ex);
-        }
-    }
-
-    private YamlConfiguration readEconomy() {
-        File file = new File(folder, "economy.yml");
-        YamlConfiguration yaml = new YamlConfiguration();
-        if (!file.exists()) return yaml;
-        try { yaml.load(file); return yaml; }
-        catch (IOException | org.bukkit.configuration.InvalidConfigurationException ex) {
-            throw new IllegalStateException("Could not read economy.yml safely; restore from backup", ex);
         }
     }
 

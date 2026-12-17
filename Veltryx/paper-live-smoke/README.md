@@ -3,7 +3,30 @@
 **Use only isolated, disposable offline-mode servers and fresh world data.**
 These probes change world/player data and shut the server down. Never install
 one on a production server. Use a real-Paper-built Veltryx plugin, not the
-stub-compiled `target/vx-0.8.1.jar` produced by `build.sh`.
+stub-compiled `target/vx-0.8.2.jar` produced by `build.sh`.
+
+## Economy recovery and persistence
+
+`EconomyProbe` accesses and changes test balances and bounties and shuts down
+the server. It runs only with `-Dveltryx.economy-live-smoke=true`; never install
+it on a real server. Use a fresh offline-mode server and separate test data.
+
+1. Install the real-Paper-built Veltryx and copy `fixtures/economy.yml` to the
+   disposable server's `plugins/Veltryx/economy.yml.vx-backup`. Create a
+   separate `economy.yml` containing a NUL byte followed by that fixture.
+2. Start Paper without the probe. Confirm the `storage` stage fails, and after
+   stopping, verify the corrupt primary and backup are byte-identical to their
+   originals; the plugin must not silently restore or reset either one.
+3. Copy the reviewed fixture backup to `economy.yml` while stopped. Package
+   `EconomyProbe` as a separate JAR with `economy-plugin.yml` at the JAR root
+   as `plugin.yml`. `build.sh` with `PAPER_API_CLASSPATH` compiles the class.
+4. Start with `-Dveltryx.economy-live-smoke=true -Dveltryx.economy-live-update=true`.
+   Require `LIVE_ECONOMY_ALL_PASS update=true`; this checks the restored balance
+   and bounty, then atomically changes them. Confirm the rolling backup still
+   contains the previous fixture. Start again with only
+   `-Dveltryx.economy-live-smoke=true` and require
+   `LIVE_ECONOMY_ALL_PASS update=false` to verify the new state survived restart.
+   Any `LIVE_ECONOMY_FAILURE` is a failure; each probe run shuts down Paper.
 
 ## RTP and shop (proxy players)
 
