@@ -11,6 +11,17 @@ storage:
   # Periodic safety-net flush for the YAML backend (seconds, min 30).
   autosave-seconds: 300
 
+backup:
+  # Folder for /backup. Empty uses the Veltryx data folder, normally
+  # plugins/Veltryx/backup.zip. Relative paths start at the server working
+  # directory; absolute paths are allowed (e.g. 'C:/server-backups').
+  # The previous backup is kept as backup.previous.zip when space allows.
+  folder: ""
+  # Stop the ZIP if destination free space drops below this many MiB.
+  # This is best-effort; concurrent writes and storage quotas can still fill a disk.
+  # Set to 0 to disable the check (not recommended on the server disk).
+  min-free-mb: 512
+
 economy:
   # Currency display. Balances are stored as exact cents.
   currency-symbol: "$"

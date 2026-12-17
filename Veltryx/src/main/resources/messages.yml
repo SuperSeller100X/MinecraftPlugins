@@ -13,6 +13,17 @@ general.player-not-found: "<red>Could not find a player named <white>{input}</wh
 general.invalid-amount: "<red><white>{input}</white> is not a valid amount.</red>"
 general.unknown-subcommand: "<red>Unknown sub-command <white>{input}</white>. Try <white>{command} help</white>.</red>"
 
+# -------------------------------------------------------------- backups
+backup.usage: "<yellow>Use /backup. Set the destination folder in config.yml under backup.folder.</yellow>"
+backup.started: "<yellow>Backup started. This live file copy is not a consistent server snapshot. Check the server log for the result.</yellow>"
+backup.busy: "<yellow>A backup is already running.</yellow>"
+backup.unavailable: "<red>Backup could not start. Check the server log.</red>"
+backup.failed: "<red>Backup failed. Check the server log and any retained temporary archive.</red>"
+backup.low-space: "<red>Backup stopped: destination free space is low or unknown. Check backup.min-free-mb and the server log.</red>"
+backup.complete: "<green>Created <white>{path}</white> ({files} files). Live files may be inconsistent; test your restore.</green>"
+backup.previous: "<gray>Previous backup retained at <white>{path}</white>.</gray>"
+backup.changed: "<yellow>{count} files changed while being read. The archive may be inconsistent; check the server log.</yellow>"
+
 # --------------------------------------------------------------- ranks
 rank.self: "<gray>Your rank:</gray> <aqua>{rank}</aqua>"
 rank.self-temporary: "<gray>Your rank:</gray> <aqua>{rank}</aqua> <gray>(expires in {time})</gray>"

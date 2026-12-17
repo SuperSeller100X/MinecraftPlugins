@@ -44,6 +44,20 @@ public final class VeltryxConfig {
         return Math.max(30L, config.getLong("storage.autosave-seconds", 300L));
     }
 
+    // -------------------------------------------------------------- backup
+
+    /** Empty means the plugin data folder; other relative paths use the server working directory. */
+    public String backupFolder() {
+        return config.getString("backup.folder", "");
+    }
+
+    /** Reserved free space on the destination filesystem; zero disables the check. */
+    public long backupMinFreeBytes() {
+        long mib = config.getLong("backup.min-free-mb", 512L);
+        if (mib < 0) mib = 512L; // An invalid value must not silently disable the guard.
+        return Math.min(mib, Long.MAX_VALUE / (1024L * 1024L)) * (1024L * 1024L);
+    }
+
     // ------------------------------------------------------------- economy
 
     public String currencySymbol() {

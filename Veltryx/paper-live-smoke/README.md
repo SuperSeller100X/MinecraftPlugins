@@ -1,9 +1,46 @@
 # Opt-in Paper live integration probes
 
 **Use only isolated, disposable offline-mode servers and fresh world data.**
-These probes change world/player data and shut the server down. Never install
+These probes change world/player data and may shut the server down. Never use
 one on a production server. Use a real-Paper-built Veltryx plugin, not the
 stub-compiled `target/vx-0.8.2.jar` produced by `build.sh`.
+
+## Backup command (connected clients and RCON)
+
+This test writes and rotates ZIP files and should be used only with a disposable
+server, fresh worlds and no real credentials. It tests Paper, not Folia. Use
+the unmodified default Veltryx messages and an offline-mode server reachable
+only locally. Disable the test server's whitelist and secure-profile requirement.
+Before starting it, add these **test-only offline identities** to
+`plugins/Veltryx/rules-agreements.properties`:
+
+```properties
+4c6dcf91-4dc9-332b-8fe3-856b7fd57005=true
+970761c4-3e51-3643-970d-4a24f828346f=true
+```
+
+Create `ops.json` containing only the following fixture (do not use real ops):
+
+```json
+[{"uuid":"4c6dcf91-4dc9-332b-8fe3-856b7fd57005","name":"vxOp","level":4,"bypassesPlayerLimit":false}]
+```
+
+Compile `backup_client.c` against the same pinned `mcprotocol.c` `api.c` and
+`api.h` described below for the gameplay probe. Start the disposable server,
+then run `./backup_client <port> vxNoOp nonop` followed by
+`./backup_client <port> vxOp op`. Both must print `BACKUP_CLIENT_PASS`: the
+non-operator must be denied and must not create an archive, while the operator
+must receive both the start and completion messages. Inspect the resulting ZIP
+with `unzip -t` and confirm it contains server files but not itself or the
+world's `session.lock`.
+
+Optionally configure RCON with a disposable password, change `backup.folder`,
+run `/veltryx reload`, and issue `veltryx:backup` over RCON twice. Confirm the
+log reports completion in that folder, the second run retains the first as
+`backup.previous.zip`, and a later RCON request does not receive a delayed
+backup message. A deliberately excessive `backup.min-free-mb` should make the
+next run fail without changing either existing ZIP. Delete the entire test
+server afterward; do not reuse its configuration or data.
 
 ## Economy recovery and persistence
 

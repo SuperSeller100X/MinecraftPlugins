@@ -56,6 +56,7 @@ find smoke -name '*.java' >target/smoke-sources.txt
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.SpawnerTest
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.BigMoneyTest
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.storage.EconomyRecoveryTest
+"$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.backup.BackupServiceTest
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.PlayerCommandsTest
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.smoke.GameplayAdjustmentsTest
 "$JAVA_BIN" -cp "$OUT:$SMOKE_OUT:src/main/resources" dev.superseller.veltryx.stats.StatsCommandTest
@@ -95,6 +96,7 @@ find folia-smoke -name '*.java' ! -path '*/io/papermc/paper/threadedregions/Regi
 "$JAVA_BIN" -cp "$FOLIA_MARKER_OUT:$FOLIA_SMOKE_OUT:$OUT:src/main/resources" dev.superseller.veltryx.smoke.SchedulerDetectionTest true
 "$JAVA_BIN" -cp "$FOLIA_MARKER_OUT:$FOLIA_SMOKE_OUT:$OUT:src/main/resources" dev.superseller.veltryx.smoke.FoliaCountdownTest
 "$JAVA_BIN" -cp "$FOLIA_MARKER_OUT:$FOLIA_SMOKE_OUT:$OUT:src/main/resources" dev.superseller.veltryx.smoke.FoliaFeaturesTest
+"$JAVA_BIN" -cp "$FOLIA_MARKER_OUT:$FOLIA_SMOKE_OUT:$OUT:src/main/resources" dev.superseller.veltryx.backup.FoliaBackupTest
 "$JAVA_BIN" -cp "$FOLIA_MARKER_OUT:$FOLIA_SMOKE_OUT:$OUT:src/main/resources" dev.superseller.veltryx.smoke.FoliaOreVisibilityTest
 "$JAVA_BIN" -cp "$FOLIA_MARKER_OUT:$FOLIA_SMOKE_OUT:$OUT:src/main/resources" dev.superseller.veltryx.smoke.FoliaRulesTest
 "$JAVA_BIN" -cp "$FOLIA_MARKER_OUT:$FOLIA_SMOKE_OUT:$OUT:src/main/resources" dev.superseller.veltryx.smoke.FoliaRankTest
@@ -142,6 +144,8 @@ if [[ -n "${PAPER_API_CLASSPATH:-}" ]]; then
     dev.superseller.veltryx.rank.PaperRankDisplayTest
   "$JAVA_BIN" -cp "$PAPER_API_CLASSPATH:$PAPER_API_OUT:$PAPER_SMOKE_OUT:src/main/resources" \
     dev.superseller.veltryx.stats.PaperStatsApiTest
+  "$JAVA_BIN" -cp "$PAPER_API_CLASSPATH:$PAPER_API_OUT:$PAPER_SMOKE_OUT:src/main/resources" \
+    dev.superseller.veltryx.backup.PaperBackupApiTest
   "$JAVA_BIN" -cp "$PAPER_API_CLASSPATH:$PAPER_API_OUT:$PAPER_SMOKE_OUT:src/main/resources" \
     dev.superseller.veltryx.smoke.PaperRtpGuiTest
   # Compile, but never start, the opt-in destructive live-server probe.

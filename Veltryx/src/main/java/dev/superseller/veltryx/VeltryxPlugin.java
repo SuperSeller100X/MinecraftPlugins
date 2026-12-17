@@ -4,6 +4,8 @@ import dev.superseller.veltryx.anticheat.AntiCheatService;
 import dev.superseller.veltryx.anticheat.listener.AntiCheatListener;
 import dev.superseller.veltryx.anticheat.xray.OreObfuscator;
 import dev.superseller.veltryx.api.EconomyRegistry;
+import dev.superseller.veltryx.backup.BackupCommand;
+import dev.superseller.veltryx.backup.BackupService;
 import dev.superseller.veltryx.command.EcoCommand;
 import dev.superseller.veltryx.command.VeltryxCommand;
 import dev.superseller.veltryx.config.Messages;
@@ -80,6 +82,7 @@ public final class VeltryxPlugin extends JavaPlugin {
     private VeltryxConfig config;
     private Messages messages;
     private DataStore store;
+    private BackupService backups;
     private EconomyService economy;
     private BanService bans;
     private MuteService mutes;
@@ -153,6 +156,9 @@ public final class VeltryxPlugin extends JavaPlugin {
             stage = "storage";
             store = createDataStore();
             store.load();
+
+            stage = "backup service";
+            backups = new BackupService(java.nio.file.Path.of(""), getDataFolder().toPath(), getLogger());
 
             stage = "rules agreements";
             RuleAgreementStore agreements = new RuleAgreementStore(
@@ -408,6 +414,7 @@ public final class VeltryxPlugin extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        if (backups != null) backups.close();
         if (rules != null) rules.shutdown();
         if (rankDisplay != null) rankDisplay.shutdown();
         if (skinOwnership != null) skinOwnership.close();
@@ -453,6 +460,8 @@ public final class VeltryxPlugin extends JavaPlugin {
     }
 
     private void registerCommands(ReportService reports) {
+        BackupCommand backupCommand = new BackupCommand(backups, config, messages);
+        bind("backup", backupCommand, backupCommand);
         RankCommand rankCommand = new RankCommand(ranks, messages, rankDisplay::rankChanged);
         bind("rank", rankCommand, rankCommand);
         bind("skin", skinCommands, skinCommands);

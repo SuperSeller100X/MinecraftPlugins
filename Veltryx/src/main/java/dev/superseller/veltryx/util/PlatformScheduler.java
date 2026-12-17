@@ -165,6 +165,21 @@ public final class PlatformScheduler {
      */
     public static Cancellable tryRunForPlayerCancellable(Player player, Runnable task, Runnable retired) {
         if (player == null || !player.isOnline()) return null;
+        return scheduleForPlayerCancellable(player, task, retired);
+    }
+
+    /**
+     * Schedule from a worker without reading player state off-thread. The
+     * online check happens on the entity's region (or the Bukkit main thread).
+     */
+    public static Cancellable tryRunForPlayerCancellableFromAsync(Player player, Runnable task, Runnable retired) {
+        if (player == null) return null;
+        return scheduleForPlayerCancellable(player, () -> {
+            if (player.isOnline()) task.run();
+        }, retired);
+    }
+
+    private static Cancellable scheduleForPlayerCancellable(Player player, Runnable task, Runnable retired) {
         if (entityRun != null && paperTaskCancel != null) {
             try {
                 Object scheduler = entitySchedulerGet.invoke(player);

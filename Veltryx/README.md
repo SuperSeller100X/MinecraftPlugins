@@ -23,6 +23,67 @@ before following the [economy recovery steps](#recovering-a-damaged-yaml-economy
 
 ## ✨ Features
 
+### 💾 Server backup (`/backup`)
+
+An operator player or an operator console (including RCON) can run `/backup`. A permission
+node or a cosmetic rank alone does not grant access. If another plugin owns
+`/backup`, use `/veltryx:backup`. The command takes no arguments and copies
+regular files under the **server process working directory** into a ZIP on a
+background worker. By default this is `plugins/Veltryx/backup.zip`, using
+Veltryx's actual data directory. The outcome is logged and, where possible,
+sent to the initiating player or console. RCON requests receive the start
+message only; check the server log for completion. Only one Veltryx backup
+runs at a time.
+
+Change the output *folder* in `plugins/Veltryx/config.yml`, then run
+`/veltryx reload` (or restart):
+
+```yaml
+backup:
+  folder: ""            # empty = Veltryx data folder
+  # folder: "backups"   # relative to the server working directory
+  # folder: 'C:/server-backups'  # absolute paths also work, including on Windows
+  min-free-mb: 512      # reserve this much destination space; 0 disables the check
+```
+
+Every successful run writes `backup.zip`; on subsequent runs the previous
+archive is retained as `backup.previous.zip` in the same folder. **Only one
+previous archive is retained:** copy backups to another location before later
+runs if you need a history. The destination's `backup.zip`,
+`backup.previous.zip`, `.veltryx-backup.lock`, and `.veltryx-backup-*.tmp`
+files are excluded so a ZIP cannot include itself. A Minecraft world's
+`session.lock` beside `level.dat` is also omitted; it is a transient lock, not
+world data, and may be unreadable while the server is running. Other files
+named `session.lock` and archives elsewhere in the server directory are not
+excluded. A new ZIP is staged and flushed before
+atomic replacement; the destination must support atomic moves. If publication
+fails, check the log and the retained files: the earlier ZIP may be named
+`backup.zip` or `backup.previous.zip`, and a complete temporary ZIP may also
+remain. Never delete or overwrite these until reviewed. A run may require space
+for the new ZIP, the current ZIP and the previous ZIP at once. Veltryx checks
+that the destination retains at least 512 MiB free by default and aborts below
+that threshold or if free space cannot be determined; `backup.min-free-mb`
+changes it, and `0` disables the check.
+This is best-effort, not a disk reservation: quotas, concurrent writes or a
+filesystem that reports space inaccurately can still fill a disk. Compression
+and copying also use CPU and disk I/O; run backups at quiet times where possible.
+
+**Important limitations:** This is a live file copy, not a consistent snapshot.
+It does not flush the server or stop players, and it can miss unsaved in-memory
+data or copy inconsistent worlds and databases (including SQLite WAL files).
+Detected changes during an individual read are reported, but no warning does
+not prove consistency. Unreadable files, symbolic links and special files make
+the backup fail rather than silently omitting them. External world/plugin
+folders, remote databases, and files outside the working directory are not
+included; ZIP does not preserve ownership, ACLs or Unix executable permissions.
+For a dependable backup, stop the server cleanly and use an offline filesystem
+backup and appropriate database dumps. If Veltryx cannot start, `/backup` is
+unavailable; use an external backup tool instead.
+
+The archive can contain passwords, keys, player data and logs. Restrict access,
+store a separate copy off the server/disk, and test restoration on a disposable
+server. The default local ZIP does not protect against failure of that disk.
+
 ### 📖 Server rules and agreement (`/rules`)
 
 - Every player, **including returning players and operators**, must explicitly
@@ -943,6 +1004,7 @@ between players (`/shard pay`) or given by staff (`/shard give`).
 
 | Command | Permission | Default |
 |---|---|---|
+| `/backup` | operator status (or console) | op |
 | `/rules` [de\|en\|agree] | none | all players |
 | `/kill` | none; yourself only, no target argument | all players after agreeing to the rules |
 | `/rank` · `/rank set <player> <rank> [time]` · `/rank remove <player> <rank>` | none / operator status | all players / op |
@@ -1004,6 +1066,9 @@ Every command has tab completion.
 ```yaml
 storage:
   type: yaml              # or "sqlite"
+backup:
+  folder: ""              # empty = plugins/Veltryx; see /backup above
+  min-free-mb: 512        # best-effort destination free-space reserve
 economy:
   starting-balance: 100
 christmas:
