@@ -1,0 +1,4 @@
+name: RankLiveProbe
+version: 1.0
+main: dev.superseller.veltryx.rank.RankLiveProbe
+api-version: '26.3'

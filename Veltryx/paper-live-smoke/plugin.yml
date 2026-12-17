@@ -1,0 +1,5 @@
+name: VeltryxRtpShopProbe
+version: 1
+main: dev.superseller.veltryx.live.RtpAndShopProbe
+api-version: '26.3'
+depend: [Veltryx]

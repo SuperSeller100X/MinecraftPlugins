@@ -1,0 +1,5 @@
+name: VeltryxEconomyProbe
+version: '1'
+main: dev.superseller.veltryx.live.EconomyProbe
+api-version: '26.2'
+depend: [Veltryx]

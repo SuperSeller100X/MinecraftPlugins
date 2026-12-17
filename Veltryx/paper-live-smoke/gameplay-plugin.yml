@@ -1,0 +1,5 @@
+name: VeltryxGameplayProbe
+version: 1
+main: dev.superseller.veltryx.live.GameplayProbe
+api-version: '26.3'
+depend: [Veltryx]

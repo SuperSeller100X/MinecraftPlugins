@@ -1,0 +1,10 @@
+# /links starts empty. Add your own links below, then run /veltryx reload.
+# Each entry needs an http:// or https:// URL. Name and icon are optional;
+# slot is an optional zero-based position from 0 to 53. Names support & colors.
+# Uncomment and edit this example when you are ready:
+links:
+  # discord:
+  #   name: "&bDiscord"
+  #   icon: ENDER_PEARL
+  #   slot: 13
+  #   url: "https://discord.gg/your-invite"
